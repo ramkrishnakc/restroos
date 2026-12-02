@@ -1,0 +1,6 @@
+{
+  "name": "RestroOS",
+  "description": "Complete multi-tenant management system for restaurants, cafes, bakeries, bars, hotels, and cloud kitchens.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

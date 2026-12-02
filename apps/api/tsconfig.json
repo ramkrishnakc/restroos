@@ -1,0 +1,13 @@
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "outDir": "../../dist-api",
+    "rootDir": "../..",
+    "noEmit": false,
+    "rewriteRelativeImportExtensions": true,
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "declaration": false
+  },
+  "include": ["src/**/*"]
+}

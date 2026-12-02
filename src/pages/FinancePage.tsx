@@ -1,0 +1,196 @@
+import type { PaginationMeta } from '@restro/shared';
+import { Plus } from 'lucide-react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { DataTable } from '../components/ui/DataTable';
+import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
+import { apiClient } from '../services/api';
+import { useAppSelector } from '../store';
+import { selectActiveTenant } from '../store/selectors';
+
+interface PaymentRow {
+  _id: string;
+  referenceNumber: string;
+  orderNumber: string;
+  amount: number;
+  tipAmount: number;
+  method: string;
+  gateway: string;
+  status: string;
+  createdAt: string;
+}
+
+interface AccountRow {
+  _id: string;
+  code: string;
+  name: string;
+  accountType: string;
+  balance: number;
+  status: string;
+}
+
+export function FinancePage() {
+  const tenant = useAppSelector(selectActiveTenant);
+  const [tab, setTab] = useState<'payments' | 'accounts'>('payments');
+  const [payments, setPayments] = useState<PaymentRow[]>([]);
+  const [payMeta, setPayMeta] = useState<PaginationMeta>();
+  const [accounts, setAccounts] = useState<AccountRow[]>([]);
+  const [accMeta, setAccMeta] = useState<PaginationMeta>();
+  const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [code, setCode] = useState('');
+  const [name, setName] = useState('');
+  const [accountType, setAccountType] = useState('Asset');
+  const [balance, setBalance] = useState(0);
+
+  const loadData = () => {
+    setLoading(true);
+    if (tab === 'payments') {
+      apiClient
+        .get('/finance/payments', { params: { page, limit: 10, search: search || undefined, status: statusFilter !== 'All' ? statusFilter : undefined } })
+        .then((res) => {
+          setPayments(res.data.items ?? []);
+          setPayMeta(res.data.meta);
+        })
+        .finally(() => setLoading(false));
+    } else {
+      apiClient
+        .get('/finance/accounts', { params: { page, limit: 15, search: search || undefined, category: statusFilter !== 'All' ? statusFilter : undefined } })
+        .then((res) => {
+          setAccounts(res.data.items ?? []);
+          setAccMeta(res.data.meta);
+        })
+        .finally(() => setLoading(false));
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [tab, page, search, statusFilter, tenant?._id]);
+
+  const handleRefund = async (id: string) => {
+    await apiClient.patch(`/finance/payments/${id}/refund`);
+    loadData();
+  };
+
+  const handleCreateAccount = async (e: FormEvent) => {
+    e.preventDefault();
+    await apiClient.post('/finance/accounts', { code, name, accountType, balance });
+    setModalOpen(false);
+    setCode('');
+    setName('');
+    setBalance(0);
+    loadData();
+  };
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Payments & Financial Accounts"
+        subtitle="Audit captured terminal settlements, issue refunds, and inspect your multi-branch Chart of Accounts."
+        actions={
+          tab === 'accounts' ? (
+            <button type="button" onClick={() => setModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg">
+              <Plus className="w-4 h-4" />
+              <span>Add Ledger Account</span>
+            </button>
+          ) : undefined
+        }
+      />
+
+      <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
+        <button type="button" onClick={() => { setTab('payments'); setStatusFilter('All'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'payments' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+          Payment Transactions
+        </button>
+        <button type="button" onClick={() => { setTab('accounts'); setStatusFilter('All'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'accounts' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+          Chart of Accounts
+        </button>
+      </div>
+
+      {tab === 'payments' ? (
+        <DataTable
+          rows={payments}
+          rowKey={(r) => r._id}
+          loading={loading}
+          search={search}
+          onSearchChange={(v) => { setSearch(v); setPage(1); }}
+          searchPlaceholder="Search payment ref, order #, or gateway..."
+          filterOptions={['All', 'Captured', 'Pending', 'Refunded']}
+          activeFilter={statusFilter}
+          onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          meta={payMeta}
+          onPageChange={setPage}
+          columns={[
+            { key: 'referenceNumber', label: 'Reference', render: (r) => <span className="font-mono font-medium">{r.referenceNumber}</span> },
+            { key: 'orderNumber', label: 'Order', render: (r) => <span className="font-mono text-xs">{r.orderNumber || '—'}</span> },
+            { key: 'method', label: 'Method & Gateway', render: (r) => <div><div>{r.method}</div><div className="text-xs text-slate-500">{r.gateway}</div></div> },
+            { key: 'tipAmount', label: 'Tip', align: 'right', render: (r) => <span className="font-mono text-xs">${r.tipAmount.toFixed(2)}</span> },
+            { key: 'amount', label: 'Amount', align: 'right', render: (r) => <span className="font-mono font-semibold">${r.amount.toFixed(2)}</span> },
+            { key: 'status', label: 'Status', render: (r) => <span className={`text-xs font-medium ${r.status === 'Refunded' ? 'text-red-600' : 'text-emerald-600'}`}>{r.status}</span> },
+            {
+              key: 'actions',
+              label: 'Action',
+              align: 'right',
+              render: (r) =>
+                r.status === 'Captured' ? (
+                  <button type="button" onClick={() => handleRefund(r._id)} className="text-xs text-red-600 hover:underline">
+                    Issue Refund
+                  </button>
+                ) : (
+                  <span className="text-xs text-slate-400">—</span>
+                ),
+            },
+          ]}
+        />
+      ) : (
+        <DataTable
+          rows={accounts}
+          rowKey={(r) => r._id}
+          loading={loading}
+          search={search}
+          onSearchChange={(v) => { setSearch(v); setPage(1); }}
+          searchPlaceholder="Search account code or name..."
+          filterOptions={['All', 'Asset', 'Liability', 'Revenue', 'Expense', 'Equity']}
+          activeFilter={statusFilter}
+          onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          meta={accMeta}
+          onPageChange={setPage}
+          columns={[
+            { key: 'code', label: 'Code', render: (r) => <span className="font-mono font-semibold">{r.code}</span> },
+            { key: 'name', label: 'Account Name', render: (r) => <span className="font-medium">{r.name}</span> },
+            { key: 'accountType', label: 'Classification', render: (r) => <span className="text-xs">{r.accountType}</span> },
+            { key: 'balance', label: 'Ledger Balance', align: 'right', render: (r) => <span className="font-mono font-semibold">${r.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span> },
+          ]}
+        />
+      )}
+
+      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Create Financial Account">
+        <form onSubmit={handleCreateAccount} className="space-y-4">
+          <div className="grid grid-cols-2 gap-4">
+            <div><label className="block text-xs font-medium mb-1">GL Code</label><input type="text" required value={code} onChange={(e) => setCode(e.target.value)} placeholder="4200" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Type</label>
+              <select value={accountType} onChange={(e) => setAccountType(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+                <option value="Asset">Asset</option>
+                <option value="Liability">Liability</option>
+                <option value="Revenue">Revenue</option>
+                <option value="Expense">Expense</option>
+                <option value="Equity">Equity</option>
+              </select>
+            </div>
+          </div>
+          <div><label className="block text-xs font-medium mb-1">Account Name</label><input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Private Dining & Events Revenue" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
+          <div><label className="block text-xs font-medium mb-1">Opening Balance ($)</label><input type="number" step="0.01" value={balance} onChange={(e) => setBalance(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Create Account</button>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+}
