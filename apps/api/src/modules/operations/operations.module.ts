@@ -47,6 +47,7 @@ import {
   ProductionBatch,
   Reservation,
   RetailSerial,
+  TableSettings,
   TaxCategory,
   Tenant,
   UnitOfMeasurement,
@@ -73,6 +74,7 @@ export class OperationsController {
     @Inject(getModelToken(KitchenStation.name)) private readonly stationModel: Model<KitchenStation>,
     @Inject(getModelToken(KitchenRoutingRule.name)) private readonly routingRuleModel: Model<KitchenRoutingRule>,
     @Inject(getModelToken(DiningTable.name)) private readonly tableModel: Model<DiningTable>,
+    @Inject(getModelToken(TableSettings.name)) private readonly tableSettingsModel: Model<TableSettings>,
     @Inject(getModelToken(Reservation.name)) private readonly resModel: Model<Reservation>,
     @Inject(getModelToken(CateringEvent.name)) private readonly cateringModel: Model<CateringEvent>,
     @Inject(getModelToken(ProductionBatch.name)) private readonly batchModel: Model<ProductionBatch>,
@@ -1542,11 +1544,170 @@ export class OperationsController {
   // FLOOR TABLES, RESERVATIONS, CATERING, PRODUCTION, DELIVERIES
   // =========================================================================
 
+  @Get('tables/overview')
+  @RequirePermissions('tables:read')
+  async getTablesOverview(@CurrentUser() auth: AuthenticatedContext, @Query('branchId') branchId?: string) {
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+    const tables = await this.tableModel.find(filter).sort({ tableNumber: 1 }).lean().exec();
+
+    const totalTables = tables.length;
+    const totalSeats = tables.reduce((s, t) => s + (t.seats || 0), 0);
+    const availableCount = tables.filter((t) => t.status === 'Available').length;
+    const occupiedCount = tables.filter((t) => t.status === 'Occupied').length;
+    const reservedCount = tables.filter((t) => t.status === 'Reserved').length;
+    const cleaningCount = tables.filter((t) => t.status === 'Cleaning').length;
+    const occupiedSeats = tables.filter((t) => t.status === 'Occupied').reduce((s, t) => s + (t.seats || 0), 0);
+    const activeBillTotal = Number(tables.reduce((s, t) => s + (t.currentBillTotal || 0), 0).toFixed(2));
+    const occupancyPct = totalTables ? Math.round((occupiedCount / totalTables) * 100) : 0;
+
+    const zoneMap = new Map<string, { zone: string; floorName: string; total: number; seats: number; available: number; occupied: number; reserved: number; cleaning: number; revenue: number }>();
+    const floorMap = new Map<string, { floorName: string; total: number; seats: number; occupied: number; available: number }>();
+
+    for (const t of tables) {
+      const zName = t.zone || 'Main Dining';
+      const fName = t.floorName || 'Ground Floor';
+      const zEntry = zoneMap.get(zName) ?? { zone: zName, floorName: fName, total: 0, seats: 0, available: 0, occupied: 0, reserved: 0, cleaning: 0, revenue: 0 };
+      zEntry.total += 1;
+      zEntry.seats += t.seats || 0;
+      if (t.status === 'Available') zEntry.available += 1;
+      if (t.status === 'Occupied') zEntry.occupied += 1;
+      if (t.status === 'Reserved') zEntry.reserved += 1;
+      if (t.status === 'Cleaning') zEntry.cleaning += 1;
+      zEntry.revenue = Number((zEntry.revenue + (t.currentBillTotal || 0)).toFixed(2));
+      zoneMap.set(zName, zEntry);
+
+      const fEntry = floorMap.get(fName) ?? { floorName: fName, total: 0, seats: 0, occupied: 0, available: 0 };
+      fEntry.total += 1;
+      fEntry.seats += t.seats || 0;
+      if (t.status === 'Occupied') fEntry.occupied += 1;
+      if (t.status === 'Available') fEntry.available += 1;
+      floorMap.set(fName, fEntry);
+    }
+
+    return {
+      summary: {
+        totalTables,
+        totalSeats,
+        availableCount,
+        occupiedCount,
+        reservedCount,
+        cleaningCount,
+        occupiedSeats,
+        occupancyPct,
+        activeBillTotal,
+      },
+      zoneStats: Array.from(zoneMap.values()),
+      floorStats: Array.from(floorMap.values()),
+    };
+  }
+
+  @Get('tables/settings')
+  @RequirePermissions('tables:read')
+  async getTableSettings(@CurrentUser() auth: AuthenticatedContext) {
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    let settings = await this.tableSettingsModel.findOne({ tenantId: tenantObj }).lean().exec();
+    if (!settings) {
+      const created = await this.tableSettingsModel.create({
+        tenantId: tenantObj,
+        defaultTurnMinutes: 90,
+        reservationGraceMinutes: 15,
+        autoCleaningMinutes: 10,
+        gridSnapPx: 16,
+        enableOnlineFloorBooking: true,
+        allowTableMerge: true,
+        autoReserveFromBooking: true,
+        defaultMaxPartySize: 20,
+        floors: ['Ground Floor', 'Garden & Terrace', 'Rooftop & Lounge'],
+        zones: ['Main Dining', 'Bar Counter', 'Garden Patio', 'Private Lounge', 'Cafe Counter', 'Rooftop Deck'],
+      });
+      settings = created.toObject();
+    }
+    return settings;
+  }
+
+  @Patch('tables/settings')
+  @RequirePermissions('tables:write')
+  async updateTableSettings(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const update: Record<string, unknown> = {};
+    if (body.defaultTurnMinutes !== undefined) update.defaultTurnMinutes = Math.max(15, Math.min(360, asPositiveNumber(body.defaultTurnMinutes, 90)));
+    if (body.reservationGraceMinutes !== undefined) update.reservationGraceMinutes = Math.max(0, Math.min(120, asPositiveNumber(body.reservationGraceMinutes, 15)));
+    if (body.autoCleaningMinutes !== undefined) update.autoCleaningMinutes = Math.max(0, Math.min(60, asPositiveNumber(body.autoCleaningMinutes, 10)));
+    if (body.gridSnapPx !== undefined) update.gridSnapPx = Math.max(4, Math.min(48, asPositiveNumber(body.gridSnapPx, 16)));
+    if (body.defaultMaxPartySize !== undefined) update.defaultMaxPartySize = Math.max(1, Math.min(100, asPositiveNumber(body.defaultMaxPartySize, 20)));
+    if (body.enableOnlineFloorBooking !== undefined) update.enableOnlineFloorBooking = Boolean(body.enableOnlineFloorBooking);
+    if (body.allowTableMerge !== undefined) update.allowTableMerge = Boolean(body.allowTableMerge);
+    if (body.autoReserveFromBooking !== undefined) update.autoReserveFromBooking = Boolean(body.autoReserveFromBooking);
+    if (Array.isArray(body.floors)) {
+      update.floors = Array.from(new Set(body.floors.map((x) => asCleanString(x, 60)).filter(Boolean)));
+    }
+    if (Array.isArray(body.zones)) {
+      update.zones = Array.from(new Set(body.zones.map((x) => asCleanString(x, 60)).filter(Boolean)));
+    }
+
+    const updated = await this.tableSettingsModel
+      .findOneAndUpdate({ tenantId: tenantObj }, { $set: update, $setOnInsert: { tenantId: tenantObj } }, { new: true, upsert: true })
+      .lean()
+      .exec();
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'TableSettings',
+      summary: 'Updated floor plan & dining room operational settings',
+    });
+    return updated;
+  }
+
+  @Patch('tables/layout/bulk')
+  @RequirePermissions('tables:write')
+  async saveFloorPlanLayout(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: { positions?: Array<{ id?: string; posX?: number; posY?: number; width?: number; height?: number; rotation?: number; floorName?: string; zone?: string }> },
+  ) {
+    const positions = Array.isArray(body?.positions) ? body.positions : [];
+    if (positions.length === 0) throw new BadRequestException('No table layout positions provided.');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    let updatedCount = 0;
+
+    for (const item of positions) {
+      const id = asCleanString(item.id, 64);
+      if (!Types.ObjectId.isValid(id)) continue;
+      const setFields: Record<string, unknown> = {};
+      if (item.posX !== undefined && Number.isFinite(Number(item.posX))) setFields.posX = Math.max(0, Math.min(2000, Math.round(Number(item.posX))));
+      if (item.posY !== undefined && Number.isFinite(Number(item.posY))) setFields.posY = Math.max(0, Math.min(2000, Math.round(Number(item.posY))));
+      if (item.width !== undefined && Number.isFinite(Number(item.width))) setFields.width = Math.max(64, Math.min(360, Math.round(Number(item.width))));
+      if (item.height !== undefined && Number.isFinite(Number(item.height))) setFields.height = Math.max(64, Math.min(360, Math.round(Number(item.height))));
+      if (item.rotation !== undefined && Number.isFinite(Number(item.rotation))) setFields.rotation = Math.round(Number(item.rotation)) % 360;
+      if (item.floorName) setFields.floorName = asCleanString(item.floorName, 60);
+      if (item.zone) setFields.zone = asCleanString(item.zone, 60);
+
+      if (Object.keys(setFields).length > 0) {
+        const res = await this.tableModel.updateOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, { $set: setFields }).exec();
+        if (res.matchedCount > 0) updatedCount += 1;
+      }
+    }
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'FloorPlanLayout',
+      summary: `Saved floor plan coordinates for ${updatedCount} table(s)`,
+    });
+    return { ok: true, updatedCount };
+  }
+
   @Get('tables')
+  @RequirePermissions('tables:read')
   async listTables(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['tableNumber', 'zone', 'seats', 'shape', 'status', 'currentBillTotal', 'createdAt'],
+      ['tableNumber', 'floorName', 'zone', 'seats', 'shape', 'status', 'currentBillTotal', 'minSpend', 'isVip', 'createdAt'],
       'tableNumber',
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
@@ -1554,9 +1715,13 @@ export class OperationsController {
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
+    const zone = asCleanString(query.zone, 60) || asCleanString(query.category, 60);
+    if (zone && zone !== 'All') filter.zone = zone;
+    const floorName = asCleanString(query.floorName, 60);
+    if (floorName && floorName !== 'All') filter.floorName = floorName;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ tableNumber: rx }, { zone: rx }];
+      filter.$or = [{ tableNumber: rx }, { zone: rx }, { floorName: rx }, { serverName: rx }, { notes: rx }];
     }
     const [items, total] = await Promise.all([
       this.tableModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -1574,59 +1739,270 @@ export class OperationsController {
     }
     const tableNumber = asCleanString(body?.tableNumber, 20);
     if (!tableNumber) throw new BadRequestException('Table number is required.');
-    return this.tableModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId: new Types.ObjectId(branchIdStr),
+
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchObj = new Types.ObjectId(branchIdStr);
+    const existing = await this.tableModel.findOne({ tenantId: tenantObj, branchId: branchObj, tableNumber }).lean().exec();
+    if (existing) throw new BadRequestException(`Table "${tableNumber}" already exists in this branch.`);
+
+    const count = await this.tableModel.countDocuments({ tenantId: tenantObj, branchId: branchObj }).exec();
+    const seats = Math.max(1, asPositiveNumber(body?.seats, 4));
+    const shape = body?.shape === 'round' || body?.shape === 'rect' ? body.shape : 'square';
+    const defaultWidth = shape === 'rect' ? 156 : 108;
+    const defaultHeight = shape === 'rect' ? 96 : 108;
+
+    const created = await this.tableModel.create({
+      tenantId: tenantObj,
+      branchId: branchObj,
       tableNumber,
+      floorName: asCleanString(body?.floorName, 60) || 'Ground Floor',
       zone: asCleanString(body?.zone, 60) || 'Main Dining',
-      seats: Math.max(1, asPositiveNumber(body?.seats, 4)),
-      shape: body?.shape === 'round' || body?.shape === 'rect' ? body.shape : 'square',
+      seats,
+      minCapacity: Math.max(1, Math.min(seats, asPositiveNumber(body?.minCapacity, 1))),
+      maxCapacity: Math.max(seats, asPositiveNumber(body?.maxCapacity, seats + 2)),
+      shape,
+      posX: body?.posX !== undefined ? Math.max(0, asPositiveNumber(body.posX, 40)) : 40 + (count % 5) * 168,
+      posY: body?.posY !== undefined ? Math.max(0, asPositiveNumber(body.posY, 40)) : 40 + Math.floor(count / 5) * 140,
+      width: body?.width !== undefined ? Math.max(64, asPositiveNumber(body.width, defaultWidth)) : defaultWidth,
+      height: body?.height !== undefined ? Math.max(64, asPositiveNumber(body.height, defaultHeight)) : defaultHeight,
+      rotation: Number(body?.rotation) || 0,
+      isVip: Boolean(body?.isVip),
+      isAccessible: body?.isAccessible !== false,
+      isCombinable: body?.isCombinable !== false,
+      combinedWith: asCleanString(body?.combinedWith, 40),
+      minSpend: asPositiveNumber(body?.minSpend, 0),
+      serverName: asCleanString(body?.serverName, 80),
+      notes: asCleanString(body?.notes, 200),
       status: 'Available',
     });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'DiningTable',
+      resourceId: created.tableNumber,
+      summary: `Created floor table ${created.tableNumber} (${created.seats} seats, ${created.zone})`,
+    });
+    return created;
   }
 
   @Patch('tables/:id')
   @RequirePermissions('tables:write')
-  async updateTableStatus(
+  async updateTable(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { status?: 'Available' | 'Occupied' | 'Reserved' | 'Cleaning' },
+    @Body() body: Record<string, unknown>,
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid table id');
-    const nextStatus = body?.status ?? 'Available';
-    const clearOrder = nextStatus === 'Available' || nextStatus === 'Cleaning';
-    return this.tableModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      {
-        $set: {
-          status: nextStatus,
-          ...(clearOrder ? { currentOrderNumber: '', currentBillTotal: 0 } : {}),
-        },
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const update: Record<string, unknown> = {};
+
+    if (body.tableNumber !== undefined) {
+      const nextNum = asCleanString(body.tableNumber, 20);
+      if (!nextNum) throw new BadRequestException('Table number cannot be empty.');
+      update.tableNumber = nextNum;
+    }
+    if (body.floorName !== undefined) update.floorName = asCleanString(body.floorName, 60) || 'Ground Floor';
+    if (body.zone !== undefined) update.zone = asCleanString(body.zone, 60) || 'Main Dining';
+    if (body.seats !== undefined) update.seats = Math.max(1, asPositiveNumber(body.seats, 4));
+    if (body.minCapacity !== undefined) update.minCapacity = Math.max(1, asPositiveNumber(body.minCapacity, 1));
+    if (body.maxCapacity !== undefined) update.maxCapacity = Math.max(1, asPositiveNumber(body.maxCapacity, 6));
+    if (body.shape === 'round' || body.shape === 'square' || body.shape === 'rect') update.shape = body.shape;
+    if (body.posX !== undefined) update.posX = Math.max(0, Math.round(Number(body.posX) || 0));
+    if (body.posY !== undefined) update.posY = Math.max(0, Math.round(Number(body.posY) || 0));
+    if (body.width !== undefined) update.width = Math.max(64, Math.min(360, Math.round(Number(body.width) || 108)));
+    if (body.height !== undefined) update.height = Math.max(64, Math.min(360, Math.round(Number(body.height) || 108)));
+    if (body.rotation !== undefined) update.rotation = Math.round(Number(body.rotation) || 0) % 360;
+    if (body.isVip !== undefined) update.isVip = Boolean(body.isVip);
+    if (body.isAccessible !== undefined) update.isAccessible = Boolean(body.isAccessible);
+    if (body.isCombinable !== undefined) update.isCombinable = Boolean(body.isCombinable);
+    if (body.combinedWith !== undefined) update.combinedWith = asCleanString(body.combinedWith, 40);
+    if (body.minSpend !== undefined) update.minSpend = asPositiveNumber(body.minSpend, 0);
+    if (body.serverName !== undefined) update.serverName = asCleanString(body.serverName, 80);
+    if (body.notes !== undefined) update.notes = asCleanString(body.notes, 200);
+
+    const allowedStatuses = ['Available', 'Occupied', 'Reserved', 'Cleaning'] as const;
+    if (body.status !== undefined) {
+      const st = allowedStatuses.includes(body.status as (typeof allowedStatuses)[number])
+        ? (body.status as (typeof allowedStatuses)[number])
+        : 'Available';
+      update.status = st;
+      if (st === 'Available' || st === 'Cleaning') {
+        update.currentOrderNumber = '';
+        update.currentBillTotal = 0;
+        update.occupiedSince = null;
+      } else if (st === 'Occupied') {
+        update.occupiedSince = new Date();
+      }
+    }
+
+    const updated = await this.tableModel
+      .findOneAndUpdate({ _id: new Types.ObjectId(id), tenantId: tenantObj }, { $set: update }, { new: true })
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Floor table not found.');
+    return updated;
+  }
+
+  @Delete('tables/:id')
+  @RequirePermissions('tables:write')
+  async deleteTable(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid table id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const existing = await this.tableModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec();
+    if (!existing) throw new NotFoundException('Table not found.');
+    if (existing.status === 'Occupied') {
+      throw new BadRequestException(`Cannot delete occupied table "${existing.tableNumber}". Close or clear its bill first.`);
+    }
+    await this.tableModel.deleteOne({ _id: existing._id, tenantId: tenantObj }).exec();
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'DiningTable',
+      resourceId: existing.tableNumber,
+      summary: `Removed table ${existing.tableNumber} (${existing.zone})`,
+    });
+    return { ok: true };
+  }
+
+  @Get('reservations/overview')
+  @RequirePermissions('reservations:read')
+  async getReservationsOverview(@CurrentUser() auth: AuthenticatedContext, @Query('branchId') branchId?: string) {
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+    const all = await this.resModel.find(filter).sort({ reservationTime: 1 }).lean().exec();
+
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const normalized = all.map((r) => ({
+      ...r,
+      effectiveDate: r.reservationDate || r.reservationTime.slice(0, 10),
+    }));
+
+    const todayList = normalized.filter((r) => r.effectiveDate === todayStr);
+    const upcomingList = normalized.filter((r) => r.effectiveDate >= todayStr && (r.status === 'Confirmed' || r.status === 'Pending'));
+    const channelMap = new Map<string, { channel: string; bookings: number; covers: number }>();
+    for (const r of normalized) {
+      const ch = r.channel || 'Phone';
+      const entry = channelMap.get(ch) ?? { channel: ch, bookings: 0, covers: 0 };
+      entry.bookings += 1;
+      entry.covers += r.partySize || 0;
+      channelMap.set(ch, entry);
+    }
+
+    return {
+      todayDate: todayStr,
+      summary: {
+        totalBookings: normalized.length,
+        todayCount: todayList.length,
+        todayCovers: todayList.reduce((s, r) => s + (r.partySize || 0), 0),
+        upcomingCount: upcomingList.length,
+        confirmedCount: normalized.filter((r) => r.status === 'Confirmed').length,
+        seatedCount: normalized.filter((r) => r.status === 'Seated').length,
+        completedCount: normalized.filter((r) => r.status === 'Completed').length,
+        cancelledCount: normalized.filter((r) => r.status === 'Cancelled').length,
+        noShowCount: normalized.filter((r) => r.status === 'No-Show').length,
+        totalCovers: normalized.filter((r) => r.status !== 'Cancelled' && r.status !== 'No-Show').reduce((s, r) => s + (r.partySize || 0), 0),
+        depositCollected: Number(normalized.filter((r) => r.depositStatus === 'Paid').reduce((s, r) => s + (r.depositAmount || 0), 0).toFixed(2)),
       },
-      { new: true },
-    ).lean().exec();
+      channelBreakdown: Array.from(channelMap.values()),
+      upcomingArrivals: upcomingList.slice(0, 8),
+    };
+  }
+
+  @Get('reservations/calendar')
+  @RequirePermissions('reservations:read')
+  async getReservationsCalendar(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const branchId = asCleanString(query.branchId, 64);
+    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+    const status = asCleanString(query.status, 30);
+    if (status && status !== 'All') filter.status = status;
+    const search = asCleanString(query.search, 80);
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ guestName: rx }, { guestPhone: rx }, { reservationCode: rx }, { tableNumber: rx }, { occasion: rx }];
+    }
+
+    const month = asCleanString(query.month, 10) || new Date().toISOString().slice(0, 7);
+    const all = await this.resModel.find(filter).sort({ reservationTime: 1 }).lean().exec();
+
+    const dateStats = new Map<string, { date: string; total: number; covers: number; confirmed: number; seated: number; completed: number }>();
+    const monthItems = [];
+
+    for (const r of all) {
+      const dateStr = r.reservationDate || r.reservationTime.slice(0, 10);
+      if (!dateStr.startsWith(month)) continue;
+      const enriched = { ...r, reservationDate: dateStr };
+      monthItems.push(enriched);
+
+      const ds = dateStats.get(dateStr) ?? { date: dateStr, total: 0, covers: 0, confirmed: 0, seated: 0, completed: 0 };
+      ds.total += 1;
+      if (r.status !== 'Cancelled' && r.status !== 'No-Show') ds.covers += r.partySize || 0;
+      if (r.status === 'Confirmed' || r.status === 'Pending') ds.confirmed += 1;
+      if (r.status === 'Seated') ds.seated += 1;
+      if (r.status === 'Completed') ds.completed += 1;
+      dateStats.set(dateStr, ds);
+    }
+
+    return {
+      month,
+      days: Array.from(dateStats.values()),
+      items: monthItems,
+    };
   }
 
   @Get('reservations')
+  @RequirePermissions('reservations:read')
   async listReservations(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['reservationTime', 'guestName', 'guestPhone', 'partySize', 'tableNumber', 'status', 'createdAt'],
+      ['reservationTime', 'reservationDate', 'reservationCode', 'guestName', 'guestPhone', 'partySize', 'tableNumber', 'channel', 'depositAmount', 'status', 'createdAt'],
+      'reservationTime',
+      'asc',
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
+    const channel = asCleanString(query.channel, 40) || asCleanString(query.category, 40);
+    if (channel && channel !== 'All') filter.channel = channel;
+    const date = asCleanString(query.date, 20);
+    if (date) {
+      const dateRx = new RegExp(`^${escapeRegExp(date)}`);
+      filter.$and = [...(Array.isArray(filter.$and) ? filter.$and : []), { $or: [{ reservationDate: date }, { reservationTime: dateRx }] }];
+    }
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ guestName: rx }, { guestPhone: rx }, { tableNumber: rx }];
+      filter.$or = [{ reservationCode: rx }, { guestName: rx }, { guestPhone: rx }, { guestEmail: rx }, { tableNumber: rx }, { occasion: rx }];
     }
     const [items, total] = await Promise.all([
       this.resModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.resModel.countDocuments(filter).exec(),
     ]);
     return { items, meta: buildPaginationMeta(page, limit, total) };
+  }
+
+  @Get('reservations/:id')
+  @RequirePermissions('reservations:read')
+  async getReservationDetail(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const reservation = await this.resModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec();
+    if (!reservation) throw new NotFoundException('Reservation not found.');
+
+    const [branch, table, availableTables] = await Promise.all([
+      this.branchModel.findById(reservation.branchId).lean().exec(),
+      reservation.tableNumber
+        ? this.tableModel.findOne({ tenantId: tenantObj, branchId: reservation.branchId, tableNumber: reservation.tableNumber }).lean().exec()
+        : Promise.resolve(null),
+      this.tableModel.find({ tenantId: tenantObj, branchId: reservation.branchId }).sort({ tableNumber: 1 }).lean().exec(),
+    ]);
+    return { reservation, branch, table, availableTables };
   }
 
   @Post('reservations')
@@ -1637,46 +2013,223 @@ export class OperationsController {
     const guestName = asCleanString(body?.guestName, 100);
     if (!guestName) throw new BadRequestException('Guest name is required.');
 
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchObj = new Types.ObjectId(branchIdStr);
+    const rawTime = asCleanString(body?.reservationTime, 40) || `${new Date().toISOString().slice(0, 10)} 19:00`;
+    const reservationDate = asCleanString(body?.reservationDate, 20) || rawTime.slice(0, 10);
+    const reservationTime = rawTime.length <= 5 && reservationDate ? `${reservationDate} ${rawTime}` : rawTime;
+
     const tableNumber = asCleanString(body?.tableNumber, 20);
+    let tableId = asCleanString(body?.tableId, 64);
+    let zone = asCleanString(body?.zone, 60);
+    if (tableNumber) {
+      const tbl = await this.tableModel.findOne({ tenantId: tenantObj, branchId: branchObj, tableNumber }).lean().exec();
+      if (tbl) {
+        tableId = String(tbl._id);
+        zone = zone || tbl.zone;
+      }
+    }
+
+    const allowedChannels = ['Walk-in', 'Phone', 'Website', 'Google Reserve', 'VIP Concierge'] as const;
+    const channel = allowedChannels.includes(body?.channel as (typeof allowedChannels)[number])
+      ? (body.channel as (typeof allowedChannels)[number])
+      : 'Phone';
+    const allowedDepositStatuses = ['None', 'Pending', 'Paid', 'Refunded'] as const;
+    const depositAmount = asPositiveNumber(body?.depositAmount, 0);
+    const depositStatus = allowedDepositStatuses.includes(body?.depositStatus as (typeof allowedDepositStatuses)[number])
+      ? (body.depositStatus as (typeof allowedDepositStatuses)[number])
+      : depositAmount > 0
+        ? 'Pending'
+        : 'None';
+
+    const allowedInitStatuses = ['Confirmed', 'Pending', 'Seated'] as const;
+    const status = allowedInitStatuses.includes(body?.status as (typeof allowedInitStatuses)[number])
+      ? (body.status as (typeof allowedInitStatuses)[number])
+      : 'Confirmed';
+
     const created = await this.resModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId: new Types.ObjectId(branchIdStr),
+      tenantId: tenantObj,
+      branchId: branchObj,
+      reservationCode: asCleanString(body?.reservationCode, 30) || `RES-${Math.floor(10000 + Math.random() * 89999)}`,
       guestName,
       guestPhone: asCleanString(body?.guestPhone, 40),
       guestEmail: asCleanString(body?.guestEmail, 100),
       partySize: Math.max(1, asPositiveNumber(body?.partySize, 2)),
-      reservationTime: asCleanString(body?.reservationTime, 40) || '2026-12-01 19:00',
+      reservationDate,
+      reservationTime,
+      durationMinutes: Math.max(30, asPositiveNumber(body?.durationMinutes, 90)),
+      channel,
+      occasion: asCleanString(body?.occasion, 80),
+      dietaryNotes: asCleanString(body?.dietaryNotes, 200),
+      depositAmount,
+      depositStatus,
+      tableId,
       tableNumber,
-      notes: asCleanString(body?.notes, 200),
-      status: 'Confirmed',
+      zone,
+      assignedServer: asCleanString(body?.assignedServer, 80),
+      notes: asCleanString(body?.notes, 250),
+      status,
+      ...(status === 'Seated' ? { checkedInAt: new Date() } : {}),
     });
 
     if (tableNumber) {
       await this.tableModel.updateOne(
-        { tenantId: new Types.ObjectId(auth.activeTenantId), branchId: new Types.ObjectId(branchIdStr), tableNumber, status: 'Available' },
-        { $set: { status: 'Reserved' } },
+        { tenantId: tenantObj, branchId: branchObj, tableNumber, status: { $in: ['Available', 'Reserved'] } },
+        { $set: { status: status === 'Seated' ? 'Occupied' : 'Reserved', ...(status === 'Seated' ? { occupiedSince: new Date() } : {}) } },
       ).exec();
     }
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'Reservation',
+      resourceId: created.reservationCode,
+      summary: `Booked ${created.guestName} (party of ${created.partySize}) for ${created.reservationTime}`,
+    });
     return created;
   }
 
   @Patch('reservations/:id')
   @RequirePermissions('reservations:write')
-  async updateReservation(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: { status?: string }) {
+  async updateReservation(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>,
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
-    const nextStatus = asCleanString(body?.status, 30) || 'Seated';
-    const resDoc = await this.resModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: { status: nextStatus } },
-      { new: true },
-    ).lean().exec();
-    if (resDoc?.tableNumber && nextStatus === 'Seated') {
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const existing = await this.resModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    if (!existing) throw new NotFoundException('Reservation not found.');
+
+    const prevTable = existing.tableNumber;
+
+    if (body.guestName !== undefined) existing.guestName = asCleanString(body.guestName, 100) || existing.guestName;
+    if (body.guestPhone !== undefined) existing.guestPhone = asCleanString(body.guestPhone, 40);
+    if (body.guestEmail !== undefined) existing.guestEmail = asCleanString(body.guestEmail, 100);
+    if (body.partySize !== undefined) existing.partySize = Math.max(1, asPositiveNumber(body.partySize, existing.partySize));
+    if (body.reservationDate !== undefined) existing.reservationDate = asCleanString(body.reservationDate, 20);
+    if (body.reservationTime !== undefined) {
+      const nextTime = asCleanString(body.reservationTime, 40);
+      if (nextTime) {
+        existing.reservationTime = nextTime;
+        if (!body.reservationDate) existing.reservationDate = nextTime.slice(0, 10);
+      }
+    }
+    if (body.durationMinutes !== undefined) existing.durationMinutes = Math.max(30, asPositiveNumber(body.durationMinutes, 90));
+    if (body.occasion !== undefined) existing.occasion = asCleanString(body.occasion, 80);
+    if (body.dietaryNotes !== undefined) existing.dietaryNotes = asCleanString(body.dietaryNotes, 200);
+    if (body.assignedServer !== undefined) existing.assignedServer = asCleanString(body.assignedServer, 80);
+    if (body.notes !== undefined) existing.notes = asCleanString(body.notes, 250);
+    if (body.cancelledReason !== undefined) existing.cancelledReason = asCleanString(body.cancelledReason, 200);
+
+    const allowedChannels = ['Walk-in', 'Phone', 'Website', 'Google Reserve', 'VIP Concierge'] as const;
+    if (body.channel && allowedChannels.includes(body.channel as (typeof allowedChannels)[number])) {
+      existing.channel = body.channel as (typeof allowedChannels)[number];
+    }
+    if (body.depositAmount !== undefined) existing.depositAmount = asPositiveNumber(body.depositAmount, 0);
+    const allowedDepositStatuses = ['None', 'Pending', 'Paid', 'Refunded'] as const;
+    if (body.depositStatus && allowedDepositStatuses.includes(body.depositStatus as (typeof allowedDepositStatuses)[number])) {
+      existing.depositStatus = body.depositStatus as (typeof allowedDepositStatuses)[number];
+    }
+
+    if (body.tableNumber !== undefined) {
+      const nextTable = asCleanString(body.tableNumber, 20);
+      existing.tableNumber = nextTable;
+      if (nextTable) {
+        const tbl = await this.tableModel.findOne({ tenantId: tenantObj, branchId: existing.branchId, tableNumber: nextTable }).lean().exec();
+        if (tbl) {
+          existing.tableId = String(tbl._id);
+          existing.zone = tbl.zone;
+        }
+      } else {
+        existing.tableId = '';
+        existing.zone = '';
+      }
+    }
+
+    const allowedStatuses = ['Pending', 'Confirmed', 'Seated', 'Completed', 'Cancelled', 'No-Show'] as const;
+    if (body.status !== undefined) {
+      const nextStatus = allowedStatuses.includes(body.status as (typeof allowedStatuses)[number])
+        ? (body.status as (typeof allowedStatuses)[number])
+        : existing.status;
+      existing.status = nextStatus;
+      if (nextStatus === 'Seated' && !existing.checkedInAt) existing.checkedInAt = new Date();
+      if (nextStatus === 'Completed' && !existing.completedAt) existing.completedAt = new Date();
+    }
+
+    await existing.save();
+
+    if (prevTable && prevTable !== existing.tableNumber) {
       await this.tableModel.updateOne(
-        { tenantId: new Types.ObjectId(auth.activeTenantId), branchId: resDoc.branchId, tableNumber: resDoc.tableNumber },
-        { $set: { status: 'Occupied' } },
+        { tenantId: tenantObj, branchId: existing.branchId, tableNumber: prevTable, status: 'Reserved' },
+        { $set: { status: 'Available' } },
       ).exec();
     }
-    return resDoc;
+
+    if (existing.tableNumber) {
+      if (existing.status === 'Seated') {
+        await this.tableModel.updateOne(
+          { tenantId: tenantObj, branchId: existing.branchId, tableNumber: existing.tableNumber },
+          { $set: { status: 'Occupied', occupiedSince: new Date() } },
+        ).exec();
+      } else if (existing.status === 'Confirmed') {
+        await this.tableModel.updateOne(
+          { tenantId: tenantObj, branchId: existing.branchId, tableNumber: existing.tableNumber, status: 'Available' },
+          { $set: { status: 'Reserved' } },
+        ).exec();
+      } else if (existing.status === 'Completed' || existing.status === 'Cancelled' || existing.status === 'No-Show') {
+        await this.tableModel.updateOne(
+          {
+            tenantId: tenantObj,
+            branchId: existing.branchId,
+            tableNumber: existing.tableNumber,
+            status: { $in: ['Reserved', 'Occupied'] },
+            currentOrderNumber: { $in: ['', null] },
+          },
+          { $set: { status: existing.status === 'Completed' ? 'Cleaning' : 'Available', occupiedSince: null } },
+        ).exec();
+      }
+    }
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'Reservation',
+      resourceId: existing.reservationCode || id,
+      summary: `Updated reservation for ${existing.guestName} (${existing.status})`,
+    });
+    return existing.toObject();
+  }
+
+  @Delete('reservations/:id')
+  @RequirePermissions('reservations:write')
+  async deleteReservation(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const existing = await this.resModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec();
+    if (!existing) throw new NotFoundException('Reservation not found.');
+
+    await this.resModel.deleteOne({ _id: existing._id, tenantId: tenantObj }).exec();
+    if (existing.tableNumber) {
+      await this.tableModel.updateOne(
+        { tenantId: tenantObj, branchId: existing.branchId, tableNumber: existing.tableNumber, status: 'Reserved' },
+        { $set: { status: 'Available' } },
+      ).exec();
+    }
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'Reservation',
+      resourceId: existing.reservationCode || id,
+      summary: `Deleted reservation for ${existing.guestName}`,
+    });
+    return { ok: true };
   }
 
   @Get('catering')

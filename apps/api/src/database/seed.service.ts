@@ -5,6 +5,13 @@ import { Model, Types } from 'mongoose';
 import { hashPassword } from '../common/security.ts';
 import {
   AppNotification,
+  AttendanceCorrection,
+  AttendanceDevice,
+  AttendanceEvent,
+  AttendanceOvertime,
+  AttendanceRecord,
+  AttendanceSchedule,
+  AttendanceShift,
   AuditLog,
   Branch,
   CateringEvent,
@@ -68,6 +75,7 @@ import {
   SubscriptionRecord,
   Supplier,
   SystemLog,
+  TableSettings,
   TaxCategory,
   Tenant,
   UnitOfMeasurement,
@@ -147,6 +155,14 @@ export class SeedService implements OnModuleInit {
     @Inject(getModelToken(HrGoal.name)) private readonly hrGoalModel: Model<HrGoal>,
     @Inject(getModelToken(HrPerformanceReview.name)) private readonly hrReviewModel: Model<HrPerformanceReview>,
     @Inject(getModelToken(HrPolicy.name)) private readonly hrPolicyModel: Model<HrPolicy>,
+    @Inject(getModelToken(TableSettings.name)) private readonly tableSettingsModel: Model<TableSettings>,
+    @Inject(getModelToken(AttendanceShift.name)) private readonly attShiftModel: Model<AttendanceShift>,
+    @Inject(getModelToken(AttendanceSchedule.name)) private readonly attScheduleModel: Model<AttendanceSchedule>,
+    @Inject(getModelToken(AttendanceDevice.name)) private readonly attDeviceModel: Model<AttendanceDevice>,
+    @Inject(getModelToken(AttendanceEvent.name)) private readonly attEventModel: Model<AttendanceEvent>,
+    @Inject(getModelToken(AttendanceRecord.name)) private readonly attRecordModel: Model<AttendanceRecord>,
+    @Inject(getModelToken(AttendanceCorrection.name)) private readonly attCorrectionModel: Model<AttendanceCorrection>,
+    @Inject(getModelToken(AttendanceOvertime.name)) private readonly attOvertimeModel: Model<AttendanceOvertime>,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -291,7 +307,7 @@ export class SeedService implements OnModuleInit {
           'reservations:read', 'reservations:write', 'catering:read', 'catering:write',
           'production:read', 'production:write', 'online_orders:read', 'online_orders:write',
           'delivery:read', 'delivery:write', 'inventory:read', 'inventory:write',
-          'procurement:read', 'procurement:write', 'hr:read', 'finance:read',
+          'procurement:read', 'procurement:write', 'hr:read', 'attendance:read', 'finance:read',
           'reconciliation:manage', 'customers:read', 'customers:write', 'marketing:read',
           'files:read', 'files:write', 'reports:read',
         ],
@@ -318,7 +334,7 @@ export class SeedService implements OnModuleInit {
         key: RoleKey.HR_PAYROLL,
         name: 'HR & Payroll Director',
         description: 'Employees, departments, designations, leave approvals, and payroll runs.',
-        permissions: ['hr:read', 'hr:write', 'payroll:read', 'payroll:write', 'users:read', 'reports:read'],
+        permissions: ['hr:read', 'hr:write', 'attendance:read', 'attendance:write', 'payroll:read', 'payroll:write', 'users:read', 'reports:read'],
         isSystem: true,
       },
       {
@@ -2095,6 +2111,561 @@ export class SeedService implements OnModuleInit {
           content: 'Staff must never share POS credentials or export customer contact lists outside authorized RestroOS workflows.',
           acknowledgedByEmployeeIds: employeesT1.slice(0, 3).map((e) => String(e._id)),
           status: 'Active',
+        },
+      ]);
+    }
+
+    // 17. SYNC NEW RBAC PERMISSIONS ON EXISTING ROLES
+    const allRoles = await this.roleModel.find().exec();
+    for (const r of allRoles) {
+      let dirty = false;
+      const perms = new Set(r.permissions || []);
+      if (r.key === RoleKey.SUPER_ADMIN) {
+        for (const p of ALL_PERMISSIONS) {
+          if (!perms.has(p)) {
+            perms.add(p);
+            dirty = true;
+          }
+        }
+      } else if (r.key === RoleKey.TENANT_OWNER || r.key === RoleKey.HR_PAYROLL) {
+        if (!perms.has('attendance:read')) { perms.add('attendance:read'); dirty = true; }
+        if (!perms.has('attendance:write')) { perms.add('attendance:write'); dirty = true; }
+      } else if (r.key === RoleKey.GENERAL_MANAGER) {
+        if (!perms.has('attendance:read')) { perms.add('attendance:read'); dirty = true; }
+      }
+      if (dirty) {
+        r.permissions = Array.from(perms);
+        await r.save();
+      }
+    }
+
+    // 18. BACKFILL FLOOR PLAN COORDINATES & TABLE SETTINGS
+    const allTablesT1 = await this.tableModel.find({ tenantId: tenant1._id }).sort({ tableNumber: 1 }).exec();
+    const layoutCoords: Record<string, { posX: number; posY: number; width: number; height: number; floorName: string; isVip?: boolean; serverName?: string }> = {
+      'T-01': { posX: 48, posY: 48, width: 108, height: 108, floorName: 'Ground Floor', serverName: 'Hannah Kim' },
+      'T-02': { posX: 200, posY: 48, width: 112, height: 112, floorName: 'Ground Floor', serverName: 'Hannah Kim' },
+      'T-03': { posX: 356, posY: 48, width: 112, height: 112, floorName: 'Ground Floor', serverName: 'Elena Vance' },
+      'T-04': { posX: 520, posY: 48, width: 168, height: 112, floorName: 'Ground Floor', serverName: 'Elena Vance' },
+      'B-01': { posX: 48, posY: 216, width: 104, height: 104, floorName: 'Ground Floor', serverName: 'Julian Ross' },
+      'P-01': { posX: 210, posY: 216, width: 112, height: 112, floorName: 'Garden & Terrace', serverName: 'Hannah Kim' },
+      'VIP-1': { posX: 380, posY: 210, width: 196, height: 120, floorName: 'Ground Floor', isVip: true, serverName: 'Elena Vance' },
+      'C-01': { posX: 60, posY: 60, width: 108, height: 108, floorName: 'Ground Floor', serverName: 'Claire Moreau' },
+      'SKY-1': { posX: 80, posY: 80, width: 128, height: 112, floorName: 'Rooftop & Lounge', isVip: true, serverName: 'Julian Ross' },
+    };
+
+    for (let idx = 0; idx < allTablesT1.length; idx++) {
+      const tbl = allTablesT1[idx]!;
+      const preset = layoutCoords[tbl.tableNumber];
+      let dirty = false;
+      if (!tbl.floorName) { tbl.floorName = preset?.floorName ?? 'Ground Floor'; dirty = true; }
+      if (tbl.posX === undefined || tbl.posX === 80) { tbl.posX = preset?.posX ?? 48 + (idx % 4) * 168; dirty = true; }
+      if (tbl.posY === undefined || tbl.posY === 80) { tbl.posY = preset?.posY ?? 48 + Math.floor(idx / 4) * 144; dirty = true; }
+      if (!tbl.width) { tbl.width = preset?.width ?? (tbl.shape === 'rect' ? 160 : 112); dirty = true; }
+      if (!tbl.height) { tbl.height = preset?.height ?? 108; dirty = true; }
+      if (preset?.isVip && !tbl.isVip) { tbl.isVip = true; dirty = true; }
+      if (preset?.serverName && !tbl.serverName) { tbl.serverName = preset.serverName; dirty = true; }
+      if (!tbl.maxCapacity) { tbl.maxCapacity = tbl.seats + 2; dirty = true; }
+      if (dirty) await tbl.save();
+    }
+
+    if ((await this.tableSettingsModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0) {
+      await this.tableSettingsModel.create({
+        tenantId: tenant1._id,
+        defaultTurnMinutes: 90,
+        reservationGraceMinutes: 15,
+        autoCleaningMinutes: 10,
+        gridSnapPx: 16,
+        enableOnlineFloorBooking: true,
+        allowTableMerge: true,
+        autoReserveFromBooking: true,
+        defaultMaxPartySize: 20,
+        floors: ['Ground Floor', 'Garden & Terrace', 'Rooftop & Lounge'],
+        zones: ['Main Dining', 'Bar Counter', 'Garden Patio', 'Private Lounge', 'Cafe Counter', 'Rooftop Deck'],
+      });
+    }
+
+    // 19. BACKFILL & ENRICH RESERVATIONS FOR CALENDAR / DETAIL VIEWS
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const tomorrowDate = new Date();
+    tomorrowDate.setUTCDate(tomorrowDate.getUTCDate() + 1);
+    const tomorrowStr = tomorrowDate.toISOString().slice(0, 10);
+    const nextDayDate = new Date();
+    nextDayDate.setUTCDate(nextDayDate.getUTCDate() + 2);
+    const nextDayStr = nextDayDate.toISOString().slice(0, 10);
+
+    const t1Branches = await this.branchModel.find({ tenantId: tenant1._id }).exec();
+    const flagshipBranch = t1Branches.find((b) => b.isFlagship) ?? t1Branches[0];
+    const existingRes = await this.resModel.find({ tenantId: tenant1._id }).exec();
+    for (let idx = 0; idx < existingRes.length; idx++) {
+      const r = existingRes[idx]!;
+      let dirty = false;
+      if (!r.reservationCode) { r.reservationCode = `RES-${10400 + idx}`; dirty = true; }
+      if (!r.reservationDate) { r.reservationDate = r.reservationTime.slice(0, 10); dirty = true; }
+      if (!r.channel) { r.channel = idx === 0 ? 'VIP Concierge' : idx === 1 ? 'Website' : 'Google Reserve'; dirty = true; }
+      if (!r.occasion && r.notes.toLowerCase().includes('anniversary')) { r.occasion = 'Anniversary'; dirty = true; }
+      if (!r.depositStatus) { r.depositStatus = r.partySize >= 6 ? 'Paid' : 'None'; r.depositAmount = r.partySize >= 6 ? 1500 : 0; dirty = true; }
+      if (!r.zone && r.tableNumber) {
+        const matchedTbl = allTablesT1.find((t) => t.tableNumber === r.tableNumber);
+        if (matchedTbl) { r.zone = matchedTbl.zone; r.tableId = String(matchedTbl._id); dirty = true; }
+      }
+      if (dirty) await r.save();
+    }
+
+    if (existingRes.length <= 3 && flagshipBranch) {
+      await this.resModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch._id,
+          reservationCode: 'RES-10410',
+          guestName: 'Rohan Adhikari',
+          guestPhone: '+977 9841-228190',
+          guestEmail: 'rohan.adhikari@himalayacapital.np',
+          partySize: 4,
+          reservationDate: todayStr,
+          reservationTime: `${todayStr} 19:00`,
+          durationMinutes: 90,
+          channel: 'Website',
+          occasion: 'Business Dinner',
+          dietaryNotes: 'No peanuts',
+          depositAmount: 1000,
+          depositStatus: 'Paid',
+          tableNumber: 'T-02',
+          zone: 'Main Dining',
+          assignedServer: 'Hannah Kim',
+          notes: 'Quiet corner table requested',
+          status: 'Confirmed',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch._id,
+          reservationCode: 'RES-10411',
+          guestName: 'Ananya Sharma',
+          guestPhone: '+977 9851-093412',
+          guestEmail: 'ananya@designatelier.com',
+          partySize: 8,
+          reservationDate: todayStr,
+          reservationTime: `${todayStr} 20:30`,
+          durationMinutes: 120,
+          channel: 'VIP Concierge',
+          occasion: 'Birthday Celebration',
+          dietaryNotes: 'Vegan tasting for 2 guests',
+          depositAmount: 2500,
+          depositStatus: 'Paid',
+          tableNumber: 'VIP-1',
+          zone: 'Private Lounge',
+          assignedServer: 'Elena Vance',
+          notes: 'Pre-ordered custom chocolate celebration cake',
+          status: 'Confirmed',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch._id,
+          reservationCode: 'RES-10412',
+          guestName: 'Liam & Chloe Bennett',
+          guestPhone: '+1 (415) 890-7741',
+          guestEmail: 'chloe.b@pacificstudio.io',
+          partySize: 2,
+          reservationDate: tomorrowStr,
+          reservationTime: `${tomorrowStr} 18:45`,
+          durationMinutes: 90,
+          channel: 'Google Reserve',
+          occasion: 'Date Night',
+          dietaryNotes: 'Shellfish allergy',
+          depositAmount: 0,
+          depositStatus: 'None',
+          tableNumber: 'T-01',
+          zone: 'Main Dining',
+          assignedServer: 'Hannah Kim',
+          notes: 'Prefers sommelier pairing recommendations',
+          status: 'Confirmed',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch._id,
+          reservationCode: 'RES-10413',
+          guestName: 'Everest Founders Roundtable',
+          guestPhone: '+977 9801-445512',
+          guestEmail: 'ops@everestfounders.org',
+          partySize: 6,
+          reservationDate: nextDayStr,
+          reservationTime: `${nextDayStr} 13:00`,
+          durationMinutes: 120,
+          channel: 'Phone',
+          occasion: 'Executive Luncheon',
+          dietaryNotes: 'Vegetarian options needed',
+          depositAmount: 2000,
+          depositStatus: 'Pending',
+          tableNumber: 'T-04',
+          zone: 'Main Dining',
+          assignedServer: 'Elena Vance',
+          notes: 'Separate AV-quiet dining section',
+          status: 'Pending',
+        },
+      ]);
+    }
+
+    // 20. ATTENDANCE MANAGEMENT SEED DATA
+    let attShifts = await this.attShiftModel.find({ tenantId: tenant1._id }).exec();
+    if (attShifts.length === 0) {
+      attShifts = await this.attShiftModel.create([
+        {
+          tenantId: tenant1._id,
+          name: 'Early Bakery & Prep',
+          code: 'SHF-EARLY',
+          startTime: '05:00',
+          endTime: '13:30',
+          breakMinutes: 30,
+          graceMinutes: 10,
+          minFullDayMinutes: 480,
+          overtimeAfterMinutes: 480,
+          isNightShift: false,
+          colorHex: '#B45309',
+          description: 'Morning viennoiserie, sourdough fermentation, and commissary prep.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Standard Day Operations',
+          code: 'SHF-DAY',
+          startTime: '09:00',
+          endTime: '17:30',
+          breakMinutes: 30,
+          graceMinutes: 15,
+          minFullDayMinutes: 480,
+          overtimeAfterMinutes: 480,
+          isNightShift: false,
+          colorHex: '#059669',
+          description: 'General management, FOH lunch service, and retail storefront coverage.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Kitchen Split & Dinner Pass',
+          code: 'SHF-SPLIT',
+          startTime: '11:00',
+          endTime: '20:00',
+          breakMinutes: 60,
+          graceMinutes: 15,
+          minFullDayMinutes: 480,
+          overtimeAfterMinutes: 480,
+          isNightShift: false,
+          colorHex: '#1D4ED8',
+          description: 'Peak lunch-to-dinner culinary hot line and grill service.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Evening Bar & Closing',
+          code: 'SHF-EVE',
+          startTime: '15:00',
+          endTime: '23:30',
+          breakMinutes: 30,
+          graceMinutes: 15,
+          minFullDayMinutes: 480,
+          overtimeAfterMinutes: 480,
+          isNightShift: true,
+          colorHex: '#7C3AED',
+          description: 'Craft cocktail bar, dinner host stand, and POS settlement closeout.',
+          isActive: true,
+        },
+      ]);
+    }
+
+    let attDevices = await this.attDeviceModel.find({ tenantId: tenant1._id }).exec();
+    if (attDevices.length === 0 && t1Branches.length > 0) {
+      attDevices = await this.attDeviceModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: t1Branches[0]!._id,
+          branchName: t1Branches[0]!.name,
+          deviceCode: 'DEV-BIO-01',
+          name: 'Flagship Staff Entrance FaceID',
+          location: 'Back-of-House Staff Corridor',
+          deviceType: 'Face ID Terminal',
+          ipAddress: '192.168.10.21',
+          firmwareVersion: 'v4.8.2',
+          enrolledUsersCount: employeesT1.length,
+          status: 'Online',
+          lastSyncAt: new Date(),
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: (t1Branches[1] ?? t1Branches[0]!)._id,
+          branchName: (t1Branches[1] ?? t1Branches[0]!).name,
+          deviceCode: 'DEV-FP-02',
+          name: 'Harbor Bakery Fingerprint Gate',
+          location: 'Commissary Bakehouse Door',
+          deviceType: 'Fingerprint Scanner',
+          ipAddress: '192.168.20.14',
+          firmwareVersion: 'v3.5.0',
+          enrolledUsersCount: Math.max(4, employeesT1.length - 1),
+          status: 'Online',
+          lastSyncAt: new Date(),
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: (t1Branches[2] ?? t1Branches[0]!)._id,
+          branchName: (t1Branches[2] ?? t1Branches[0]!).name,
+          deviceCode: 'DEV-KIOSK-03',
+          name: 'Skyline Bar POS Kiosk Clock',
+          location: 'Rooftop Bar Terminal 1',
+          deviceType: 'POS Kiosk',
+          ipAddress: '192.168.30.11',
+          firmwareVersion: 'v2.9.4',
+          enrolledUsersCount: 5,
+          status: 'Online',
+          lastSyncAt: new Date(),
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: t1Branches[0]!._id,
+          branchName: t1Branches[0]!.name,
+          deviceCode: 'DEV-GEO-04',
+          name: 'Courier Mobile GPS Geofence',
+          location: '50m Venue Perimeter',
+          deviceType: 'Mobile Geofence',
+          ipAddress: 'cloud.restroos.app',
+          firmwareVersion: 'iOS/Android v5.1',
+          enrolledUsersCount: 3,
+          status: 'Maintenance',
+          lastSyncAt: new Date(Date.now() - 1000 * 60 * 120),
+        },
+      ]);
+    }
+
+    if ((await this.attScheduleModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && employeesT1.length > 0 && attShifts.length > 0) {
+      const schedDocs: Array<Record<string, unknown>> = [];
+      const dayOffsets = [0, 1, 2];
+      for (const offset of dayOffsets) {
+        const d = new Date();
+        d.setUTCDate(d.getUTCDate() + offset);
+        const dateStr = d.toISOString().slice(0, 10);
+        employeesT1.forEach((emp, idx) => {
+          const shift = attShifts[idx % attShifts.length]!;
+          schedDocs.push({
+            tenantId: tenant1._id,
+            branchId: emp.branchId,
+            branchName: emp.branchName || 'Flagship',
+            employeeId: String(emp._id),
+            employeeName: emp.fullName,
+            employeeCode: emp.employeeCode,
+            departmentName: emp.departmentName,
+            date: dateStr,
+            shiftId: String(shift._id),
+            shiftName: shift.name,
+            shiftCode: shift.code,
+            startTime: shift.startTime,
+            endTime: shift.endTime,
+            status: idx === 5 && offset === 2 ? 'Day Off' : 'Published',
+            notes: idx === 2 ? 'Early bake prep coverage' : '',
+          });
+        });
+      }
+      await this.attScheduleModel.create(schedDocs);
+    }
+
+    let attRecords = await this.attRecordModel.find({ tenantId: tenant1._id }).exec();
+    if (attRecords.length === 0 && employeesT1.length > 0 && attShifts.length > 0) {
+      const yest = new Date();
+      yest.setUTCDate(yest.getUTCDate() - 1);
+      const yestStr = yest.toISOString().slice(0, 10);
+
+      const e0 = employeesT1[0]!;
+      const e1 = employeesT1[1] ?? e0;
+      const e2 = employeesT1[2] ?? e0;
+      const e3 = employeesT1[3] ?? e0;
+      const e4 = employeesT1[4] ?? e0;
+      const e5 = employeesT1[5] ?? e0;
+
+      attRecords = await this.attRecordModel.create([
+        {
+          tenantId: tenant1._id, branchId: e0.branchId, branchName: e0.branchName,
+          employeeId: String(e0._id), employeeName: e0.fullName, employeeCode: e0.employeeCode, departmentName: e0.departmentName,
+          date: todayStr, shiftId: String(attShifts[1]?._id || attShifts[0]!._id), shiftName: 'Standard Day Operations',
+          scheduledStart: '09:00', scheduledEnd: '17:30', clockInTime: '08:54', clockOutTime: '',
+          breakMinutes: 30, workedMinutes: 360, overtimeMinutes: 0, lateMinutes: 0, earlyLeaveMinutes: 0,
+          isLive: true, currentState: 'Clocked In', source: 'Face ID', status: 'Present',
+          notes: 'Morning floor inspection completed',
+        },
+        {
+          tenantId: tenant1._id, branchId: e1.branchId, branchName: e1.branchName,
+          employeeId: String(e1._id), employeeName: e1.fullName, employeeCode: e1.employeeCode, departmentName: e1.departmentName,
+          date: todayStr, shiftId: String(attShifts[2]?._id || attShifts[0]!._id), shiftName: 'Kitchen Split & Dinner Pass',
+          scheduledStart: '11:00', scheduledEnd: '20:00', clockInTime: '11:22', clockOutTime: '',
+          breakMinutes: 30, workedMinutes: 250, overtimeMinutes: 0, lateMinutes: 22, earlyLeaveMinutes: 0,
+          isLive: true, currentState: 'Clocked In', source: 'Face ID', status: 'Late',
+          notes: 'Vendor delivery sign-off at loading bay',
+        },
+        {
+          tenantId: tenant1._id, branchId: e2.branchId, branchName: e2.branchName,
+          employeeId: String(e2._id), employeeName: e2.fullName, employeeCode: e2.employeeCode, departmentName: e2.departmentName,
+          date: todayStr, shiftId: String(attShifts[0]!._id), shiftName: 'Early Bakery & Prep',
+          scheduledStart: '05:00', scheduledEnd: '13:30', clockInTime: '04:55', clockOutTime: '14:45',
+          breakMinutes: 30, workedMinutes: 560, overtimeMinutes: 80, lateMinutes: 0, earlyLeaveMinutes: 0,
+          isLive: false, currentState: 'Clocked Out', source: 'Fingerprint', status: 'Present',
+          notes: 'Completed extra catering pastry batch',
+        },
+        {
+          tenantId: tenant1._id, branchId: e3.branchId, branchName: e3.branchName,
+          employeeId: String(e3._id), employeeName: e3.fullName, employeeCode: e3.employeeCode, departmentName: e3.departmentName,
+          date: todayStr, shiftId: String(attShifts[3]?._id || attShifts[0]!._id), shiftName: 'Evening Bar & Closing',
+          scheduledStart: '15:00', scheduledEnd: '23:30', clockInTime: '14:52', clockOutTime: '',
+          breakMinutes: 30, workedMinutes: 180, overtimeMinutes: 0, lateMinutes: 0, earlyLeaveMinutes: 0,
+          isLive: true, currentState: 'On Break', source: 'POS Kiosk', status: 'Present',
+          notes: 'Mid-shift meal break',
+        },
+        {
+          tenantId: tenant1._id, branchId: e4.branchId, branchName: e4.branchName,
+          employeeId: String(e4._id), employeeName: e4.fullName, employeeCode: e4.employeeCode, departmentName: e4.departmentName,
+          date: todayStr, shiftId: String(attShifts[3]?._id || attShifts[0]!._id), shiftName: 'Evening Bar & Closing',
+          scheduledStart: '15:00', scheduledEnd: '23:30', clockInTime: '', clockOutTime: '',
+          breakMinutes: 0, workedMinutes: 0, overtimeMinutes: 0, lateMinutes: 0, earlyLeaveMinutes: 0,
+          isLive: false, currentState: 'Clocked Out', source: '—', status: 'Absent',
+          notes: 'Awaiting evening check-in',
+        },
+        {
+          tenantId: tenant1._id, branchId: e5.branchId, branchName: e5.branchName,
+          employeeId: String(e5._id), employeeName: e5.fullName, employeeCode: e5.employeeCode, departmentName: e5.departmentName,
+          date: yestStr, shiftId: String(attShifts[3]?._id || attShifts[0]!._id), shiftName: 'Evening Bar & Closing',
+          scheduledStart: '17:00', scheduledEnd: '22:30', clockInTime: '16:58', clockOutTime: '23:45',
+          breakMinutes: 30, workedMinutes: 377, overtimeMinutes: 47, lateMinutes: 0, earlyLeaveMinutes: 0,
+          isLive: false, currentState: 'Clocked Out', source: 'Web / GPS', status: 'Present',
+          notes: 'Late dinner delivery wave coverage',
+        },
+      ]);
+    }
+
+    if ((await this.attEventModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && employeesT1.length > 0 && attDevices.length > 0) {
+      const e0 = employeesT1[0]!;
+      const e1 = employeesT1[1] ?? e0;
+      const e2 = employeesT1[2] ?? e0;
+      const e3 = employeesT1[3] ?? e0;
+      await this.attEventModel.create([
+        {
+          tenantId: tenant1._id, branchId: e0.branchId, branchName: e0.branchName,
+          employeeId: String(e0._id), employeeName: e0.fullName, employeeCode: e0.employeeCode, departmentName: e0.departmentName,
+          deviceId: String(attDevices[0]!._id), deviceName: attDevices[0]!.name,
+          eventType: 'Check-In', verificationMethod: 'Face ID', eventDate: todayStr,
+          eventTimestamp: new Date(Date.now() - 1000 * 60 * 360), locationNote: 'Match confidence 99.4%', status: 'Accepted',
+        },
+        {
+          tenantId: tenant1._id, branchId: e2.branchId, branchName: e2.branchName,
+          employeeId: String(e2._id), employeeName: e2.fullName, employeeCode: e2.employeeCode, departmentName: e2.departmentName,
+          deviceId: String(attDevices[1]!._id), deviceName: attDevices[1]!.name,
+          eventType: 'Check-In', verificationMethod: 'Fingerprint', eventDate: todayStr,
+          eventTimestamp: new Date(Date.now() - 1000 * 60 * 540), locationNote: 'Bakehouse door scan', status: 'Accepted',
+        },
+        {
+          tenantId: tenant1._id, branchId: e1.branchId, branchName: e1.branchName,
+          employeeId: String(e1._id), employeeName: e1.fullName, employeeCode: e1.employeeCode, departmentName: e1.departmentName,
+          deviceId: String(attDevices[0]!._id), deviceName: attDevices[0]!.name,
+          eventType: 'Check-In', verificationMethod: 'Face ID', eventDate: todayStr,
+          eventTimestamp: new Date(Date.now() - 1000 * 60 * 210), locationNote: '22 min past scheduled start', status: 'Flagged',
+        },
+        {
+          tenantId: tenant1._id, branchId: e3.branchId, branchName: e3.branchName,
+          employeeId: String(e3._id), employeeName: e3.fullName, employeeCode: e3.employeeCode, departmentName: e3.departmentName,
+          deviceId: String(attDevices[2]!._id), deviceName: attDevices[2]!.name,
+          eventType: 'Break-Start', verificationMethod: 'PIN', eventDate: todayStr,
+          eventTimestamp: new Date(Date.now() - 1000 * 60 * 18), locationNote: 'Rooftop Bar Terminal 1', status: 'Accepted',
+        },
+        {
+          tenantId: tenant1._id, branchId: e2.branchId, branchName: e2.branchName,
+          employeeId: String(e2._id), employeeName: e2.fullName, employeeCode: e2.employeeCode, departmentName: e2.departmentName,
+          deviceId: String(attDevices[1]!._id), deviceName: attDevices[1]!.name,
+          eventType: 'Check-Out', verificationMethod: 'Fingerprint', eventDate: todayStr,
+          eventTimestamp: new Date(Date.now() - 1000 * 60 * 12), locationNote: 'Shift complete (+80m OT)', status: 'Accepted',
+        },
+      ]);
+    }
+
+    if ((await this.attCorrectionModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && employeesT1.length > 0) {
+      const e1 = employeesT1[1] ?? employeesT1[0]!;
+      const e4 = employeesT1[4] ?? employeesT1[0]!;
+      const rec1 = attRecords.find((r) => r.employeeId === String(e1._id));
+      await this.attCorrectionModel.create([
+        {
+          tenantId: tenant1._id,
+          requestNumber: 'COR-20261',
+          employeeId: String(e1._id),
+          employeeName: e1.fullName,
+          employeeCode: e1.employeeCode,
+          departmentName: e1.departmentName,
+          attendanceRecordId: rec1 ? String(rec1._id) : '',
+          date: todayStr,
+          correctionType: 'Time Adjustment',
+          originalClockIn: '11:22',
+          originalClockOut: '',
+          requestedClockIn: '10:58',
+          requestedClockOut: '20:00',
+          requestedBreakMinutes: 60,
+          reason: 'Arrived on time at 10:58 to receive cold-chain ribeye delivery at loading dock before walking inside to biometric scanner.',
+          status: 'Pending',
+        },
+        {
+          tenantId: tenant1._id,
+          requestNumber: 'COR-20262',
+          employeeId: String(e4._id),
+          employeeName: e4.fullName,
+          employeeCode: e4.employeeCode,
+          departmentName: e4.departmentName,
+          attendanceRecordId: '',
+          date: '2026-12-01',
+          correctionType: 'Missed Clock-Out',
+          originalClockIn: '14:02',
+          originalClockOut: '',
+          requestedClockIn: '14:02',
+          requestedClockOut: '22:15',
+          requestedBreakMinutes: 30,
+          reason: 'POS terminal rebooted during closing batch; verified by Shift Lead.',
+          status: 'Approved',
+          reviewedBy: 'Elena Vance',
+          reviewedAt: new Date(Date.now() - 1000 * 60 * 60 * 12),
+          reviewNote: 'Confirmed with IRD Z-report closing timestamp.',
+        },
+      ]);
+    }
+
+    if ((await this.attOvertimeModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && employeesT1.length > 0) {
+      const e2 = employeesT1[2] ?? employeesT1[0]!;
+      const e5 = employeesT1[5] ?? employeesT1[0]!;
+      await this.attOvertimeModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: e2.branchId,
+          branchName: e2.branchName,
+          overtimeNumber: 'OT-3011',
+          employeeId: String(e2._id),
+          employeeName: e2.fullName,
+          employeeCode: e2.employeeCode,
+          departmentName: e2.departmentName,
+          date: todayStr,
+          hours: 1.5,
+          rateMultiplier: 1.5,
+          estimatedPay: 71.59,
+          source: 'Auto-Detected',
+          reason: 'Extended bakehouse shift for Design Studio catering pastry prep.',
+          status: 'Pending',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: e5.branchId,
+          branchName: e5.branchName,
+          overtimeNumber: 'OT-3010',
+          employeeId: String(e5._id),
+          employeeName: e5.fullName,
+          employeeCode: e5.employeeCode,
+          departmentName: e5.departmentName,
+          date: '2026-12-01',
+          hours: 2.0,
+          rateMultiplier: 1.5,
+          estimatedPay: 49.43,
+          source: 'Manual Claim',
+          reason: 'Covered rainy evening courier dispatch backlog past 22:30.',
+          status: 'Approved',
+          approvedBy: 'Elena Vance',
+          approvedAt: new Date(Date.now() - 1000 * 60 * 60 * 24),
+          reviewNote: 'Approved for Cycle 1 payroll inclusion.',
         },
       ]);
     }

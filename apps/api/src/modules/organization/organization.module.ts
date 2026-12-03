@@ -46,6 +46,7 @@ import {
   User,
 } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
+import { AttendanceController } from './attendance.controller.ts';
 import { HrController } from './hr.controller.ts';
 import { LeaveController } from './leave.controller.ts';
 import { PayrollController } from './payroll.controller.ts';
@@ -1273,6 +1274,6 @@ export class OrganizationController {
 }
 
 @Module({
-  controllers: [OrganizationController, LeaveController, PayrollController, HrController],
+  controllers: [OrganizationController, LeaveController, PayrollController, HrController, AttendanceController],
 })
 export class OrganizationModule {}

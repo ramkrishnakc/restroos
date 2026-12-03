@@ -546,14 +546,62 @@ export class DiningTable extends Document {
   @Prop({ type: String, required: true })
   tableNumber!: string;
 
+  @Prop({ type: String, default: 'Ground Floor' })
+  floorName!: string;
+
   @Prop({ type: String, default: 'Main Dining' })
   zone!: string;
 
   @Prop({ type: Number, default: 4 })
   seats!: number;
 
+  @Prop({ type: Number, default: 1 })
+  minCapacity!: number;
+
+  @Prop({ type: Number, default: 6 })
+  maxCapacity!: number;
+
   @Prop({ type: String, default: 'square' })
   shape!: 'round' | 'square' | 'rect';
+
+  @Prop({ type: Number, default: 80 })
+  posX!: number;
+
+  @Prop({ type: Number, default: 80 })
+  posY!: number;
+
+  @Prop({ type: Number, default: 112 })
+  width!: number;
+
+  @Prop({ type: Number, default: 96 })
+  height!: number;
+
+  @Prop({ type: Number, default: 0 })
+  rotation!: number;
+
+  @Prop({ type: Boolean, default: false })
+  isVip!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  isAccessible!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  isCombinable!: boolean;
+
+  @Prop({ type: String, default: '' })
+  combinedWith!: string;
+
+  @Prop({ type: Number, default: 0 })
+  minSpend!: number;
+
+  @Prop({ type: String, default: '' })
+  serverName!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: Date })
+  occupiedSince?: Date;
 
   @Prop({ type: String, default: 'Available' })
   status!: 'Available' | 'Occupied' | 'Reserved' | 'Cleaning';
@@ -567,12 +615,55 @@ export class DiningTable extends Document {
 export const DiningTableSchema = SchemaFactory.createForClass(DiningTable);
 
 @Schema({ timestamps: true })
+export class TableSettings extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: Number, default: 90 })
+  defaultTurnMinutes!: number;
+
+  @Prop({ type: Number, default: 15 })
+  reservationGraceMinutes!: number;
+
+  @Prop({ type: Number, default: 10 })
+  autoCleaningMinutes!: number;
+
+  @Prop({ type: Number, default: 16 })
+  gridSnapPx!: number;
+
+  @Prop({ type: Boolean, default: true })
+  enableOnlineFloorBooking!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  allowTableMerge!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  autoReserveFromBooking!: boolean;
+
+  @Prop({ type: Number, default: 20 })
+  defaultMaxPartySize!: number;
+
+  @Prop({ type: [String], default: ['Ground Floor', 'Garden & Terrace', 'Rooftop & Lounge'] })
+  floors!: string[];
+
+  @Prop({ type: [String], default: ['Main Dining', 'Bar Counter', 'Garden Patio', 'Private Lounge', 'Cafe Counter', 'Rooftop Deck'] })
+  zones!: string[];
+}
+export const TableSettingsSchema = SchemaFactory.createForClass(TableSettings);
+
+@Schema({ timestamps: true })
 export class Reservation extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
   tenantId!: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'Branch', required: true, index: true })
   branchId!: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  reservationCode!: string;
 
   @Prop({ type: String, required: true })
   guestName!: string;
@@ -586,17 +677,56 @@ export class Reservation extends Document {
   @Prop({ type: Number, required: true })
   partySize!: number;
 
+  @Prop({ type: String, default: '' })
+  reservationDate!: string;
+
   @Prop({ type: String, required: true })
   reservationTime!: string;
 
+  @Prop({ type: Number, default: 90 })
+  durationMinutes!: number;
+
+  @Prop({ type: String, default: 'Phone' })
+  channel!: 'Walk-in' | 'Phone' | 'Website' | 'Google Reserve' | 'VIP Concierge';
+
+  @Prop({ type: String, default: '' })
+  occasion!: string;
+
+  @Prop({ type: String, default: '' })
+  dietaryNotes!: string;
+
+  @Prop({ type: Number, default: 0 })
+  depositAmount!: number;
+
+  @Prop({ type: String, default: 'None' })
+  depositStatus!: 'None' | 'Pending' | 'Paid' | 'Refunded';
+
+  @Prop({ type: String, default: '' })
+  tableId!: string;
+
   @Prop({ type: String, default: '' })
   tableNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  zone!: string;
+
+  @Prop({ type: String, default: '' })
+  assignedServer!: string;
 
   @Prop({ type: String, default: '' })
   notes!: string;
 
   @Prop({ type: String, default: 'Confirmed' })
   status!: string;
+
+  @Prop({ type: Date })
+  checkedInAt?: Date;
+
+  @Prop({ type: Date })
+  completedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  cancelledReason!: string;
 }
 export const ReservationSchema = SchemaFactory.createForClass(Reservation);
 
@@ -3038,6 +3168,389 @@ export class HrPolicy extends Document {
   status!: 'Active' | 'Draft' | 'Archived';
 }
 export const HrPolicySchema = SchemaFactory.createForClass(HrPolicy);
+
+// ==========================================
+// ATTENDANCE MANAGEMENT SCHEMAS
+// ==========================================
+
+@Schema({ timestamps: true })
+export class AttendanceShift extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  code!: string;
+
+  @Prop({ type: String, required: true })
+  startTime!: string;
+
+  @Prop({ type: String, required: true })
+  endTime!: string;
+
+  @Prop({ type: Number, default: 30 })
+  breakMinutes!: number;
+
+  @Prop({ type: Number, default: 15 })
+  graceMinutes!: number;
+
+  @Prop({ type: Number, default: 480 })
+  minFullDayMinutes!: number;
+
+  @Prop({ type: Number, default: 480 })
+  overtimeAfterMinutes!: number;
+
+  @Prop({ type: Boolean, default: false })
+  isNightShift!: boolean;
+
+  @Prop({ type: String, default: '#059669' })
+  colorHex!: string;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const AttendanceShiftSchema = SchemaFactory.createForClass(AttendanceShift);
+
+@Schema({ timestamps: true })
+export class AttendanceSchedule extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, required: true, index: true })
+  employeeId!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, required: true })
+  date!: string;
+
+  @Prop({ type: String, required: true })
+  shiftId!: string;
+
+  @Prop({ type: String, required: true })
+  shiftName!: string;
+
+  @Prop({ type: String, default: '' })
+  shiftCode!: string;
+
+  @Prop({ type: String, default: '09:00' })
+  startTime!: string;
+
+  @Prop({ type: String, default: '17:00' })
+  endTime!: string;
+
+  @Prop({ type: String, default: 'Published' })
+  status!: 'Draft' | 'Published' | 'Day Off' | 'Swapped';
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const AttendanceScheduleSchema = SchemaFactory.createForClass(AttendanceSchedule);
+
+@Schema({ timestamps: true })
+export class AttendanceDevice extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  deviceCode!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: 'Staff Entrance' })
+  location!: string;
+
+  @Prop({ type: String, default: 'Face ID Terminal' })
+  deviceType!: 'Face ID Terminal' | 'Fingerprint Scanner' | 'RFID Badge Reader' | 'POS Kiosk' | 'Mobile Geofence';
+
+  @Prop({ type: String, default: '192.168.10.20' })
+  ipAddress!: string;
+
+  @Prop({ type: String, default: 'v4.2.1' })
+  firmwareVersion!: string;
+
+  @Prop({ type: Number, default: 12 })
+  enrolledUsersCount!: number;
+
+  @Prop({ type: String, default: 'Online' })
+  status!: 'Online' | 'Offline' | 'Maintenance';
+
+  @Prop({ type: Date, default: () => new Date() })
+  lastSyncAt!: Date;
+}
+export const AttendanceDeviceSchema = SchemaFactory.createForClass(AttendanceDevice);
+
+@Schema({ timestamps: true })
+export class AttendanceEvent extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, required: true, index: true })
+  employeeId!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, default: '' })
+  deviceId!: string;
+
+  @Prop({ type: String, default: 'Web POS Terminal' })
+  deviceName!: string;
+
+  @Prop({ type: String, required: true })
+  eventType!: 'Check-In' | 'Break-Start' | 'Break-End' | 'Check-Out';
+
+  @Prop({ type: String, default: 'Face ID' })
+  verificationMethod!: 'Face ID' | 'Fingerprint' | 'RFID Badge' | 'PIN' | 'Web / GPS';
+
+  @Prop({ type: String, required: true })
+  eventDate!: string;
+
+  @Prop({ type: Date, default: () => new Date() })
+  eventTimestamp!: Date;
+
+  @Prop({ type: String, default: 'Verified on-premise' })
+  locationNote!: string;
+
+  @Prop({ type: String, default: 'Accepted' })
+  status!: 'Accepted' | 'Flagged' | 'Duplicate';
+
+  @Prop({ type: String, default: '' })
+  rawNote!: string;
+}
+export const AttendanceEventSchema = SchemaFactory.createForClass(AttendanceEvent);
+
+@Schema({ timestamps: true })
+export class AttendanceRecord extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, required: true, index: true })
+  employeeId!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, required: true, index: true })
+  date!: string;
+
+  @Prop({ type: String, default: '' })
+  shiftId!: string;
+
+  @Prop({ type: String, default: 'Day Shift' })
+  shiftName!: string;
+
+  @Prop({ type: String, default: '09:00' })
+  scheduledStart!: string;
+
+  @Prop({ type: String, default: '17:00' })
+  scheduledEnd!: string;
+
+  @Prop({ type: String, default: '' })
+  clockInTime!: string;
+
+  @Prop({ type: String, default: '' })
+  clockOutTime!: string;
+
+  @Prop({ type: Number, default: 0 })
+  breakMinutes!: number;
+
+  @Prop({ type: Number, default: 0 })
+  workedMinutes!: number;
+
+  @Prop({ type: Number, default: 0 })
+  overtimeMinutes!: number;
+
+  @Prop({ type: Number, default: 0 })
+  lateMinutes!: number;
+
+  @Prop({ type: Number, default: 0 })
+  earlyLeaveMinutes!: number;
+
+  @Prop({ type: Boolean, default: false })
+  isLive!: boolean;
+
+  @Prop({ type: String, default: 'Clocked Out' })
+  currentState!: 'Clocked In' | 'On Break' | 'Clocked Out' | 'Absent' | 'On Leave';
+
+  @Prop({ type: String, default: 'Biometric' })
+  source!: string;
+
+  @Prop({ type: String, default: 'Present' })
+  status!: 'Present' | 'Late' | 'Half-Day' | 'Absent' | 'On Leave';
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const AttendanceRecordSchema = SchemaFactory.createForClass(AttendanceRecord);
+
+@Schema({ timestamps: true })
+export class AttendanceCorrection extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  requestNumber!: string;
+
+  @Prop({ type: String, required: true })
+  employeeId!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, default: '' })
+  attendanceRecordId!: string;
+
+  @Prop({ type: String, required: true })
+  date!: string;
+
+  @Prop({ type: String, default: 'Time Adjustment' })
+  correctionType!: 'Missed Clock-In' | 'Missed Clock-Out' | 'Time Adjustment' | 'Break Correction' | 'Shift Override';
+
+  @Prop({ type: String, default: '' })
+  originalClockIn!: string;
+
+  @Prop({ type: String, default: '' })
+  originalClockOut!: string;
+
+  @Prop({ type: String, default: '' })
+  requestedClockIn!: string;
+
+  @Prop({ type: String, default: '' })
+  requestedClockOut!: string;
+
+  @Prop({ type: Number, default: 30 })
+  requestedBreakMinutes!: number;
+
+  @Prop({ type: String, required: true })
+  reason!: string;
+
+  @Prop({ type: String, default: 'Pending' })
+  status!: 'Pending' | 'Approved' | 'Rejected';
+
+  @Prop({ type: String, default: '' })
+  reviewedBy!: string;
+
+  @Prop({ type: Date })
+  reviewedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  reviewNote!: string;
+}
+export const AttendanceCorrectionSchema = SchemaFactory.createForClass(AttendanceCorrection);
+
+@Schema({ timestamps: true })
+export class AttendanceOvertime extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, required: true })
+  overtimeNumber!: string;
+
+  @Prop({ type: String, required: true })
+  employeeId!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, required: true })
+  date!: string;
+
+  @Prop({ type: Number, required: true })
+  hours!: number;
+
+  @Prop({ type: Number, default: 1.5 })
+  rateMultiplier!: number;
+
+  @Prop({ type: Number, default: 0 })
+  estimatedPay!: number;
+
+  @Prop({ type: String, default: 'Auto-Detected' })
+  source!: 'Auto-Detected' | 'Manual Claim';
+
+  @Prop({ type: String, default: '' })
+  reason!: string;
+
+  @Prop({ type: String, default: 'Pending' })
+  status!: 'Pending' | 'Approved' | 'Rejected' | 'Paid';
+
+  @Prop({ type: String, default: '' })
+  approvedBy!: string;
+
+  @Prop({ type: Date })
+  approvedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  reviewNote!: string;
+}
+export const AttendanceOvertimeSchema = SchemaFactory.createForClass(AttendanceOvertime);
 
 
 

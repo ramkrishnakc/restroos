@@ -51,6 +51,8 @@ export const ALL_PERMISSIONS = [
   'procurement:write',
   'hr:read',
   'hr:write',
+  'attendance:read',
+  'attendance:write',
   'payroll:read',
   'payroll:write',
   'finance:read',
@@ -120,6 +122,8 @@ export const PERMISSION_CATALOG: PermissionCatalogItem[] = [
 
   { key: 'hr:read', module: 'HR & Payroll', label: 'View HR, Leave & Org', description: 'View departments, designations, staff directory, leave requests, goals, and policies.', scope: 'read' },
   { key: 'hr:write', module: 'HR & Payroll', label: 'Manage HR, Leave & Org', description: 'Manage departments, designations, onboarding, leaves, reviews, and HR policies.', scope: 'write' },
+  { key: 'attendance:read', module: 'HR & Payroll', label: 'View Attendance & Rosters', description: 'Monitor live clock-ins, punch events, daily records, shifts, schedules, and overtime.', scope: 'read' },
+  { key: 'attendance:write', module: 'HR & Payroll', label: 'Manage Attendance & Devices', description: 'Record punches, approve corrections/overtime, configure shifts, rosters, and biometric devices.', scope: 'write' },
   { key: 'payroll:read', module: 'HR & Payroll', label: 'View Payroll & Compensation', description: 'View salary structures, pay periods, payroll runs, slips, and payouts.', scope: 'read' },
   { key: 'payroll:write', module: 'HR & Payroll', label: 'Run & Disburse Payroll', description: 'Configure salary structures, execute payroll runs, and disburse payouts.', scope: 'write' },
 

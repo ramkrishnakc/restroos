@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
+import { AttendancePage } from './pages/AttendancePage';
 import { CateringPage } from './pages/CateringPage';
 import { CustomersMarketingPage } from './pages/CustomersMarketingPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -64,6 +65,7 @@ export default function App() {
       <Route path="/procurement" element={<ProtectedShell><ProcurementPage /></ProtectedShell>} />
       <Route path="/hr" element={<ProtectedShell><HrManagementPage /></ProtectedShell>} />
       <Route path="/employees" element={<ProtectedShell><EmployeesPage /></ProtectedShell>} />
+      <Route path="/attendance" element={<ProtectedShell><AttendancePage /></ProtectedShell>} />
       <Route path="/leave" element={<ProtectedShell><LeaveManagementPage /></ProtectedShell>} />
       <Route path="/payroll" element={<ProtectedShell><PayrollManagementPage /></ProtectedShell>} />
       <Route path="/org" element={<ProtectedShell><OrgAccessPage /></ProtectedShell>} />
