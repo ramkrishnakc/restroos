@@ -1,8 +1,12 @@
 import type { PaginationMeta } from '@restro/shared';
 import {
   Activity,
+  ArrowDown,
+  ArrowUp,
   CheckSquare,
   ChefHat,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Flame,
   GitBranch,
@@ -11,6 +15,7 @@ import {
   Plus,
   Printer,
   RefreshCw,
+  Search,
   Square,
   Trash2,
 } from 'lucide-react';
@@ -91,6 +96,7 @@ interface PerformanceData {
     avgPrepMin: number;
     slaPct: number;
   }>;
+  stationMeta?: PaginationMeta;
   courseBreakdown: Array<{ course: string; count: number }>;
   recentCompleted: TicketRow[];
 }
@@ -111,9 +117,37 @@ export function KitchenDisplayPage() {
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
-  // Display filters
+  // Display filters + search / sort / pagination
   const [station, setStation] = useState('All');
   const [status, setStatus] = useState('All');
+  const [displaySearch, setDisplaySearch] = useState('');
+  const [displaySortBy, setDisplaySortBy] = useState('createdAt');
+  const [displaySortOrder, setDisplaySortOrder] = useState<'asc' | 'desc'>('desc');
+  const [displayPage, setDisplayPage] = useState(1);
+  const [displayMeta, setDisplayMeta] = useState<PaginationMeta>({ page: 1, limit: 12, total: 0, totalPages: 1 });
+
+  // Performance station table pagination / search / sort
+  const [perfSearch, setPerfSearch] = useState('');
+  const [perfSortBy, setPerfSortBy] = useState('totalTickets');
+  const [perfSortOrder, setPerfSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [perfPage, setPerfPage] = useState(1);
+
+  // Routing rules table pagination / search / sort
+  const [routingMeta, setRoutingMeta] = useState<PaginationMeta>({ page: 1, limit: 10, total: 0, totalPages: 1 });
+  const [routingSearch, setRoutingSearch] = useState('');
+  const [routingStatusFilter, setRoutingStatusFilter] = useState('All');
+  const [routingSortBy, setRoutingSortBy] = useState('priority');
+  const [routingSortOrder, setRoutingSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [routingPage, setRoutingPage] = useState(1);
+
+  // Stations grid pagination / search / sort
+  const [pagedStations, setPagedStations] = useState<KitchenStationRow[]>([]);
+  const [stationMeta, setStationMeta] = useState<PaginationMeta>({ page: 1, limit: 9, total: 0, totalPages: 1 });
+  const [stationSearch, setStationSearch] = useState('');
+  const [stationStatusFilter, setStationStatusFilter] = useState('All');
+  const [stationSortBy, setStationSortBy] = useState('name');
+  const [stationSortOrder, setStationSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [stationPage, setStationPage] = useState(1);
 
   // Tickets List DataTable state
   const [listRows, setListRows] = useState<TicketRow[]>([]);
@@ -151,13 +185,53 @@ export function KitchenDisplayPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  const loadStationsAndRules = async () => {
-    const [stRes, rrRes] = await Promise.all([
-      apiClient.get('/operations/kitchen-stations'),
-      apiClient.get('/operations/kitchen-routing'),
-    ]);
+  const loadStationLookups = async () => {
+    const stRes = await apiClient.get('/operations/kitchen-stations', { params: { limit: 100 } });
     setStations(stRes.data.items ?? []);
-    setRoutingRules(rrRes.data.items ?? []);
+  };
+
+  const fetchRoutingRules = async () => {
+    setLoading(true);
+    try {
+      const res = await apiClient.get('/operations/kitchen-routing', {
+        params: {
+          page: routingPage,
+          limit: 10,
+          search: routingSearch || undefined,
+          status: routingStatusFilter === 'All' ? undefined : routingStatusFilter === 'Paused' ? 'Inactive' : 'Active',
+          sortBy: routingSortBy,
+          sortOrder: routingSortOrder,
+        },
+      });
+      setRoutingRules(res.data.items ?? []);
+      if (res.data.meta) setRoutingMeta(res.data.meta);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const fetchStationsGrid = async () => {
+    setLoading(true);
+    try {
+      const res = await apiClient.get('/operations/kitchen-stations', {
+        params: {
+          page: stationPage,
+          limit: 9,
+          search: stationSearch || undefined,
+          status: stationStatusFilter !== 'All' ? stationStatusFilter : undefined,
+          sortBy: stationSortBy,
+          sortOrder: stationSortOrder,
+        },
+      });
+      setPagedStations(res.data.items ?? []);
+      if (res.data.meta) setStationMeta(res.data.meta);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const loadStationsAndRules = async () => {
+    await Promise.all([loadStationLookups(), fetchRoutingRules(), fetchStationsGrid()]);
   };
 
   const fetchDisplayTickets = () => {
@@ -165,13 +239,20 @@ export function KitchenDisplayPage() {
     apiClient
       .get('/operations/kitchen-tickets', {
         params: {
-          limit: 50,
+          page: displayPage,
+          limit: 12,
           branchId: branchId || undefined,
           category: station !== 'All' ? station : undefined,
           status: status !== 'All' ? status : undefined,
+          search: displaySearch || undefined,
+          sortBy: displaySortBy,
+          sortOrder: displaySortOrder,
         },
       })
-      .then((res) => setTickets(res.data.items ?? []))
+      .then((res) => {
+        setTickets(res.data.items ?? []);
+        if (res.data.meta) setDisplayMeta(res.data.meta);
+      })
       .finally(() => setLoading(false));
   };
 
@@ -199,24 +280,60 @@ export function KitchenDisplayPage() {
   const fetchPerformance = () => {
     setLoading(true);
     apiClient
-      .get('/operations/kitchen-performance', { params: { branchId: branchId || undefined } })
+      .get('/operations/kitchen-performance', {
+        params: {
+          branchId: branchId || undefined,
+          search: perfSearch || undefined,
+          sortBy: perfSortBy,
+          sortOrder: perfSortOrder,
+          page: perfPage,
+          limit: 8,
+        },
+      })
       .then((res) => setPerformance(res.data))
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
-    loadStationsAndRules();
+    loadStationLookups();
   }, [tenant?._id]);
 
   useEffect(() => {
     if (tab === 'display') fetchDisplayTickets();
     else if (tab === 'tickets') fetchTicketsList();
     else if (tab === 'performance') fetchPerformance();
-    else if (tab === 'stations' || tab === 'routing') {
-      setLoading(true);
-      loadStationsAndRules().finally(() => setLoading(false));
-    }
-  }, [tab, branchId, station, status, listPage, listSearch, listStatusFilter, listSortBy, listSortOrder, tenant?._id]);
+    else if (tab === 'routing') fetchRoutingRules();
+    else if (tab === 'stations') fetchStationsGrid();
+  }, [
+    tab,
+    branchId,
+    station,
+    status,
+    displaySearch,
+    displaySortBy,
+    displaySortOrder,
+    displayPage,
+    perfSearch,
+    perfSortBy,
+    perfSortOrder,
+    perfPage,
+    routingPage,
+    routingSearch,
+    routingStatusFilter,
+    routingSortBy,
+    routingSortOrder,
+    stationPage,
+    stationSearch,
+    stationStatusFilter,
+    stationSortBy,
+    stationSortOrder,
+    listPage,
+    listSearch,
+    listStatusFilter,
+    listSortBy,
+    listSortOrder,
+    tenant?._id,
+  ]);
 
   const advanceTicket = async (ticket: TicketRow) => {
     const order: Array<TicketRow['status']> = ['Queued', 'Preparing', 'Ready', 'Served'];
@@ -375,13 +492,13 @@ export function KitchenDisplayPage() {
       {/* TAB 1: KITCHEN DISPLAY */}
       {tab === 'display' && (
         <div className="space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
               {stationFilterNames.map((st) => (
                 <button
                   key={st}
                   type="button"
-                  onClick={() => setStation(st)}
+                  onClick={() => { setDisplayPage(1); setStation(st); }}
                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     station === st
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -393,21 +510,51 @@ export function KitchenDisplayPage() {
               ))}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-              {STATUSES.map((s) => (
-                <button
-                  key={s}
-                  type="button"
-                  onClick={() => setStatus(s)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                    status === s
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {s}
-                </button>
-              ))}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-52">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={displaySearch}
+                  onChange={(e) => { setDisplayPage(1); setDisplaySearch(e.target.value); }}
+                  placeholder="Search order, table, chef..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <select
+                value={displaySortBy}
+                onChange={(e) => { setDisplayPage(1); setDisplaySortBy(e.target.value); }}
+                className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="createdAt">Sort: Ticket Time</option>
+                <option value="priority">Sort: Priority</option>
+                <option value="status">Sort: Status</option>
+                <option value="station">Sort: Station</option>
+                <option value="orderNumber">Sort: Order #</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => { setDisplayPage(1); setDisplaySortOrder((o) => (o === 'asc' ? 'desc' : 'asc')); }}
+                className="p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {displaySortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+              </button>
+              <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {STATUSES.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => { setDisplayPage(1); setStatus(s); }}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      status === s
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {s}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
@@ -536,6 +683,16 @@ export function KitchenDisplayPage() {
               })}
             </div>
           )}
+
+          {tickets.length > 0 && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-slate-500">
+              <span className="tabular-nums">Page {displayMeta.page} of {displayMeta.totalPages} · {displayMeta.total} tickets</span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={displayMeta.page <= 1} onClick={() => setDisplayPage((p) => p - 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"><ChevronLeft className="w-3.5 h-3.5" />Prev</button>
+                <button type="button" disabled={displayMeta.page >= displayMeta.totalPages} onClick={() => setDisplayPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40">Next<ChevronRight className="w-3.5 h-3.5" /></button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -566,37 +723,36 @@ export function KitchenDisplayPage() {
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
-              <h3 className="text-sm font-semibold">Station Throughput &amp; SLA Compliance</h3>
-              <div className="overflow-x-auto">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 text-left">
-                      <th className="py-2">Station</th>
-                      <th className="py-2 text-right">Active</th>
-                      <th className="py-2 text-right">Done</th>
-                      <th className="py-2 text-right">Target SLA</th>
-                      <th className="py-2 text-right">Avg Prep</th>
-                      <th className="py-2 text-right">SLA %</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {performance.stationMetrics.map((m) => (
-                      <tr key={m.station}>
-                        <td className="py-2.5 font-medium">{m.station}</td>
-                        <td className="py-2.5 text-right font-mono">{m.activeTickets}</td>
-                        <td className="py-2.5 text-right font-mono">{m.completedTickets}</td>
-                        <td className="py-2.5 text-right font-mono">{m.slaTargetMin}m</td>
-                        <td className="py-2.5 text-right font-mono">{m.avgPrepMin}m</td>
-                        <td className="py-2.5 text-right font-mono font-semibold text-emerald-600">{m.slaPct}%</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+            <div className="lg:col-span-2">
+              <DataTable
+                rows={performance.stationMetrics}
+                rowKey={(m) => m.station}
+                loading={loading}
+                search={perfSearch}
+                onSearchChange={(v) => { setPerfPage(1); setPerfSearch(v); }}
+                searchPlaceholder="Search station metrics..."
+                sortBy={perfSortBy}
+                sortOrder={perfSortOrder}
+                onSortChange={(field) => {
+                  setPerfPage(1);
+                  if (perfSortBy === field) setPerfSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+                  else { setPerfSortBy(field); setPerfSortOrder('desc'); }
+                }}
+                meta={performance.stationMeta}
+                onPageChange={setPerfPage}
+                toolbarExtra={<span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Station Throughput &amp; SLA</span>}
+                columns={[
+                  { key: 'station', label: 'Station', sortable: true, render: (m) => <span className="font-medium text-xs">{m.station}</span> },
+                  { key: 'activeTickets', label: 'Active', sortable: true, align: 'right', render: (m) => <span className="font-mono text-xs">{m.activeTickets}</span> },
+                  { key: 'completedTickets', label: 'Done', sortable: true, align: 'right', render: (m) => <span className="font-mono text-xs">{m.completedTickets}</span> },
+                  { key: 'slaTargetMin', label: 'Target SLA', sortable: true, align: 'right', render: (m) => <span className="font-mono text-xs">{m.slaTargetMin}m</span> },
+                  { key: 'avgPrepMin', label: 'Avg Prep', sortable: true, align: 'right', render: (m) => <span className="font-mono text-xs">{m.avgPrepMin}m</span> },
+                  { key: 'slaPct', label: 'SLA %', sortable: true, align: 'right', render: (m) => <span className="font-mono text-xs font-semibold text-emerald-600">{m.slaPct}%</span> },
+                ]}
+              />
             </div>
 
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4 h-fit">
               <h3 className="text-sm font-semibold">Course Mix</h3>
               <div className="space-y-3">
                 {performance.courseBreakdown.map((c) => (
@@ -617,23 +773,40 @@ export function KitchenDisplayPage() {
           rows={routingRules}
           rowKey={(r) => r._id}
           loading={loading}
+          search={routingSearch}
+          onSearchChange={(v) => { setRoutingPage(1); setRoutingSearch(v); }}
+          searchPlaceholder="Search rule name, condition, or station..."
+          filterOptions={['All', 'Active', 'Paused']}
+          activeFilter={routingStatusFilter}
+          onFilterChange={(v) => { setRoutingPage(1); setRoutingStatusFilter(v); }}
+          sortBy={routingSortBy}
+          sortOrder={routingSortOrder}
+          onSortChange={(field) => {
+            setRoutingPage(1);
+            if (routingSortBy === field) setRoutingSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+            else { setRoutingSortBy(field); setRoutingSortOrder('asc'); }
+          }}
+          meta={routingMeta}
+          onPageChange={setRoutingPage}
           columns={[
-            { key: 'priority', label: 'Priority', render: (r) => <span className="font-mono font-semibold">#{r.priority}</span> },
-            { key: 'name', label: 'Rule Name', render: (r) => <span className="font-medium">{r.name}</span> },
+            { key: 'priority', label: 'Priority', sortable: true, render: (r) => <span className="font-mono font-semibold">#{r.priority}</span> },
+            { key: 'name', label: 'Rule Name', sortable: true, render: (r) => <span className="font-medium">{r.name}</span> },
             {
-              key: 'match',
+              key: 'matchValue',
               label: 'Condition',
+              sortable: true,
               render: (r) => (
                 <span className="font-mono text-xs bg-slate-100 dark:bg-slate-800 px-2 py-0.5 rounded">
                   {r.matchType} = &quot;{r.matchValue}&quot;
                 </span>
               ),
             },
-            { key: 'targetStation', label: 'Target Station', render: (r) => <span className="font-semibold text-accent">{r.targetStation}</span> },
-            { key: 'course', label: 'Course', render: (r) => <span className="text-xs">{r.course}</span> },
+            { key: 'targetStation', label: 'Target Station', sortable: true, render: (r) => <span className="font-semibold text-accent">{r.targetStation}</span> },
+            { key: 'course', label: 'Course', sortable: true, render: (r) => <span className="text-xs">{r.course}</span> },
             {
               key: 'autoRush',
               label: 'Auto-Rush',
+              sortable: true,
               render: (r) => (
                 <button
                   type="button"
@@ -701,10 +874,10 @@ export function KitchenDisplayPage() {
           meta={listMeta}
           onPageChange={setListPage}
           columns={[
-            { key: 'orderNumber', label: 'Order #', render: (r) => <span className="font-mono font-semibold">{r.orderNumber}</span> },
+            { key: 'orderNumber', label: 'Order #', sortable: true, render: (r) => <span className="font-mono font-semibold">{r.orderNumber}</span> },
             { key: 'station', label: 'Station / Course', sortable: true, render: (r) => <div><div className="font-medium">{r.station}</div><div className="text-[11px] text-slate-500">{r.course || 'Main'} · {r.serviceType} {r.tableNumber}</div></div> },
             { key: 'items', label: 'Items', render: (r) => <span className="text-xs text-slate-600 dark:text-slate-300">{r.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}</span> },
-            { key: 'assignedChef', label: 'Chef', render: (r) => <span className="text-xs">{r.assignedChef || 'Station Queue'}</span> },
+            { key: 'assignedChef', label: 'Chef', sortable: true, render: (r) => <span className="text-xs">{r.assignedChef || 'Station Queue'}</span> },
             { key: 'prepDurationSec', label: 'Prep Time', sortable: true, align: 'right', render: (r) => <span className="font-mono text-xs">{r.prepDurationSec ? `${Math.round(r.prepDurationSec / 60)}m ${r.prepDurationSec % 60}s` : 'In Queue'}</span> },
             { key: 'status', label: 'Status', sortable: true, render: (r) => <span className={`text-xs font-medium ${r.status === 'Served' ? 'text-emerald-600' : r.status === 'Ready' ? 'text-sky-600' : 'text-amber-600'}`}>{r.status}</span> },
             {
@@ -726,49 +899,105 @@ export function KitchenDisplayPage() {
 
       {/* TAB 5: KITCHEN STATIONS */}
       {tab === 'stations' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {stations.map((st) => (
-            <div key={st._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
-              <div className="flex items-start justify-between">
-                <div className="flex items-center gap-2.5">
-                  <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: st.displayColor }} />
-                  <div>
-                    <h3 className="text-base font-semibold">{st.name}</h3>
-                    <div className="font-mono text-[11px] text-slate-500">{st.code}</div>
-                  </div>
-                </div>
-                <span className={`text-xs font-medium ${st.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>
-                  {st.isActive ? 'Online' : 'Offline'}
-                </span>
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-60">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={stationSearch}
+                  onChange={(e) => { setStationPage(1); setStationSearch(e.target.value); }}
+                  placeholder="Search station, code, printer..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
               </div>
-              <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400 font-mono">
-                <div>SLA Target: {st.slaMinutes} min</div>
-                <div>Capacity: {st.maxConcurrentTickets} tix</div>
-              </div>
-              <div className="flex items-center gap-1.5 text-xs text-slate-500">
-                <Printer className="w-3.5 h-3.5" />
-                <span>{st.printerName} {st.autoPrintTicket ? '(Auto-print)' : ''}</span>
-              </div>
-              <div className="text-xs text-slate-500">
-                Staff: {(st.assignedStaff ?? []).length ? st.assignedStaff.join(', ') : 'Unassigned'}
-              </div>
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-                <button type="button" onClick={() => openStationModal(st)} className="text-xs font-medium text-accent hover:underline">
-                  Edit Station
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiClient.delete(`/operations/kitchen-stations/${st._id}`);
-                    loadStationsAndRules();
-                  }}
-                  className="text-xs text-red-600 hover:underline"
-                >
-                  Remove
-                </button>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setStationPage(1); setStationStatusFilter(st); }}
+                    className={`px-2.5 py-1 rounded-md font-medium ${stationStatusFilter === st ? 'bg-white dark:bg-slate-900 shadow-xs' : 'text-slate-500'}`}
+                  >
+                    {st}
+                  </button>
+                ))}
               </div>
             </div>
-          ))}
+            <div className="flex items-center gap-2">
+              <select
+                value={stationSortBy}
+                onChange={(e) => { setStationPage(1); setStationSortBy(e.target.value); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name">Sort: Name</option>
+                <option value="code">Sort: Code</option>
+                <option value="slaMinutes">Sort: Prep SLA</option>
+                <option value="maxConcurrentTickets">Sort: Queue Capacity</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => { setStationPage(1); setStationSortOrder((o) => (o === 'asc' ? 'desc' : 'asc')); }}
+                className="p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {stationSortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {pagedStations.map((st) => (
+              <div key={st._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+                <div className="flex items-start justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: st.displayColor }} />
+                    <div>
+                      <h3 className="text-base font-semibold">{st.name}</h3>
+                      <div className="font-mono text-[11px] text-slate-500">{st.code}</div>
+                    </div>
+                  </div>
+                  <span className={`text-xs font-medium ${st.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>
+                    {st.isActive ? 'Online' : 'Offline'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs text-slate-600 dark:text-slate-400 font-mono">
+                  <div>SLA Target: {st.slaMinutes} min</div>
+                  <div>Capacity: {st.maxConcurrentTickets} tix</div>
+                </div>
+                <div className="flex items-center gap-1.5 text-xs text-slate-500">
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>{st.printerName} {st.autoPrintTicket ? '(Auto-print)' : ''}</span>
+                </div>
+                <div className="text-xs text-slate-500">
+                  Staff: {(st.assignedStaff ?? []).length ? st.assignedStaff.join(', ') : 'Unassigned'}
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button type="button" onClick={() => openStationModal(st)} className="text-xs font-medium text-accent hover:underline">
+                    Edit Station
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiClient.delete(`/operations/kitchen-stations/${st._id}`);
+                      loadStationsAndRules();
+                    }}
+                    className="text-xs text-red-600 hover:underline"
+                  >
+                    Remove
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-slate-500">
+            <span className="tabular-nums">Page {stationMeta.page} of {stationMeta.totalPages} · {stationMeta.total} stations</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={stationMeta.page <= 1} onClick={() => setStationPage((p) => p - 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"><ChevronLeft className="w-3.5 h-3.5" />Prev</button>
+              <button type="button" disabled={stationMeta.page >= stationMeta.totalPages} onClick={() => setStationPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40">Next<ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
         </div>
       )}
 

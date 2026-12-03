@@ -400,6 +400,7 @@ export function OrdersPage() {
     {
       key: 'customerName',
       label: 'Customer & Table',
+      sortable: true,
       render: (r) => (
         <div>
           <div className="text-xs font-medium text-slate-900 dark:text-slate-100">{r.customerName}</div>
@@ -412,6 +413,7 @@ export function OrdersPage() {
     {
       key: 'channel',
       label: 'Channel / Mode',
+      sortable: true,
       render: (r) => (
         <div>
           <div className="text-xs font-medium">{r.channel}</div>
@@ -449,6 +451,7 @@ export function OrdersPage() {
     {
       key: 'paymentMethod',
       label: 'Payment',
+      sortable: true,
       render: (r) => (
         <div>
           <div className="text-xs font-medium">{r.paymentMethod}</div>

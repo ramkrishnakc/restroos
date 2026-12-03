@@ -87,7 +87,7 @@ export function EmployeesPage() {
           branchId: activeBranchId || undefined,
         },
       }),
-      apiClient.get('/organization/payroll/salary-structures'),
+      apiClient.get('/organization/payroll/salary-structures', { params: { limit: 100 } }),
     ])
       .then(([empRes, stRes]) => {
         setRows(empRes.data.items ?? []);

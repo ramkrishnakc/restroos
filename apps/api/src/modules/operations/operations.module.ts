@@ -111,7 +111,10 @@ export class OperationsController {
 
   @Get('menu')
   async listMenuItems(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['name', 'price', 'stockQty', 'category', 'createdAt']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'sku', 'price', 'cost', 'stockQty', 'category', 'kitchenStation', 'isAvailable', 'brandName', 'warrantyMonths', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const itemType = asCleanString(query.itemType, 20);
     if (itemType === 'menu' || itemType === 'retail') filter.itemType = itemType;
@@ -234,13 +237,28 @@ export class OperationsController {
 
   // --- MENU CATEGORIES ---
   @Get('menu-categories')
-  async listMenuCategories(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.categoryModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ displayOrder: 1, name: 1 })
-      .lean()
-      .exec();
-    return { items };
+  async listMenuCategories(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['displayOrder', 'name', 'code', 'kitchenStationDefault', 'catalogScope', 'isActive', 'createdAt'],
+      'displayOrder',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    const scope = asCleanString(query.category, 30);
+    if (scope && scope !== 'All') filter.catalogScope = scope;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { description: rx }, { kitchenStationDefault: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.categoryModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.categoryModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('menu-categories')
@@ -289,13 +307,26 @@ export class OperationsController {
 
   // --- MENUS & MENU BUILDER ---
   @Get('menus')
-  async listMenus(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.menuDefModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ createdAt: -1 })
-      .lean()
-      .exec();
-    return { items };
+  async listMenus(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'name', 'code', 'channel', 'activeFrom', 'isActive'],
+      'createdAt',
+      'desc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { description: rx }, { channel: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.menuDefModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.menuDefModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('menus')
@@ -361,13 +392,26 @@ export class OperationsController {
 
   // --- MODIFIER GROUPS ---
   @Get('modifier-groups')
-  async listModifierGroups(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.modifierGroupModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ name: 1 })
-      .lean()
-      .exec();
-    return { items };
+  async listModifierGroups(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'selectionType', 'required', 'minSelect', 'maxSelect', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { selectionType: rx }, { 'options.name': rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.modifierGroupModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.modifierGroupModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('modifier-groups')
@@ -438,13 +482,26 @@ export class OperationsController {
 
   // --- PRICE LISTS ---
   @Get('price-lists')
-  async listPriceLists(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.priceListModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ createdAt: -1 })
-      .lean()
-      .exec();
-    return { items };
+  async listPriceLists(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'name', 'code', 'channel', 'adjustmentType', 'adjustmentValue', 'isActive'],
+      'createdAt',
+      'desc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { channel: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.priceListModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.priceListModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('price-lists')
@@ -509,13 +566,26 @@ export class OperationsController {
 
   // --- TAX CATEGORIES ---
   @Get('tax-categories')
-  async listTaxCategories(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.taxCategoryModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ isDefault: -1, rate: -1 })
-      .lean()
-      .exec();
-    return { items };
+  async listTaxCategories(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'rate', 'taxType', 'irdTaxCode', 'isDefault', 'isActive', 'createdAt'],
+      'rate',
+      'desc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { taxType: rx }, { irdTaxCode: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.taxCategoryModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.taxCategoryModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('tax-categories')
@@ -567,13 +637,25 @@ export class OperationsController {
 
   // --- UNITS OF MEASUREMENT ---
   @Get('uoms')
-  async listUoms(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.uomModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ category: 1, name: 1 })
-      .lean()
-      .exec();
-    return { items };
+  async listUoms(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'symbol', 'category', 'baseUnitSymbol', 'conversionFactor', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const category = asCleanString(query.category, 40);
+    if (category && category !== 'All') filter.category = category;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { symbol: rx }, { category: rx }, { baseUnitSymbol: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.uomModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.uomModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('uoms')
@@ -632,7 +714,10 @@ export class OperationsController {
 
   @Get('orders')
   async listOrders(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'orderNumber', 'totalAmount', 'status', 'orderStatus']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'orderNumber', 'irdInvoiceNumber', 'customerName', 'channel', 'serviceType', 'tableNumber', 'totalAmount', 'paymentMethod', 'paymentStatus', 'kitchenStatus', 'status', 'orderStatus'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
@@ -1109,7 +1194,10 @@ export class OperationsController {
 
   @Get('kitchen-tickets')
   async listKitchenTickets(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'priority', 'status', 'station', 'prepDurationSec']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'orderNumber', 'tableNumber', 'course', 'assignedChef', 'priority', 'status', 'station', 'prepDurationSec'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
@@ -1191,8 +1279,9 @@ export class OperationsController {
   }
 
   @Get('kitchen-performance')
-  async getKitchenPerformance(@CurrentUser() auth: AuthenticatedContext, @Query('branchId') branchId?: string) {
+  async getKitchenPerformance(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchId = asCleanString(query?.branchId, 64);
     const branchMatch = branchId && Types.ObjectId.isValid(branchId) ? { branchId: new Types.ObjectId(branchId) } : {};
 
     const [tickets, stations] = await Promise.all([
@@ -1254,7 +1343,7 @@ export class OperationsController {
       stationBreakdownMap.set(t.station, entry);
     }
 
-    const stationMetrics = Array.from(stationBreakdownMap.values()).map((s) => ({
+    let stationMetrics = Array.from(stationBreakdownMap.values()).map((s) => ({
       station: s.station,
       totalTickets: s.total,
       activeTickets: s.active,
@@ -1271,6 +1360,24 @@ export class OperationsController {
       courseCounts.set(c, (courseCounts.get(c) ?? 0) + 1);
     }
 
+    const search = asCleanString(query?.search, 80).toLowerCase();
+    if (search) {
+      stationMetrics = stationMetrics.filter((s) => s.station.toLowerCase().includes(search));
+    }
+    const sortBy = asCleanString(query?.sortBy, 40) || 'totalTickets';
+    const sortDir = query?.sortOrder === 'asc' ? 1 : -1;
+    stationMetrics.sort((a, b) => {
+      if (sortBy === 'station') return a.station.localeCompare(b.station) * sortDir;
+      const av = Number((a as Record<string, unknown>)[sortBy] ?? 0);
+      const bv = Number((b as Record<string, unknown>)[sortBy] ?? 0);
+      return (av - bv) * sortDir;
+    });
+
+    const page = Math.max(1, Number(query?.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query?.limit) || 12));
+    const totalStations = stationMetrics.length;
+    const pagedStationMetrics = stationMetrics.slice((page - 1) * limit, page * limit);
+
     return {
       summary: {
         totalTickets,
@@ -1280,7 +1387,8 @@ export class OperationsController {
         avgPrepMinutes: Number((avgPrepSeconds / 60).toFixed(1)),
         slaCompliancePct,
       },
-      stationMetrics,
+      stationMetrics: pagedStationMetrics,
+      stationMeta: buildPaginationMeta(page, limit, totalStations),
       courseBreakdown: Array.from(courseCounts.entries()).map(([course, count]) => ({ course, count })),
       recentCompleted: completedTickets.slice(0, 8),
     };
@@ -1288,13 +1396,26 @@ export class OperationsController {
 
   // --- KITCHEN STATIONS ---
   @Get('kitchen-stations')
-  async listKitchenStations(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.stationModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ name: 1 })
-      .lean()
-      .exec();
-    return { items };
+  async listKitchenStations(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'printerName', 'slaMinutes', 'maxConcurrentTickets', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { printerName: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.stationModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.stationModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('kitchen-stations')
@@ -1347,13 +1468,26 @@ export class OperationsController {
 
   // --- KITCHEN ROUTING RULES ---
   @Get('kitchen-routing')
-  async listKitchenRouting(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.routingRuleModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ priority: 1 })
-      .lean()
-      .exec();
-    return { items };
+  async listKitchenRouting(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['priority', 'name', 'matchType', 'matchValue', 'targetStation', 'course', 'autoRush', 'isActive', 'createdAt'],
+      'priority',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { matchValue: rx }, { targetStation: rx }, { course: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.routingRuleModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.routingRuleModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('kitchen-routing')
@@ -1410,7 +1544,11 @@ export class OperationsController {
 
   @Get('tables')
   async listTables(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['tableNumber', 'zone', 'seats', 'status'], 'tableNumber');
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['tableNumber', 'zone', 'seats', 'shape', 'status', 'currentBillTotal', 'createdAt'],
+      'tableNumber',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
@@ -1471,7 +1609,10 @@ export class OperationsController {
 
   @Get('reservations')
   async listReservations(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['reservationTime', 'guestName', 'partySize', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['reservationTime', 'guestName', 'guestPhone', 'partySize', 'tableNumber', 'status', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
@@ -1540,7 +1681,10 @@ export class OperationsController {
 
   @Get('catering')
   async listCatering(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['eventDate', 'eventName', 'totalValue', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['eventDate', 'eventName', 'clientName', 'guestCount', 'packageName', 'totalValue', 'depositPaid', 'status', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -1595,7 +1739,10 @@ export class OperationsController {
 
   @Get('production')
   async listProduction(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'batchCode', 'productName', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'batchCode', 'productName', 'department', 'plannedQty', 'producedQty', 'wasteQty', 'leadChef', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -1661,7 +1808,10 @@ export class OperationsController {
 
   @Get('deliveries')
   async listDeliveries(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'orderNumber', 'etaMinutes', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'orderNumber', 'customerName', 'provider', 'riderName', 'etaMinutes', 'deliveryFee', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;

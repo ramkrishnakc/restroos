@@ -1,7 +1,10 @@
+import type { PaginationMeta } from '@restro/shared';
 import {
   Barcode,
   Boxes,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   FolderTree,
   Layers,
@@ -10,6 +13,7 @@ import {
   PackageCheck,
   Plus,
   RotateCcw,
+  Search,
   Settings,
   ShieldCheck,
   ShoppingBag,
@@ -23,6 +27,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import { useNavigate } from 'react-router-dom';
 import { IrdBillModal } from '../components/billing/IrdBillModal';
 import { RetailOperationsTabs } from '../components/retail/RetailOperationsTabs';
+import { DataTable } from '../components/ui/DataTable';
 import { ImageUploadField } from '../components/ui/ImageUploadField';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -164,8 +169,66 @@ export function RetailPage() {
   const [brands, setBrands] = useState<RetailBrandRow[]>([]);
   const [bundles, setBundles] = useState<RetailBundleRow[]>([]);
   const [categories, setCategories] = useState<CategoryRow[]>([]);
-  const [layoutZones, setLayoutZones] = useState<LayoutZoneRow[]>([]);
   const [availableSerials, setAvailableSerials] = useState<Array<{ _id: string; menuItemId?: string; serialNumber: string }>>([]);
+  const [reloadTick, setReloadTick] = useState(0);
+
+  // Tab 2: Products server-side search/filter/sort/pagination
+  const [pagedProducts, setPagedProducts] = useState<RetailItem[]>([]);
+  const [productsMeta, setProductsMeta] = useState<PaginationMeta>();
+  const [productsLoading, setProductsLoading] = useState(false);
+  const [prodPage, setProdPage] = useState(1);
+  const [prodSearch, setProdSearch] = useState('');
+  const [prodCatFilter, setProdCatFilter] = useState('All');
+  const [prodSort, setProdSort] = useState('createdAt:desc');
+
+  // Tab 3: Sale via POS client-side search/filter/sort/pagination
+  const [posSearch, setPosSearch] = useState('');
+  const [posCatFilter, setPosCatFilter] = useState('All');
+  const [posSort, setPosSort] = useState('name:asc');
+  const [posPage, setPosPage] = useState(1);
+
+  // Tab 4: Brands server-side search/filter/sort/pagination
+  const [pagedBrands, setPagedBrands] = useState<RetailBrandRow[]>([]);
+  const [brandsMeta, setBrandsMeta] = useState<PaginationMeta>();
+  const [brandsLoading, setBrandsLoading] = useState(false);
+  const [brandsPage, setBrandsPage] = useState(1);
+  const [brandsSearch, setBrandsSearch] = useState('');
+  const [brandsStatusFilter, setBrandsStatusFilter] = useState('All');
+  const [brandsSort, setBrandsSort] = useState('name:asc');
+
+  // Tab 5: Bundles server-side search/filter/sort/pagination
+  const [pagedBundles, setPagedBundles] = useState<RetailBundleRow[]>([]);
+  const [bundlesMeta, setBundlesMeta] = useState<PaginationMeta>();
+  const [bundlesLoading, setBundlesLoading] = useState(false);
+  const [bundlesPage, setBundlesPage] = useState(1);
+  const [bundlesSearch, setBundlesSearch] = useState('');
+  const [bundlesStatusFilter, setBundlesStatusFilter] = useState('All');
+  const [bundlesSort, setBundlesSort] = useState('createdAt:desc');
+
+  // Tab 6: Categories client-side search/filter/sort/pagination
+  const [catSearch, setCatSearch] = useState('');
+  const [catStatusFilter, setCatStatusFilter] = useState('All');
+  const [catSort, setCatSort] = useState('name:asc');
+  const [catPage, setCatPage] = useState(1);
+
+  // Tab 7: Inventory server-side DataTable search/filter/sort/pagination
+  const [invItems, setInvItems] = useState<RetailItem[]>([]);
+  const [invMeta, setInvMeta] = useState<PaginationMeta>();
+  const [invLoading, setInvLoading] = useState(false);
+  const [invPage, setInvPage] = useState(1);
+  const [invSearch, setInvSearch] = useState('');
+  const [invAvailFilter, setInvAvailFilter] = useState('All');
+  const [invSortBy, setInvSortBy] = useState('name');
+  const [invSortOrder, setInvSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  // Tab 8: Layout zones server-side search/filter/sort/pagination
+  const [pagedZones, setPagedZones] = useState<LayoutZoneRow[]>([]);
+  const [zonesMeta, setZonesMeta] = useState<PaginationMeta>();
+  const [zonesLoading, setZonesLoading] = useState(false);
+  const [zonesPage, setZonesPage] = useState(1);
+  const [zonesSearch, setZonesSearch] = useState('');
+  const [zonesTypeFilter, setZonesTypeFilter] = useState('All');
+  const [zonesSort, setZonesSort] = useState('zoneCode:asc');
 
   // Product modal (Create / Edit + ImageUploadField)
   const [productModalOpen, setProductModalOpen] = useState(false);
@@ -232,25 +295,221 @@ export function RetailPage() {
       apiClient.get('/retail/dashboard'),
       apiClient.get('/operations/menu', { params: { itemType: 'retail', limit: 120 } }),
       apiClient.get('/retail/brands', { params: { limit: 100 } }),
-      apiClient.get('/retail/bundles'),
-      apiClient.get('/operations/menu-categories'),
-      apiClient.get('/retail/layout-zones'),
+      apiClient.get('/retail/bundles', { params: { limit: 100 } }),
+      apiClient.get('/operations/menu-categories', { params: { limit: 100 } }),
       apiClient.get('/retail/serials', { params: { status: 'In Stock', limit: 100 } }),
-    ]).then(([dashRes, menuRes, brRes, bndRes, catRes, znRes, snRes]) => {
+    ]).then(([dashRes, menuRes, brRes, bndRes, catRes, snRes]) => {
       setDashboard(dashRes.data);
       setItems(menuRes.data.items ?? []);
       setBrands(brRes.data.items ?? []);
       setBundles(bndRes.data.items ?? []);
       const allCats = (catRes.data.items ?? []) as CategoryRow[];
       setCategories(allCats.filter((c) => c.catalogScope === 'retail' || c.catalogScope === 'both' || c.name.toLowerCase().includes('retail')));
-      setLayoutZones(znRes.data.items ?? []);
       setAvailableSerials(snRes.data.items ?? []);
+      setReloadTick((t) => t + 1);
     });
   };
 
   useEffect(() => {
     loadAll();
   }, [tenant?._id]);
+
+  // Paginated Products tab
+  useEffect(() => {
+    if (tab !== 'products') return;
+    setProductsLoading(true);
+    const [sortBy, sortOrder] = prodSort.split(':');
+    apiClient
+      .get('/operations/menu', {
+        params: {
+          itemType: 'retail',
+          page: prodPage,
+          limit: 9,
+          search: prodSearch || undefined,
+          category: prodCatFilter !== 'All' ? prodCatFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      })
+      .then((res) => {
+        setPagedProducts(res.data.items ?? []);
+        setProductsMeta(res.data.meta);
+      })
+      .finally(() => setProductsLoading(false));
+  }, [tab, tenant?._id, reloadTick, prodPage, prodSearch, prodCatFilter, prodSort]);
+
+  // Paginated Brands tab
+  useEffect(() => {
+    if (tab !== 'brands') return;
+    setBrandsLoading(true);
+    const [sortBy, sortOrder] = brandsSort.split(':');
+    apiClient
+      .get('/retail/brands', {
+        params: {
+          page: brandsPage,
+          limit: 9,
+          search: brandsSearch || undefined,
+          status: brandsStatusFilter !== 'All' ? brandsStatusFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      })
+      .then((res) => {
+        setPagedBrands(res.data.items ?? []);
+        setBrandsMeta(res.data.meta);
+      })
+      .finally(() => setBrandsLoading(false));
+  }, [tab, tenant?._id, reloadTick, brandsPage, brandsSearch, brandsStatusFilter, brandsSort]);
+
+  // Paginated Bundles tab
+  useEffect(() => {
+    if (tab !== 'bundles') return;
+    setBundlesLoading(true);
+    const [sortBy, sortOrder] = bundlesSort.split(':');
+    apiClient
+      .get('/retail/bundles', {
+        params: {
+          page: bundlesPage,
+          limit: 9,
+          search: bundlesSearch || undefined,
+          status: bundlesStatusFilter !== 'All' ? bundlesStatusFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      })
+      .then((res) => {
+        setPagedBundles(res.data.items ?? []);
+        setBundlesMeta(res.data.meta);
+      })
+      .finally(() => setBundlesLoading(false));
+  }, [tab, tenant?._id, reloadTick, bundlesPage, bundlesSearch, bundlesStatusFilter, bundlesSort]);
+
+  // Paginated Inventory tab
+  useEffect(() => {
+    if (tab !== 'inventory') return;
+    setInvLoading(true);
+    apiClient
+      .get('/operations/menu', {
+        params: {
+          itemType: 'retail',
+          page: invPage,
+          limit: 10,
+          search: invSearch || undefined,
+          availability: invAvailFilter === 'Available' ? 'available' : invAvailFilter === 'Unavailable' ? 'unavailable' : undefined,
+          sortBy: invSortBy,
+          sortOrder: invSortOrder,
+        },
+      })
+      .then((res) => {
+        setInvItems(res.data.items ?? []);
+        setInvMeta(res.data.meta);
+      })
+      .finally(() => setInvLoading(false));
+  }, [tab, tenant?._id, reloadTick, invPage, invSearch, invAvailFilter, invSortBy, invSortOrder]);
+
+  // Paginated Layout Zones tab
+  useEffect(() => {
+    if (tab !== 'layout') return;
+    setZonesLoading(true);
+    const [sortBy, sortOrder] = zonesSort.split(':');
+    apiClient
+      .get('/retail/layout-zones', {
+        params: {
+          page: zonesPage,
+          limit: 9,
+          search: zonesSearch || undefined,
+          category: zonesTypeFilter !== 'All' ? zonesTypeFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      })
+      .then((res) => {
+        setPagedZones(res.data.items ?? []);
+        setZonesMeta(res.data.meta);
+      })
+      .finally(() => setZonesLoading(false));
+  }, [tab, tenant?._id, reloadTick, zonesPage, zonesSearch, zonesTypeFilter, zonesSort]);
+
+  const handleInvSort = (field: string) => {
+    if (invSortBy === field) {
+      setInvSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setInvSortBy(field);
+      setInvSortOrder('asc');
+    }
+    setInvPage(1);
+  };
+
+  // Client-side filtered/sorted/paginated Sale via POS products & bundles
+  const POS_PAGE_SIZE = 8;
+  const filteredPosItems = useMemo(() => {
+    const q = posSearch.trim().toLowerCase();
+    const list = items.filter((it) => {
+      if (posCatFilter !== 'All' && it.category !== posCatFilter) return false;
+      if (!q) return true;
+      return (
+        it.name.toLowerCase().includes(q) ||
+        it.sku.toLowerCase().includes(q) ||
+        (it.brandName ?? '').toLowerCase().includes(q) ||
+        (it.barcode ?? '').toLowerCase().includes(q) ||
+        it.category.toLowerCase().includes(q)
+      );
+    });
+    const [field, dir] = posSort.split(':');
+    const mult = dir === 'desc' ? -1 : 1;
+    return [...list].sort((a, b) => {
+      if (field === 'price') return (a.price - b.price) * mult;
+      if (field === 'stockQty') return (a.stockQty - b.stockQty) * mult;
+      return a.name.localeCompare(b.name) * mult;
+    });
+  }, [items, posSearch, posCatFilter, posSort]);
+
+  const posTotalPages = Math.max(1, Math.ceil(filteredPosItems.length / POS_PAGE_SIZE));
+  const pagedPosItems = filteredPosItems.slice((posPage - 1) * POS_PAGE_SIZE, posPage * POS_PAGE_SIZE);
+
+  const filteredPosBundles = useMemo(() => {
+    const q = posSearch.trim().toLowerCase();
+    if (!q) return bundles;
+    return bundles.filter(
+      (b) =>
+        b.name.toLowerCase().includes(q) ||
+        b.sku.toLowerCase().includes(q) ||
+        b.items.some((x) => x.itemName.toLowerCase().includes(q)),
+    );
+  }, [bundles, posSearch]);
+
+  // Client-side filtered/sorted/paginated Categories
+  const CAT_PAGE_SIZE = 9;
+  const filteredCategories = useMemo(() => {
+    const q = catSearch.trim().toLowerCase();
+    const list = categories.filter((c) => {
+      if (catStatusFilter === 'Active' && !c.isActive) return false;
+      if (catStatusFilter === 'Inactive' && c.isActive) return false;
+      if (!q) return true;
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.code.toLowerCase().includes(q) ||
+        (c.description ?? '').toLowerCase().includes(q)
+      );
+    });
+    const [field, dir] = catSort.split(':');
+    const mult = dir === 'desc' ? -1 : 1;
+    return [...list].sort((a, b) => {
+      if (field === 'code') return a.code.localeCompare(b.code) * mult;
+      return a.name.localeCompare(b.name) * mult;
+    });
+  }, [categories, catSearch, catStatusFilter, catSort]);
+
+  const catTotalPages = Math.max(1, Math.ceil(filteredCategories.length / CAT_PAGE_SIZE));
+  const pagedCategories = filteredCategories.slice((catPage - 1) * CAT_PAGE_SIZE, catPage * CAT_PAGE_SIZE);
+
+  const retailCategoryOptions = useMemo(() => {
+    const set = new Set<string>(categories.map((c) => c.name));
+    items.forEach((it) => {
+      if (it.category) set.add(it.category);
+    });
+    return ['All', ...Array.from(set).sort()];
+  }, [categories, items]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -608,80 +867,159 @@ export function RetailPage() {
 
       {/* 2. PRODUCTS MANAGEMENT */}
       {tab === 'products' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {items.map((item) => (
-            <div
-              key={item._id}
-              className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col justify-between"
-            >
-              <div>
-                <div className="h-40 bg-slate-100 dark:bg-slate-800 relative">
-                  <img
-                    src={item.imageUrl || '/src/assets/images/restro_artisan_espresso_1796012070568.jpg'}
-                    alt={item.name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                  <span className="absolute top-2 left-2 px-2 py-0.5 text-[11px] font-medium bg-white/90 dark:bg-slate-900/90 rounded-md">
-                    {item.category}
-                  </span>
-                  {item.trackSerials && (
-                    <span className="absolute top-2 right-2 px-2 py-0.5 text-[11px] font-medium bg-sky-600 text-white rounded-md">
-                      Serialized
-                    </span>
-                  )}
-                </div>
-                <div className="p-4 space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{item.name}</h3>
-                      <div className="text-[11px] font-mono text-slate-500">
-                        {item.sku} {item.brandName ? `· ${item.brandName}` : ''}
-                      </div>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={prodSearch}
+                  onChange={(e) => { setProdSearch(e.target.value); setProdPage(1); }}
+                  placeholder="Search product, SKU, brand, barcode..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <select
+                value={prodCatFilter}
+                onChange={(e) => { setProdCatFilter(e.target.value); setProdPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {retailCategoryOptions.map((cat) => (
+                  <option key={cat} value={cat}>{cat === 'All' ? 'All Categories' : cat}</option>
+                ))}
+              </select>
+              <select
+                value={prodSort}
+                onChange={(e) => { setProdSort(e.target.value); setProdPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="createdAt:desc">Sort: Newest</option>
+                <option value="name:asc">Sort: Name (A–Z)</option>
+                <option value="name:desc">Sort: Name (Z–A)</option>
+                <option value="price:asc">Sort: Price (Low–High)</option>
+                <option value="price:desc">Sort: Price (High–Low)</option>
+                <option value="stockQty:asc">Sort: Low Stock First</option>
+              </select>
+            </div>
+            <button type="button" onClick={openCreateProduct} className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg">
+              <Plus className="w-3.5 h-3.5" /><span>Add Retail Product</span>
+            </button>
+          </div>
+
+          {productsLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              Loading retail products...
+            </div>
+          ) : pagedProducts.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              No retail products match your filters.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {pagedProducts.map((item) => (
+                <div
+                  key={item._id}
+                  className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden flex flex-col justify-between"
+                >
+                  <div>
+                    <div className="h-40 bg-slate-100 dark:bg-slate-800 relative">
+                      <img
+                        src={item.imageUrl || '/src/assets/images/restro_artisan_espresso_1796012070568.jpg'}
+                        alt={item.name}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover"
+                      />
+                      <span className="absolute top-2 left-2 px-2 py-0.5 text-[11px] font-medium bg-white/90 dark:bg-slate-900/90 rounded-md">
+                        {item.category}
+                      </span>
+                      {item.trackSerials && (
+                        <span className="absolute top-2 right-2 px-2 py-0.5 text-[11px] font-medium bg-sky-600 text-white rounded-md">
+                          Serialized
+                        </span>
+                      )}
                     </div>
-                    <div className="text-right">
-                      <div className="text-sm font-bold tabular-nums">{format(item.price)}</div>
-                      <div className="text-[11px] text-slate-500 tabular-nums">Cost {format(item.cost || 0)}</div>
+                    <div className="p-4 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{item.name}</h3>
+                          <div className="text-[11px] font-mono text-slate-500">
+                            {item.sku} {item.brandName ? `· ${item.brandName}` : ''}
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-sm font-bold tabular-nums">{format(item.price)}</div>
+                          <div className="text-[11px] text-slate-500 tabular-nums">Cost {format(item.cost || 0)}</div>
+                        </div>
+                      </div>
+                      <p className="text-xs text-slate-500 line-clamp-2">{item.description || 'Packaged retail merchandise.'}</p>
                     </div>
                   </div>
-                  <p className="text-xs text-slate-500 line-clamp-2">{item.description || 'Packaged retail merchandise.'}</p>
-                </div>
-              </div>
 
-              <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                <div className="text-xs text-slate-500 tabular-nums">
-                  Stock: <strong className="text-slate-900 dark:text-slate-100">{item.stockQty}</strong>
-                  {item.warrantyMonths ? ` · ${item.warrantyMonths}m wrn` : ''}
+                  <div className="px-4 py-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                    <div className="text-xs text-slate-500 tabular-nums">
+                      Stock: <strong className="text-slate-900 dark:text-slate-100">{item.stockQty}</strong>
+                      {item.warrantyMonths ? ` · ${item.warrantyMonths}m wrn` : ''}
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditProduct(item)}
+                        className="p-1.5 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800"
+                        title="Edit Product & Picture"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProduct(item._id)}
+                        className="p-1.5 border border-slate-200 dark:border-slate-700 text-red-600 rounded-md hover:bg-red-50 dark:hover:bg-red-950/30"
+                        title="Delete Product"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => pushItemToMainPos(item)}
+                        className="btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md"
+                      >
+                        <ShoppingCart className="w-3 h-3" />
+                        <span>POS</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openEditProduct(item)}
-                    className="p-1.5 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-50 dark:hover:bg-slate-800"
-                    title="Edit Product & Picture"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDeleteProduct(item._id)}
-                    className="p-1.5 border border-slate-200 dark:border-slate-700 text-red-600 rounded-md hover:bg-red-50 dark:hover:bg-red-950/30"
-                    title="Delete Product"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => pushItemToMainPos(item)}
-                    className="btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md"
-                  >
-                    <ShoppingCart className="w-3 h-3" />
-                    <span>POS</span>
-                  </button>
-                </div>
+              ))}
+            </div>
+          )}
+
+          {productsMeta && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{productsMeta.page}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{productsMeta.totalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{productsMeta.total}</strong> total products
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={productsMeta.page <= 1}
+                  onClick={() => setProdPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={productsMeta.page >= productsMeta.totalPages}
+                  onClick={() => setProdPage((p) => p + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
             </div>
-          ))}
+          )}
         </div>
       )}
 
@@ -690,61 +1028,127 @@ export function RetailPage() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <div className="lg:col-span-2 space-y-4">
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-              <div className="text-sm font-semibold">Retail Products & Serialized Units</div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {items.map((it) => {
-                  const itemSerials = availableSerials.filter((s) => s.menuItemId === it._id);
-                  return (
-                    <div key={it._id} className="p-3 border border-slate-200 dark:border-slate-800 rounded-xl flex items-center gap-3">
-                      <img
-                        src={it.imageUrl || '/src/assets/images/restro_artisan_espresso_1796012070568.jpg'}
-                        alt={it.name}
-                        referrerPolicy="no-referrer"
-                        className="w-12 h-12 rounded-lg object-cover shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-xs font-semibold truncate">{it.name}</div>
-                        <div className="text-[11px] text-slate-500">
-                          {format(it.price)} · Stock: {it.stockQty}
-                        </div>
-                        {it.trackSerials && itemSerials.length > 0 ? (
-                          <select
-                            defaultValue=""
-                            onChange={(e) => {
-                              if (e.target.value) {
-                                addToRetailCart(it, e.target.value);
-                                e.target.value = '';
-                              }
-                            }}
-                            className="mt-1.5 w-full px-2 py-1 text-[11px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded"
-                          >
-                            <option value="">+ Pick Serial # to Add ({itemSerials.length})</option>
-                            {itemSerials.map((sn) => (
-                              <option key={sn._id} value={sn.serialNumber}>
-                                {sn.serialNumber}
-                              </option>
-                            ))}
-                          </select>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => addToRetailCart(it)}
-                            className="mt-1.5 px-2.5 py-1 text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded"
-                          >
-                            + Add to Retail Sale
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-semibold">Retail Products & Serialized Units</div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative w-48">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={posSearch}
+                      onChange={(e) => { setPosSearch(e.target.value); setPosPage(1); }}
+                      placeholder="Search product or SKU..."
+                      className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                    />
+                  </div>
+                  <select
+                    value={posCatFilter}
+                    onChange={(e) => { setPosCatFilter(e.target.value); setPosPage(1); }}
+                    className="px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  >
+                    {retailCategoryOptions.map((cat) => (
+                      <option key={cat} value={cat}>{cat === 'All' ? 'All Categories' : cat}</option>
+                    ))}
+                  </select>
+                  <select
+                    value={posSort}
+                    onChange={(e) => { setPosSort(e.target.value); setPosPage(1); }}
+                    className="px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  >
+                    <option value="name:asc">Sort: Name (A–Z)</option>
+                    <option value="name:desc">Sort: Name (Z–A)</option>
+                    <option value="price:asc">Sort: Price (Low–High)</option>
+                    <option value="price:desc">Sort: Price (High–Low)</option>
+                    <option value="stockQty:desc">Sort: Highest Stock</option>
+                  </select>
+                </div>
               </div>
+              {pagedPosItems.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-500">No retail products match your search.</div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {pagedPosItems.map((it) => {
+                    const itemSerials = availableSerials.filter((s) => s.menuItemId === it._id);
+                    return (
+                      <div key={it._id} className="p-3 border border-slate-200 dark:border-slate-800 rounded-xl flex items-center gap-3">
+                        <img
+                          src={it.imageUrl || '/src/assets/images/restro_artisan_espresso_1796012070568.jpg'}
+                          alt={it.name}
+                          referrerPolicy="no-referrer"
+                          className="w-12 h-12 rounded-lg object-cover shrink-0"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <div className="text-xs font-semibold truncate">{it.name}</div>
+                          <div className="text-[11px] text-slate-500">
+                            {format(it.price)} · Stock: {it.stockQty}
+                          </div>
+                          {it.trackSerials && itemSerials.length > 0 ? (
+                            <select
+                              defaultValue=""
+                              onChange={(e) => {
+                                if (e.target.value) {
+                                  addToRetailCart(it, e.target.value);
+                                  e.target.value = '';
+                                }
+                              }}
+                              className="mt-1.5 w-full px-2 py-1 text-[11px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded"
+                            >
+                              <option value="">+ Pick Serial # to Add ({itemSerials.length})</option>
+                              {itemSerials.map((sn) => (
+                                <option key={sn._id} value={sn.serialNumber}>
+                                  {sn.serialNumber}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => addToRetailCart(it)}
+                              className="mt-1.5 px-2.5 py-1 text-[11px] font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded"
+                            >
+                              + Add to Retail Sale
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
-              {bundles.length > 0 && (
+              {filteredPosItems.length > POS_PAGE_SIZE && (
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
+                  <span className="tabular-nums">
+                    Page <strong className="text-slate-900 dark:text-slate-100">{posPage}</strong> of{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">{posTotalPages}</strong> ·{' '}
+                    <strong className="text-slate-900 dark:text-slate-100">{filteredPosItems.length}</strong> items
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      disabled={posPage <= 1}
+                      onClick={() => setPosPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" /><span>Prev</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={posPage >= posTotalPages}
+                      onClick={() => setPosPage((p) => Math.min(posTotalPages, p + 1))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"
+                    >
+                      <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {filteredPosBundles.length > 0 && (
                 <>
                   <div className="text-sm font-semibold pt-2">Retail Bundles</div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {bundles.map((bnd) => (
+                    {filteredPosBundles.map((bnd) => (
                       <button
                         key={bnd._id}
                         type="button"
@@ -859,36 +1263,96 @@ export function RetailPage() {
       {/* 4. BRANDS */}
       {tab === 'brands' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Manage partner brands, roasteries, and hardware manufacturers carried in retail stores.</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={brandsSearch}
+                  onChange={(e) => { setBrandsSearch(e.target.value); setBrandsPage(1); }}
+                  placeholder="Search brand name, code, country..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setBrandsStatusFilter(st); setBrandsPage(1); }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      brandsStatusFilter === st
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={brandsSort}
+                onChange={(e) => { setBrandsSort(e.target.value); setBrandsPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Sort: Name (A–Z)</option>
+                <option value="name:desc">Sort: Name (Z–A)</option>
+                <option value="country:asc">Sort: Country</option>
+                <option value="createdAt:desc">Sort: Newest</option>
+              </select>
+            </div>
             <button type="button" onClick={() => setBrandModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg">
               <Plus className="w-3.5 h-3.5" /><span>Add Brand</span>
             </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {brands.map((br) => (
-              <div key={br._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <div className="text-sm font-semibold">{br.name}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{br.code} · {br.country || 'Global'}</div>
+          {brandsLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">Loading brands...</div>
+          ) : pagedBrands.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">No partner brands match your filters.</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {pagedBrands.map((br) => (
+                <div key={br._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <div className="text-sm font-semibold">{br.name}</div>
+                      <div className="text-[11px] font-mono text-slate-500">{br.code} · {br.country || 'Global'}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiClient.delete(`/retail/brands/${br._id}`);
+                        loadAll();
+                      }}
+                      className="p-1 text-red-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await apiClient.delete(`/retail/brands/${br._id}`);
-                      loadAll();
-                    }}
-                    className="p-1 text-red-600"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <p className="text-xs text-slate-500">{br.description || 'Authorized retail supplier.'}</p>
+                  {br.supportContact && <div className="text-[11px] text-slate-500">Support: {br.supportContact}</div>}
                 </div>
-                <p className="text-xs text-slate-500">{br.description || 'Authorized retail supplier.'}</p>
-                {br.supportContact && <div className="text-[11px] text-slate-500">Support: {br.supportContact}</div>}
+              ))}
+            </div>
+          )}
+          {brandsMeta && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{brandsMeta.page}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{brandsMeta.totalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{brandsMeta.total}</strong> total brands
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={brandsMeta.page <= 1} onClick={() => setBrandsPage((p) => Math.max(1, p - 1))} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button type="button" disabled={brandsMeta.page >= brandsMeta.totalPages} onClick={() => setBrandsPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
           <Modal isOpen={brandModalOpen} onClose={() => setBrandModalOpen(false)} title="Add Retail Brand">
             <form onSubmit={handleCreateBrand} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -927,51 +1391,111 @@ export function RetailPage() {
       {/* 5. BUNDLES */}
       {tab === 'bundles' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Create promotional gift boxes and multi-item retail combos with instant POS checkout.</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={bundlesSearch}
+                  onChange={(e) => { setBundlesSearch(e.target.value); setBundlesPage(1); }}
+                  placeholder="Search bundle name or SKU..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setBundlesStatusFilter(st); setBundlesPage(1); }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      bundlesStatusFilter === st
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={bundlesSort}
+                onChange={(e) => { setBundlesSort(e.target.value); setBundlesPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="createdAt:desc">Sort: Newest</option>
+                <option value="name:asc">Sort: Name (A–Z)</option>
+                <option value="bundlePrice:asc">Sort: Price (Low–High)</option>
+                <option value="bundlePrice:desc">Sort: Price (High–Low)</option>
+              </select>
+            </div>
             <button type="button" onClick={() => setBundleModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg">
               <Plus className="w-3.5 h-3.5" /><span>Create Bundle</span>
             </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {bundles.map((bnd) => (
-              <div key={bnd._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <div className="text-sm font-semibold">{bnd.name}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{bnd.sku}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-sm font-bold tabular-nums">{format(bnd.bundlePrice)}</div>
-                    <div className="text-[11px] text-slate-400 line-through tabular-nums">{format(bnd.compareAtPrice)}</div>
-                  </div>
-                </div>
-                <div className="p-2.5 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs space-y-1">
-                  {bnd.items.map((it, idx) => (
-                    <div key={idx} className="flex justify-between">
-                      <span>{it.itemName}</span>
-                      <span className="font-mono">×{it.qty}</span>
+          {bundlesLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">Loading bundles...</div>
+          ) : pagedBundles.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">No retail bundles match your filters.</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {pagedBundles.map((bnd) => (
+                <div key={bnd._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <div className="text-sm font-semibold">{bnd.name}</div>
+                      <div className="text-[11px] font-mono text-slate-500">{bnd.sku}</div>
                     </div>
-                  ))}
+                    <div className="text-right">
+                      <div className="text-sm font-bold tabular-nums">{format(bnd.bundlePrice)}</div>
+                      <div className="text-[11px] text-slate-400 line-through tabular-nums">{format(bnd.compareAtPrice)}</div>
+                    </div>
+                  </div>
+                  <div className="p-2.5 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs space-y-1">
+                    {bnd.items.map((it, idx) => (
+                      <div key={idx} className="flex justify-between">
+                        <span>{it.itemName}</span>
+                        <span className="font-mono">×{it.qty}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-between items-center pt-1">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiClient.delete(`/retail/bundles/${bnd._id}`);
+                        loadAll();
+                      }}
+                      className="text-xs text-red-600 hover:underline"
+                    >
+                      Delete
+                    </button>
+                    <button type="button" onClick={() => pushBundleToMainPos(bnd)} className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md">
+                      <ShoppingCart className="w-3 h-3" /><span>Sell Bundle in POS</span>
+                    </button>
+                  </div>
                 </div>
-                <div className="flex justify-between items-center pt-1">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await apiClient.delete(`/retail/bundles/${bnd._id}`);
-                      loadAll();
-                    }}
-                    className="text-xs text-red-600 hover:underline"
-                  >
-                    Delete
-                  </button>
-                  <button type="button" onClick={() => pushBundleToMainPos(bnd)} className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md">
-                    <ShoppingCart className="w-3 h-3" /><span>Sell Bundle in POS</span>
-                  </button>
-                </div>
+              ))}
+            </div>
+          )}
+          {bundlesMeta && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{bundlesMeta.page}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{bundlesMeta.totalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{bundlesMeta.total}</strong> total bundles
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={bundlesMeta.page <= 1} onClick={() => setBundlesPage((p) => Math.max(1, p - 1))} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button type="button" disabled={bundlesMeta.page >= bundlesMeta.totalPages} onClick={() => setBundlesPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
           <Modal isOpen={bundleModalOpen} onClose={() => setBundleModalOpen(false)} title="Create Retail Bundle">
             <form onSubmit={handleCreateBundle} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">
@@ -1035,33 +1559,90 @@ export function RetailPage() {
       {/* 6. CATEGORIES */}
       {tab === 'categories' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Organize retail aisles and merchandise groups across storefront and POS.</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={catSearch}
+                  onChange={(e) => { setCatSearch(e.target.value); setCatPage(1); }}
+                  placeholder="Search retail categories..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setCatStatusFilter(st); setCatPage(1); }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      catStatusFilter === st
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={catSort}
+                onChange={(e) => { setCatSort(e.target.value); setCatPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Sort: Name (A–Z)</option>
+                <option value="name:desc">Sort: Name (Z–A)</option>
+                <option value="code:asc">Sort: Code</option>
+              </select>
+            </div>
             <button type="button" onClick={() => setCatModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg">
               <Plus className="w-3.5 h-3.5" /><span>Add Retail Category</span>
             </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {categories.map((c) => (
-              <div key={c._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex justify-between items-start">
-                <div>
-                  <div className="text-sm font-semibold">{c.name}</div>
-                  <div className="text-[11px] font-mono text-slate-500">{c.code}</div>
-                  <div className="text-xs text-slate-500 mt-1">{c.description || 'Retail merchandise group'}</div>
+          {pagedCategories.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">No retail categories match your filters.</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {pagedCategories.map((c) => (
+                <div key={c._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex justify-between items-start">
+                  <div>
+                    <div className="text-sm font-semibold">{c.name}</div>
+                    <div className="text-[11px] font-mono text-slate-500">{c.code}</div>
+                    <div className="text-xs text-slate-500 mt-1">{c.description || 'Retail merchandise group'}</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiClient.delete(`/operations/menu-categories/${c._id}`);
+                      loadAll();
+                    }}
+                    className="p-1 text-red-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiClient.delete(`/operations/menu-categories/${c._id}`);
-                    loadAll();
-                  }}
-                  className="p-1 text-red-600"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
+              ))}
+            </div>
+          )}
+          {filteredCategories.length > CAT_PAGE_SIZE && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{catPage}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{catTotalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{filteredCategories.length}</strong> categories
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={catPage <= 1} onClick={() => setCatPage((p) => Math.max(1, p - 1))} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button type="button" disabled={catPage >= catTotalPages} onClick={() => setCatPage((p) => Math.min(catTotalPages, p + 1))} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
           <Modal isOpen={catModalOpen} onClose={() => setCatModalOpen(false)} title="Add Retail Category">
             <form onSubmit={handleCreateCategory} className="space-y-3">
               <div>
@@ -1087,104 +1668,218 @@ export function RetailPage() {
 
       {/* 7. INVENTORY & STOCK ADJUSTMENT */}
       {tab === 'inventory' && (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
-              <tr>
-                <th className="py-3 px-4">Product</th>
-                <th className="py-3 px-4">SKU / Barcode</th>
-                <th className="py-3 px-4">Brand / Category</th>
-                <th className="py-3 px-4 text-right">Stock Qty</th>
-                <th className="py-3 px-4 text-right">Unit Cost</th>
-                <th className="py-3 px-4 text-right">Retail Valuation</th>
-                <th className="py-3 px-4 text-right">Adjust</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {items.map((it) => (
-                <tr key={it._id}>
-                  <td className="py-3 px-4 font-medium flex items-center gap-2.5">
-                    <img
-                      src={it.imageUrl || '/src/assets/images/restro_artisan_espresso_1796012070568.jpg'}
-                      alt={it.name}
-                      referrerPolicy="no-referrer"
-                      className="w-8 h-8 rounded object-cover"
-                    />
-                    <span>{it.name}</span>
-                  </td>
-                  <td className="py-3 px-4 font-mono">
-                    <div>{it.sku}</div>
-                    <div className="text-[11px] text-slate-500">{it.barcode || '-'}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div>{it.brandName || 'House Brand'}</div>
-                    <div className="text-[11px] text-slate-500">{it.category}</div>
-                  </td>
-                  <td className="py-3 px-4 text-right font-semibold tabular-nums">{it.stockQty}</td>
-                  <td className="py-3 px-4 text-right tabular-nums">{format(it.cost || 0)}</td>
-                  <td className="py-3 px-4 text-right font-semibold tabular-nums">{format((it.stockQty || 0) * it.price)}</td>
-                  <td className="py-3 px-4 text-right">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setAdjItemId(it._id);
-                        setAdjDelta(5);
-                        setAdjModalOpen(true);
-                      }}
-                      className="px-2.5 py-1 text-[11px] font-medium bg-slate-100 dark:bg-slate-800 rounded"
-                    >
-                      Adjust Stock
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          rows={invItems}
+          rowKey={(r) => r._id}
+          loading={invLoading}
+          search={invSearch}
+          onSearchChange={(v) => { setInvSearch(v); setInvPage(1); }}
+          searchPlaceholder="Search product, SKU, barcode, or brand..."
+          filterOptions={['All', 'Available', 'Unavailable']}
+          activeFilter={invAvailFilter}
+          onFilterChange={(v) => { setInvAvailFilter(v); setInvPage(1); }}
+          sortBy={invSortBy}
+          sortOrder={invSortOrder}
+          onSortChange={handleInvSort}
+          meta={invMeta}
+          onPageChange={setInvPage}
+          toolbarExtra={
+            <button
+              type="button"
+              onClick={() => {
+                setAdjItemId(invItems[0]?._id ?? items[0]?._id ?? '');
+                setAdjDelta(5);
+                setAdjModalOpen(true);
+              }}
+              className="btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>Stock Adjustment</span>
+            </button>
+          }
+          columns={[
+            {
+              key: 'name',
+              label: 'Product',
+              sortable: true,
+              render: (it) => (
+                <div className="flex items-center gap-2.5">
+                  <img
+                    src={it.imageUrl || '/src/assets/images/restro_artisan_espresso_1796012070568.jpg'}
+                    alt={it.name}
+                    referrerPolicy="no-referrer"
+                    className="w-8 h-8 rounded object-cover"
+                  />
+                  <span className="text-xs font-medium">{it.name}</span>
+                </div>
+              ),
+            },
+            {
+              key: 'sku',
+              label: 'SKU / Barcode',
+              sortable: true,
+              render: (it) => (
+                <div className="font-mono text-xs">
+                  <div>{it.sku}</div>
+                  <div className="text-[11px] text-slate-500">{it.barcode || '-'}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'brandName',
+              label: 'Brand / Category',
+              sortable: true,
+              render: (it) => (
+                <div className="text-xs">
+                  <div>{it.brandName || 'House Brand'}</div>
+                  <div className="text-[11px] text-slate-500">{it.category}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'stockQty',
+              label: 'Stock Qty',
+              sortable: true,
+              align: 'right',
+              render: (it) => <span className="text-xs font-semibold tabular-nums">{it.stockQty}</span>,
+            },
+            {
+              key: 'cost',
+              label: 'Unit Cost',
+              sortable: true,
+              align: 'right',
+              render: (it) => <span className="text-xs tabular-nums">{format(it.cost || 0)}</span>,
+            },
+            {
+              key: 'price',
+              label: 'Retail Price / Valuation',
+              sortable: true,
+              align: 'right',
+              render: (it) => (
+                <div className="text-xs tabular-nums">
+                  <div className="font-semibold">{format((it.stockQty || 0) * it.price)}</div>
+                  <div className="text-[11px] text-slate-500">{format(it.price)} ea</div>
+                </div>
+              ),
+            },
+            {
+              key: 'actions',
+              label: 'Adjust',
+              align: 'right',
+              render: (it) => (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAdjItemId(it._id);
+                    setAdjDelta(5);
+                    setAdjModalOpen(true);
+                  }}
+                  className="px-2.5 py-1 text-[11px] font-medium bg-slate-100 dark:bg-slate-800 rounded"
+                >
+                  Adjust Stock
+                </button>
+              ),
+            },
+          ]}
+        />
       )}
 
       {/* 8. STORE LAYOUT / PLANOGRAM */}
       {tab === 'layout' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Define store display zones, aisles, shelf counts, and merchandising capacity.</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={zonesSearch}
+                  onChange={(e) => { setZonesSearch(e.target.value); setZonesPage(1); }}
+                  placeholder="Search zone name, code, aisle..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <select
+                value={zonesTypeFilter}
+                onChange={(e) => { setZonesTypeFilter(e.target.value); setZonesPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="All">All Zone Types</option>
+                {['Wall Bay', 'Island Gondola', 'Checkout Counter', 'Chiller Display', 'Service Desk'].map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </select>
+              <select
+                value={zonesSort}
+                onChange={(e) => { setZonesSort(e.target.value); setZonesPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="zoneCode:asc">Sort: Zone Code</option>
+                <option value="zoneName:asc">Sort: Zone Name</option>
+                <option value="capacityUnits:desc">Sort: Capacity</option>
+                <option value="shelvesCount:desc">Sort: Shelves</option>
+              </select>
+            </div>
             <button type="button" onClick={() => setZoneModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg">
               <Plus className="w-3.5 h-3.5" /><span>Add Layout Zone</span>
             </button>
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {layoutZones.map((zn) => (
-              <div key={zn._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <div className="text-sm font-semibold">{zn.zoneName}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{zn.zoneCode} · {zn.zoneType}</div>
+          {zonesLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">Loading layout zones...</div>
+          ) : pagedZones.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">No layout zones match your filters.</div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {pagedZones.map((zn) => (
+                <div key={zn._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <div className="text-sm font-semibold">{zn.zoneName}</div>
+                      <div className="text-[11px] font-mono text-slate-500">{zn.zoneCode} · {zn.zoneType}</div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiClient.delete(`/retail/layout-zones/${zn._id}`);
+                        loadAll();
+                      }}
+                      className="p-1 text-red-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await apiClient.delete(`/retail/layout-zones/${zn._id}`);
-                      loadAll();
-                    }}
-                    className="p-1 text-red-600"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
+                    <div><div className="text-[10px] text-slate-500">Aisle</div><div className="font-medium">{zn.aisle}</div></div>
+                    <div><div className="text-[10px] text-slate-500">Shelves</div><div className="font-medium tabular-nums">{zn.shelvesCount}</div></div>
+                    <div><div className="text-[10px] text-slate-500">Capacity</div><div className="font-medium tabular-nums">{zn.capacityUnits} u</div></div>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {zn.assignedCategories.map((c) => (
+                      <span key={c} className="px-2 py-0.5 text-[11px] bg-slate-100 dark:bg-slate-800 rounded">{c}</span>
+                    ))}
+                  </div>
+                  {zn.notes && <div className="text-xs text-slate-500">{zn.notes}</div>}
                 </div>
-                <div className="grid grid-cols-3 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
-                  <div><div className="text-[10px] text-slate-500">Aisle</div><div className="font-medium">{zn.aisle}</div></div>
-                  <div><div className="text-[10px] text-slate-500">Shelves</div><div className="font-medium tabular-nums">{zn.shelvesCount}</div></div>
-                  <div><div className="text-[10px] text-slate-500">Capacity</div><div className="font-medium tabular-nums">{zn.capacityUnits} u</div></div>
-                </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {zn.assignedCategories.map((c) => (
-                    <span key={c} className="px-2 py-0.5 text-[11px] bg-slate-100 dark:bg-slate-800 rounded">{c}</span>
-                  ))}
-                </div>
-                {zn.notes && <div className="text-xs text-slate-500">{zn.notes}</div>}
+              ))}
+            </div>
+          )}
+          {zonesMeta && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{zonesMeta.page}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{zonesMeta.totalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{zonesMeta.total}</strong> total zones
+              </span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={zonesMeta.page <= 1} onClick={() => setZonesPage((p) => Math.max(1, p - 1))} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button type="button" disabled={zonesMeta.page >= zonesMeta.totalPages} onClick={() => setZonesPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
           <Modal isOpen={zoneModalOpen} onClose={() => setZoneModalOpen(false)} title="Create Store Layout Zone">
             <form onSubmit={handleCreateZone} className="space-y-3">
               <div className="grid grid-cols-2 gap-3">

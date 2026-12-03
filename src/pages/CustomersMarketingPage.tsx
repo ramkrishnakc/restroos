@@ -46,6 +46,8 @@ export function CustomersMarketingPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const [modalOpen, setModalOpen] = useState(false);
   const [f1, setF1] = useState('');
@@ -57,7 +59,9 @@ export function CustomersMarketingPage() {
     setLoading(true);
     if (tab === 'customers') {
       apiClient
-        .get('/finance/customers', { params: { page, limit: 10, search: search || undefined, status: filter !== 'All' ? filter : undefined } })
+        .get('/finance/customers', {
+          params: { page, limit: 10, search: search || undefined, status: filter !== 'All' ? filter : undefined, sortBy, sortOrder },
+        })
         .then((res) => {
           setCustomers(res.data.items ?? []);
           setCustMeta(res.data.meta);
@@ -65,7 +69,9 @@ export function CustomersMarketingPage() {
         .finally(() => setLoading(false));
     } else {
       apiClient
-        .get('/finance/campaigns', { params: { page, limit: 10, search: search || undefined, status: filter !== 'All' ? filter : undefined } })
+        .get('/finance/campaigns', {
+          params: { page, limit: 10, search: search || undefined, status: filter !== 'All' ? filter : undefined, sortBy, sortOrder },
+        })
         .then((res) => {
           setCampaigns(res.data.items ?? []);
           setCampMeta(res.data.meta);
@@ -76,7 +82,17 @@ export function CustomersMarketingPage() {
 
   useEffect(() => {
     loadData();
-  }, [tab, page, search, filter, tenant?._id]);
+  }, [tab, page, search, filter, sortBy, sortOrder, tenant?._id]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -125,10 +141,10 @@ export function CustomersMarketingPage() {
       />
 
       <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-        <button type="button" onClick={() => { setTab('customers'); setFilter('All'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'customers' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+        <button type="button" onClick={() => { setTab('customers'); setFilter('All'); setPage(1); setSortBy('createdAt'); setSortOrder('desc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'customers' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
           Guest CRM Directory
         </button>
-        <button type="button" onClick={() => { setTab('marketing'); setFilter('All'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'marketing' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+        <button type="button" onClick={() => { setTab('marketing'); setFilter('All'); setPage(1); setSortBy('createdAt'); setSortOrder('desc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'marketing' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
           Promo Campaigns
         </button>
       </div>
@@ -143,14 +159,17 @@ export function CustomersMarketingPage() {
           filterOptions={['All', 'VIP', 'Gold', 'Silver', 'Regular']}
           activeFilter={filter}
           onFilterChange={(v) => { setFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={custMeta}
           onPageChange={setPage}
           columns={[
-            { key: 'name', label: 'Guest', render: (r) => <div><div className="font-medium">{r.name}</div><div className="text-xs text-slate-500">{r.email} · {r.phone}</div></div> },
-            { key: 'tier', label: 'Loyalty Tier', render: (r) => <span className="text-xs font-medium">{r.tier}</span> },
-            { key: 'loyaltyPoints', label: 'Points', align: 'right', render: (r) => <span className="font-mono">{r.loyaltyPoints.toLocaleString()} pts</span> },
-            { key: 'visitsCount', label: 'Visits', align: 'right', render: (r) => <span className="font-mono">{r.visitsCount}</span> },
-            { key: 'lifetimeSpend', label: 'Lifetime Spend', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(r.lifetimeSpend)}</span> },
+            { key: 'name', label: 'Guest', sortable: true, render: (r) => <div><div className="font-medium">{r.name}</div><div className="text-xs text-slate-500">{r.email} · {r.phone}</div></div> },
+            { key: 'tier', label: 'Loyalty Tier', sortable: true, render: (r) => <span className="text-xs font-medium">{r.tier}</span> },
+            { key: 'loyaltyPoints', label: 'Points', align: 'right', sortable: true, render: (r) => <span className="font-mono">{r.loyaltyPoints.toLocaleString()} pts</span> },
+            { key: 'visitsCount', label: 'Visits', align: 'right', sortable: true, render: (r) => <span className="font-mono">{r.visitsCount}</span> },
+            { key: 'lifetimeSpend', label: 'Lifetime Spend', align: 'right', sortable: true, render: (r) => <span className="font-mono font-semibold">{formatMoney(r.lifetimeSpend)}</span> },
             { key: 'dietaryPreferences', label: 'Dietary Notes', render: (r) => <span className="text-xs text-slate-500">{r.dietaryPreferences || '—'}</span> },
           ]}
         />
@@ -164,15 +183,18 @@ export function CustomersMarketingPage() {
           filterOptions={['All', 'Active', 'Paused']}
           activeFilter={filter}
           onFilterChange={(v) => { setFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={campMeta}
           onPageChange={setPage}
           columns={[
-            { key: 'name', label: 'Campaign', render: (r) => <div><div className="font-medium">{r.name}</div><div className="text-xs text-slate-500">{r.targetSegment} · {r.channel}</div></div> },
-            { key: 'promoCode', label: 'POS Promo Code', render: (r) => <span className="font-mono font-semibold">{r.promoCode}</span> },
-            { key: 'discount', label: 'Offer', render: (r) => <span className="font-mono text-xs">{r.discountType === 'Percentage' ? `${r.discountValue}% Off` : `${formatMoney(r.discountValue)} Off`}</span> },
-            { key: 'redemptions', label: 'Uses', align: 'right', render: (r) => <span className="font-mono">{r.redemptions}</span> },
-            { key: 'revenueAttributed', label: 'Attributed Revenue', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(r.revenueAttributed)}</span> },
-            { key: 'status', label: 'Status', render: (r) => <span className="text-xs font-medium">{r.status}</span> },
+            { key: 'name', label: 'Campaign', sortable: true, render: (r) => <div><div className="font-medium">{r.name}</div><div className="text-xs text-slate-500">{r.targetSegment} · {r.channel}</div></div> },
+            { key: 'promoCode', label: 'POS Promo Code', sortable: true, render: (r) => <span className="font-mono font-semibold">{r.promoCode}</span> },
+            { key: 'discountValue', label: 'Offer', sortable: true, render: (r) => <span className="font-mono text-xs">{r.discountType === 'Percentage' ? `${r.discountValue}% Off` : `${formatMoney(r.discountValue)} Off`}</span> },
+            { key: 'redemptions', label: 'Uses', align: 'right', sortable: true, render: (r) => <span className="font-mono">{r.redemptions}</span> },
+            { key: 'revenueAttributed', label: 'Attributed Revenue', align: 'right', sortable: true, render: (r) => <span className="font-mono font-semibold">{formatMoney(r.revenueAttributed)}</span> },
+            { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },
             {
               key: 'actions',
               label: 'Toggle',

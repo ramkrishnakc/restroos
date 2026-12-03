@@ -166,7 +166,10 @@ export class FinanceController {
   @Get('payments')
   @RequirePermissions('finance:read')
   async listPayments(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'amount', 'method', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'referenceNumber', 'orderNumber', 'amount', 'tipAmount', 'method', 'gateway', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -212,7 +215,11 @@ export class FinanceController {
   @Get('accounts')
   @RequirePermissions('finance:read')
   async listAccounts(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['code', 'name', 'accountType', 'balance'], 'code');
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['code', 'name', 'accountType', 'balance', 'status', 'createdAt'],
+      'code',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const accountType = asCleanString(query.category, 30);
     if (accountType && accountType !== 'All') filter.accountType = accountType;
@@ -250,7 +257,10 @@ export class FinanceController {
   @Get('reconciliations')
   @RequirePermissions('reconciliation:manage')
   async listReconciliations(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['shiftDate', 'variance', 'status', 'createdAt']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['shiftDate', 'branchName', 'expectedCash', 'countedCash', 'expectedCard', 'settledCard', 'variance', 'status', 'reconciledBy', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -321,7 +331,10 @@ export class FinanceController {
   @Get('customers')
   @RequirePermissions('customers:read')
   async listCustomers(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['name', 'lifetimeSpend', 'loyaltyPoints', 'visitsCount']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'email', 'phone', 'tier', 'lifetimeSpend', 'loyaltyPoints', 'visitsCount', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const tier = asCleanString(query.status, 30);
     if (tier && tier !== 'All') filter.tier = tier;
@@ -357,7 +370,10 @@ export class FinanceController {
   @Get('campaigns')
   @RequirePermissions('marketing:read')
   async listCampaigns(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'name', 'redemptions', 'revenueAttributed']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'name', 'promoCode', 'discountValue', 'targetSegment', 'channel', 'redemptions', 'revenueAttributed', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;

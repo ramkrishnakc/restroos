@@ -108,13 +108,26 @@ export class PayrollController {
   // --- SALARY STRUCTURES ---
   @Get('salary-structures')
   @RequirePermissions('payroll:read')
-  async listSalaryStructures(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.structureModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ isDefault: -1, name: 1 })
-      .lean()
-      .exec();
-    return { items };
+  async listSalaryStructures(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'employmentType', 'payFrequency', 'basicPercent', 'taxRatePercent', 'isDefault', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { employmentType: rx }, { description: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.structureModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.structureModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('salary-structures')
@@ -211,9 +224,25 @@ export class PayrollController {
   // --- PAYROLL PERIODS ---
   @Get('periods')
   @RequirePermissions('payroll:read')
-  async listPeriods(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.periodModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ startDate: -1 }).lean().exec();
-    return { items };
+  async listPeriods(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['startDate', 'endDate', 'payDate', 'periodCode', 'name', 'frequency', 'workingDays', 'status', 'createdAt'],
+      'startDate',
+      'desc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status && status !== 'All') filter.status = status;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { periodCode: rx }, { frequency: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.periodModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.periodModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('periods')
@@ -268,7 +297,10 @@ export class PayrollController {
   @Get('runs')
   @RequirePermissions('payroll:read')
   async listRuns(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'runNumber', 'periodLabel', 'totalNet', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'runNumber', 'periodLabel', 'payDate', 'departmentFilter', 'employeeCount', 'totalGross', 'totalDeductions', 'totalNet', 'paidCount', 'executedBy', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -466,7 +498,12 @@ export class PayrollController {
   @Get('payments')
   @RequirePermissions('payroll:read')
   async listPayments(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['paidAt', 'paymentNumber', 'employeeName', 'amount', 'status'], 'paidAt', 'desc');
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['paidAt', 'paymentNumber', 'employeeName', 'periodLabel', 'runNumber', 'paymentMethod', 'paymentReference', 'amount', 'paidBy', 'status'],
+      'paidAt',
+      'desc',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
@@ -582,7 +619,10 @@ export class PayrollController {
   @Get('history')
   @RequirePermissions('payroll:read')
   async listHistory(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'periodLabel', 'employeeName', 'netPay', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'periodLabel', 'runNumber', 'employeeName', 'employeeCode', 'departmentName', 'basePay', 'overtimeAndTips', 'grossPay', 'deductions', 'netPay', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;

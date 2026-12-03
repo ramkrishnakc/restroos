@@ -1235,6 +1235,27 @@ export class SubscriptionRecord extends Document {
 
   @Prop({ type: String, default: '2026-12-29' })
   renewalDate!: string;
+
+  @Prop({ type: String, default: '' })
+  billingEmail!: string;
+
+  @Prop({ type: String, default: '4242' })
+  paymentMethodLast4!: string;
+
+  @Prop({ type: Boolean, default: true })
+  autoRenew!: boolean;
+
+  @Prop({ type: String, default: '' })
+  trialEndsAt!: string;
+
+  @Prop({ type: String, default: '' })
+  lastBilledAt!: string;
+
+  @Prop({ type: [String], default: [] })
+  features!: string[];
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
 }
 export const SubscriptionRecordSchema = SchemaFactory.createForClass(SubscriptionRecord);
 

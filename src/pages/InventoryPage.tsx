@@ -129,8 +129,12 @@ export function InventoryPage() {
 
   // Batch Expiry
   const [batches, setBatches] = useState<BatchRow[]>([]);
+  const [batchMeta, setBatchMeta] = useState<PaginationMeta>();
+  const [batchPage, setBatchPage] = useState(1);
   const [batchSearch, setBatchSearch] = useState('');
   const [batchStatusFilter, setBatchStatusFilter] = useState('All');
+  const [batchSortBy, setBatchSortBy] = useState('expiryDate');
+  const [batchSortOrder, setBatchSortOrder] = useState<'asc' | 'desc'>('asc');
   const [batchModal, setBatchModal] = useState(false);
   const [bInvId, setBInvId] = useState('');
   const [bLot, setBLot] = useState('');
@@ -152,7 +156,7 @@ export function InventoryPage() {
 
   const loadReferenceLists = async () => {
     const [whRes, itemsAllRes] = await Promise.all([
-      apiClient.get('/supply/warehouses'),
+      apiClient.get('/supply/warehouses', { params: { limit: 100 } }),
       apiClient.get('/supply/inventory', { params: { limit: 100 } }),
     ]);
     const whs: WarehouseRef[] = whRes.data.items ?? [];
@@ -198,11 +202,18 @@ export function InventoryPage() {
     apiClient
       .get('/supply/batches', {
         params: {
+          page: batchPage,
+          limit: 10,
           search: batchSearch || undefined,
           status: batchStatusFilter !== 'All' ? batchStatusFilter : undefined,
+          sortBy: batchSortBy,
+          sortOrder: batchSortOrder,
         },
       })
-      .then((res) => setBatches(res.data.items ?? []))
+      .then((res) => {
+        setBatches(res.data.items ?? []);
+        setBatchMeta(res.data.meta);
+      })
       .finally(() => setLoading(false));
   };
 
@@ -214,13 +225,21 @@ export function InventoryPage() {
     if (tab === 'dashboard') loadDashboard();
     else if (tab === 'items') loadItems();
     else if (tab === 'batches') loadBatches();
-  }, [tab, page, search, statusFilter, warehouseFilter, sortBy, sortOrder, batchSearch, batchStatusFilter, branchId, tenant?._id]);
+  }, [tab, page, search, statusFilter, warehouseFilter, sortBy, sortOrder, batchPage, batchSearch, batchStatusFilter, batchSortBy, batchSortOrder, branchId, tenant?._id]);
 
   const handleSort = (field: string) => {
     if (sortBy === field) setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
     else {
       setSortBy(field);
       setSortOrder('asc');
+    }
+  };
+
+  const handleBatchSort = (field: string) => {
+    if (batchSortBy === field) setBatchSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+    else {
+      setBatchSortBy(field);
+      setBatchSortOrder('asc');
     }
   };
 
@@ -572,7 +591,7 @@ export function InventoryPage() {
                 );
               },
             },
-            { key: 'reorderLevel', label: 'Par', align: 'right', render: (r) => <span className="font-mono text-xs text-slate-500">{r.reorderLevel} {r.unit}</span> },
+            { key: 'reorderLevel', label: 'Par', sortable: true, align: 'right', render: (r) => <span className="font-mono text-xs text-slate-500">{r.reorderLevel} {r.unit}</span> },
             { key: 'unitCost', label: 'Unit Cost', sortable: true, align: 'right', render: (r) => <span className="font-mono">{formatMoney(r.unitCost)}</span> },
             { key: 'status', label: 'State', sortable: true, render: (r) => <span className={`text-xs font-medium ${r.status === 'Low Stock' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>{r.status}</span> },
             {
@@ -604,18 +623,24 @@ export function InventoryPage() {
           rowKey={(r) => r._id}
           loading={loading}
           search={batchSearch}
-          onSearchChange={setBatchSearch}
+          onSearchChange={(v) => { setBatchSearch(v); setBatchPage(1); }}
           searchPlaceholder="Search batch #, item, or supplier..."
           filterOptions={['All', 'Active', 'Expiring Soon', 'Expired', 'Depleted']}
           activeFilter={batchStatusFilter}
-          onFilterChange={setBatchStatusFilter}
+          onFilterChange={(v) => { setBatchStatusFilter(v); setBatchPage(1); }}
+          sortBy={batchSortBy}
+          sortOrder={batchSortOrder}
+          onSortChange={handleBatchSort}
+          meta={batchMeta}
+          onPageChange={setBatchPage}
           columns={[
-            { key: 'batchNumber', label: 'Batch / Lot #', render: (r) => <span className="font-mono font-semibold">{r.batchNumber}</span> },
-            { key: 'itemName', label: 'Item & Warehouse', render: (r) => <div><div className="font-medium">{r.itemName}</div><div className="text-[11px] text-slate-500">{r.warehouseName} · {r.supplierName}</div></div> },
-            { key: 'remainingQty', label: 'Remaining', align: 'right', render: (r) => <span className="font-mono text-xs">{r.remainingQty} / {r.quantity} {r.unit}</span> },
+            { key: 'batchNumber', label: 'Batch / Lot #', sortable: true, render: (r) => <span className="font-mono font-semibold">{r.batchNumber}</span> },
+            { key: 'itemName', label: 'Item & Warehouse', sortable: true, render: (r) => <div><div className="font-medium">{r.itemName}</div><div className="text-[11px] text-slate-500">{r.warehouseName} · {r.supplierName}</div></div> },
+            { key: 'remainingQty', label: 'Remaining', sortable: true, align: 'right', render: (r) => <span className="font-mono text-xs">{r.remainingQty} / {r.quantity} {r.unit}</span> },
             {
               key: 'expiryDate',
               label: 'Expiry / Days Left',
+              sortable: true,
               render: (r) => (
                 <div className="font-mono text-xs">
                   <div>{r.expiryDate}</div>
@@ -628,6 +653,7 @@ export function InventoryPage() {
             {
               key: 'status',
               label: 'Status',
+              sortable: true,
               render: (r) => (
                 <span className={`text-xs font-medium ${r.status === 'Expired' ? 'text-red-600' : r.status === 'Expiring Soon' ? 'text-amber-600' : r.status === 'Depleted' ? 'text-slate-400' : 'text-emerald-600'}`}>
                   {r.status}

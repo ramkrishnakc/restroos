@@ -171,9 +171,26 @@ export class LeaveController {
   // --- LEAVE TYPES ---
   @Get('types')
   @RequirePermissions('hr:read')
-  async listLeaveTypes(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.leaveTypeModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ name: 1 }).lean().exec();
-    return { items };
+  async listLeaveTypes(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'annualAllowanceDays', 'paidLeave', 'accrualRatePerMonth', 'carryForwardMaxDays', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { description: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.leaveTypeModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.leaveTypeModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('types')
@@ -246,9 +263,26 @@ export class LeaveController {
   // --- LEAVE POLICIES ---
   @Get('policies')
   @RequirePermissions('hr:read')
-  async listPolicies(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.leavePolicyModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ isDefault: -1, name: 1 }).lean().exec();
-    return { items };
+  async listPolicies(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'policyCode', 'appliesToEmploymentTypes', 'maxCarryForwardDays', 'approvalLevels', 'isDefault', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { policyCode: rx }, { appliesToEmploymentTypes: rx }, { notes: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.leavePolicyModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.leavePolicyModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('policies')
@@ -320,16 +354,27 @@ export class LeaveController {
   @Get('holidays')
   @RequirePermissions('hr:read')
   async listHolidays(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['date', 'name', 'holidayType', 'isPaid', 'recurringAnnual', 'isActive', 'createdAt'],
+      'date',
+      'asc',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const type = asCleanString(query.holidayType, 40);
+    const type = asCleanString(query.holidayType, 40) || asCleanString(query.category, 40);
     if (type && type !== 'All') filter.holidayType = type;
-    const search = asCleanString(query.search, 80);
+    const status = asCleanString(query.status, 30);
+    if (status === 'Paid') filter.isPaid = true;
+    else if (status === 'Unpaid') filter.isPaid = false;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ name: rx }, { description: rx }];
+      filter.$or = [{ name: rx }, { description: rx }, { holidayType: rx }];
     }
-    const items = await this.leaveHolidayModel.find(filter).sort({ date: 1 }).lean().exec();
-    return { items };
+    const [items, total] = await Promise.all([
+      this.leaveHolidayModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.leaveHolidayModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('holidays')
@@ -389,7 +434,12 @@ export class LeaveController {
   @Get('balances')
   @RequirePermissions('hr:read')
   async listBalances(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['employeeName', 'leaveTypeName', 'remainingDays', 'usedDays', 'createdAt'], 'employeeName', 'asc');
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['employeeName', 'employeeCode', 'departmentName', 'leaveTypeName', 'allocatedDays', 'carriedForwardDays', 'usedDays', 'pendingDays', 'remainingDays', 'createdAt'],
+      'employeeName',
+      'asc',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const empId = asCleanString(query.employeeId, 64);
     if (empId) filter.employeeId = empId;
@@ -465,7 +515,10 @@ export class LeaveController {
   @Get('requests')
   @RequirePermissions('hr:read')
   async listRequests(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'startDate', 'employeeName', 'daysCount', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'startDate', 'endDate', 'employeeName', 'departmentName', 'leaveType', 'daysCount', 'status', 'reviewedAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;

@@ -1,7 +1,9 @@
+import type { PaginationMeta } from '@restro/shared';
 import { RoleKey } from '@restro/shared';
 import { ArrowRight, ChefHat, CreditCard, Package, Truck, Users } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { DataTable } from '../components/ui/DataTable';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -46,6 +48,16 @@ interface DashboardData {
   accountHighlights: Array<{ _id: string; code: string; name: string; accountType: string; balance: number }>;
 }
 
+interface LedgerOrderRow {
+  _id: string;
+  orderNumber: string;
+  channel: string;
+  serviceType: string;
+  totalAmount: number;
+  kitchenStatus: string;
+  customerName: string;
+}
+
 const PERSPECTIVES = [
   { key: RoleKey.SUPER_ADMIN, label: 'Executive & Owner' },
   { key: RoleKey.CASHIER_POS, label: 'Cashier & POS' },
@@ -69,6 +81,15 @@ export function DashboardPage() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
 
+  const [ledgerRows, setLedgerRows] = useState<LedgerOrderRow[]>([]);
+  const [ledgerMeta, setLedgerMeta] = useState<PaginationMeta>();
+  const [ledgerLoading, setLedgerLoading] = useState(true);
+  const [ledgerPage, setLedgerPage] = useState(1);
+  const [ledgerSearch, setLedgerSearch] = useState('');
+  const [ledgerStatus, setLedgerStatus] = useState('All');
+  const [ledgerSortBy, setLedgerSortBy] = useState('createdAt');
+  const [ledgerSortOrder, setLedgerSortOrder] = useState<'asc' | 'desc'>('desc');
+
   useEffect(() => {
     setLoading(true);
     apiClient
@@ -81,6 +102,37 @@ export function DashboardPage() {
       .then((res) => setData(res.data))
       .finally(() => setLoading(false));
   }, [activeBranchId, perspective, tenant?._id]);
+
+  useEffect(() => {
+    setLedgerLoading(true);
+    apiClient
+      .get('/operations/orders', {
+        params: {
+          branchId: activeBranchId || undefined,
+          page: ledgerPage,
+          limit: 8,
+          search: ledgerSearch || undefined,
+          status: ledgerStatus !== 'All' ? ledgerStatus : undefined,
+          sortBy: ledgerSortBy,
+          sortOrder: ledgerSortOrder,
+        },
+      })
+      .then((res) => {
+        setLedgerRows(res.data.items ?? []);
+        setLedgerMeta(res.data.meta);
+      })
+      .finally(() => setLedgerLoading(false));
+  }, [activeBranchId, tenant?._id, ledgerPage, ledgerSearch, ledgerStatus, ledgerSortBy, ledgerSortOrder]);
+
+  const handleLedgerSort = (field: string) => {
+    if (ledgerSortBy === field) {
+      setLedgerSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setLedgerSortBy(field);
+      setLedgerSortOrder('asc');
+    }
+    setLedgerPage(1);
+  };
 
   const s = data?.summary;
   const maxChannelAmt = Math.max(1, ...(data?.channelBreakdown.map((c) => c.amount) ?? [1]));
@@ -314,41 +366,37 @@ export function DashboardPage() {
             </div>
           </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-            <div className="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Recent Order Ledger</h2>
-              <Link to="/online-orders" className="text-xs font-medium text-accent hover:underline">
-                View All Orders
+          <div className="space-y-3">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Order Ledger</h2>
+              <Link to="/orders" className="text-xs font-medium text-accent hover:underline">
+                View Full Order Console
               </Link>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs font-medium text-slate-500">
-                    <th className="py-3 px-4">Order</th>
-                    <th className="py-3 px-4">Guest</th>
-                    <th className="py-3 px-4">Channel</th>
-                    <th className="py-3 px-4">Service</th>
-                    <th className="py-3 px-4">Kitchen</th>
-                    <th className="py-3 px-4 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {data.recentOrders.map((o) => (
-                    <tr key={o._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-3 px-4 font-mono font-medium text-slate-900 dark:text-slate-100">{o.orderNumber}</td>
-                      <td className="py-3 px-4 text-slate-700 dark:text-slate-300">{o.customerName}</td>
-                      <td className="py-3 px-4 text-slate-500 dark:text-slate-400">{o.channel}</td>
-                      <td className="py-3 px-4 text-slate-500 dark:text-slate-400">{o.serviceType}</td>
-                      <td className="py-3 px-4 text-xs font-medium text-slate-700 dark:text-slate-300">{o.kitchenStatus}</td>
-                      <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
-                        {format(o.totalAmount)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <DataTable
+              rows={ledgerRows}
+              rowKey={(r) => r._id}
+              loading={ledgerLoading}
+              search={ledgerSearch}
+              onSearchChange={(v) => { setLedgerSearch(v); setLedgerPage(1); }}
+              searchPlaceholder="Search order #, guest, channel..."
+              filterOptions={['All', 'Completed', 'Preparing', 'Ready', 'Pending', 'Cancelled']}
+              activeFilter={ledgerStatus}
+              onFilterChange={(v) => { setLedgerStatus(v); setLedgerPage(1); }}
+              sortBy={ledgerSortBy}
+              sortOrder={ledgerSortOrder}
+              onSortChange={handleLedgerSort}
+              meta={ledgerMeta}
+              onPageChange={setLedgerPage}
+              columns={[
+                { key: 'orderNumber', label: 'Order', sortable: true, render: (o) => <span className="font-mono font-medium text-slate-900 dark:text-slate-100">{o.orderNumber}</span> },
+                { key: 'customerName', label: 'Guest', sortable: true, render: (o) => <span>{o.customerName}</span> },
+                { key: 'channel', label: 'Channel', sortable: true, render: (o) => <span className="text-slate-500">{o.channel}</span> },
+                { key: 'serviceType', label: 'Service', sortable: true, render: (o) => <span className="text-slate-500">{o.serviceType}</span> },
+                { key: 'kitchenStatus', label: 'Kitchen', sortable: true, render: (o) => <span className="text-xs font-medium">{o.kitchenStatus}</span> },
+                { key: 'totalAmount', label: 'Total', align: 'right', sortable: true, render: (o) => <span className="font-mono tabular-nums font-medium">{format(o.totalAmount)}</span> },
+              ]}
+            />
           </div>
         </>
       )}

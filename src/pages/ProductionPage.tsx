@@ -10,7 +10,7 @@ import {
   Plus,
   Trash2,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { DataTable, type DataColumn } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -166,10 +166,33 @@ export function ProductionPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
 
   const [recipes, setRecipes] = useState<RecipeRow[]>([]);
-  const [plans, setPlans] = useState<PlanRow[]>([]);
+  const [pagedPlans, setPagedPlans] = useState<PlanRow[]>([]);
+  const [plansMeta, setPlansMeta] = useState<PaginationMeta>({ page: 1, limit: 8, total: 0, totalPages: 1 });
+  const [plansPage, setPlansPage] = useState(1);
+  const [plansSearch, setPlansSearch] = useState('');
+  const [plansStatus, setPlansStatus] = useState('All');
+  const [plansSortBy, setPlansSortBy] = useState('planDate');
+  const [plansSortOrder, setPlansSortOrder] = useState<'asc' | 'desc'>('desc');
+
+  const [pagedRecipes, setPagedRecipes] = useState<RecipeRow[]>([]);
+  const [recipesMeta, setRecipesMeta] = useState<PaginationMeta>({ page: 1, limit: 8, total: 0, totalPages: 1 });
+  const [recipesPage, setRecipesPage] = useState(1);
+  const [recipesSearch, setRecipesSearch] = useState('');
+  const [recipesStatus, setRecipesStatus] = useState('All');
+  const [recipesSortBy, setRecipesSortBy] = useState('name');
+  const [recipesSortOrder, setRecipesSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  const [simReqSearch, setSimReqSearch] = useState('');
+  const [simReqStatus, setSimReqStatus] = useState('All');
+  const [simReqSortBy, setSimReqSortBy] = useState<'itemName' | 'requiredQty' | 'availableStock' | 'shortageQty' | 'totalCost' | 'status'>('shortageQty');
+  const [simReqSortOrder, setSimReqSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [simReqPage, setSimReqPage] = useState(1);
+
   const [inventoryItems, setInventoryItems] = useState<InventoryOption[]>([]);
   const [toast, setToast] = useState('');
 
@@ -224,19 +247,24 @@ export function ProductionPage() {
     Promise.all([
       apiClient.get('/operations/production/dashboard'),
       apiClient.get('/operations/production', {
-        params: { page, limit: 10, search: search || undefined, status: statusFilter !== 'All' ? statusFilter : undefined },
+        params: {
+          page,
+          limit: 10,
+          search: search || undefined,
+          status: statusFilter !== 'All' ? statusFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
       }),
       apiClient.get('/operations/production/recipes', { params: { limit: 100 } }),
-      apiClient.get('/operations/production/plans', { params: { limit: 60 } }),
       apiClient.get('/supply/inventory', { params: { limit: 100 } }),
     ])
-      .then(([dashRes, batchRes, rcpRes, plnRes, invRes]) => {
+      .then(([dashRes, batchRes, rcpRes, invRes]) => {
         setDashboard(dashRes.data);
         setBatches(batchRes.data.items ?? []);
         setMeta(batchRes.data.meta ?? { page: 1, limit: 10, total: 0, totalPages: 1 });
         const loadedRecipes = (rcpRes.data.items ?? []) as RecipeRow[];
         setRecipes(loadedRecipes);
-        setPlans(plnRes.data.items ?? []);
         setInventoryItems(invRes.data.items ?? []);
         if (simScenarios.length === 0 && loadedRecipes.length > 0) {
           setSimScenarios([{ recipeId: loadedRecipes[0]._id, batchMultiplier: 1 }]);
@@ -245,9 +273,53 @@ export function ProductionPage() {
       .finally(() => setLoading(false));
   };
 
+  const loadPlansTab = () => {
+    apiClient
+      .get('/operations/production/plans', {
+        params: {
+          page: plansPage,
+          limit: 8,
+          search: plansSearch || undefined,
+          status: plansStatus !== 'All' ? plansStatus : undefined,
+          sortBy: plansSortBy,
+          sortOrder: plansSortOrder,
+        },
+      })
+      .then((res) => {
+        setPagedPlans(res.data.items ?? []);
+        setPlansMeta(res.data.meta ?? { page: 1, limit: 8, total: 0, totalPages: 1 });
+      });
+  };
+
+  const loadRecipesTab = () => {
+    apiClient
+      .get('/operations/production/recipes', {
+        params: {
+          page: recipesPage,
+          limit: 8,
+          search: recipesSearch || undefined,
+          status: recipesStatus !== 'All' ? recipesStatus : undefined,
+          sortBy: recipesSortBy,
+          sortOrder: recipesSortOrder,
+        },
+      })
+      .then((res) => {
+        setPagedRecipes(res.data.items ?? []);
+        setRecipesMeta(res.data.meta ?? { page: 1, limit: 8, total: 0, totalPages: 1 });
+      });
+  };
+
   useEffect(() => {
     loadBatchesAndSummary();
-  }, [page, search, statusFilter, tenant?._id]);
+  }, [page, search, statusFilter, sortBy, sortOrder, tenant?._id]);
+
+  useEffect(() => {
+    loadPlansTab();
+  }, [plansPage, plansSearch, plansStatus, plansSortBy, plansSortOrder, tenant?._id]);
+
+  useEffect(() => {
+    loadRecipesTab();
+  }, [recipesPage, recipesSearch, recipesStatus, recipesSortBy, recipesSortOrder, tenant?._id]);
 
   const handleCreateBatch = async (e: FormEvent) => {
     e.preventDefault();
@@ -302,12 +374,14 @@ export function ProductionPage() {
     setPlanLines([]);
     showToast('Production plan scheduled.');
     loadBatchesAndSummary();
+    loadPlansTab();
   };
 
   const handleGenerateBatchesFromPlan = async (planId: string) => {
     const res = await apiClient.post(`/operations/production/plans/${planId}/generate-batches`);
     showToast(`Generated ${res.data.generatedBatches?.length ?? 0} production batch(es) from plan.`);
     loadBatchesAndSummary();
+    loadPlansTab();
     setTab('batches');
   };
 
@@ -333,6 +407,7 @@ export function ProductionPage() {
     setRecipeIngredients([]);
     showToast('BOM recipe saved.');
     loadBatchesAndSummary();
+    loadRecipesTab();
   };
 
   const runSimulation = async () => {
@@ -342,6 +417,7 @@ export function ProductionPage() {
     try {
       const res = await apiClient.post('/operations/production/simulate', { scenarios: valid });
       setSimResult(res.data);
+      setSimReqPage(1);
     } finally {
       setSimLoading(false);
     }
@@ -366,8 +442,30 @@ export function ProductionPage() {
     });
     showToast('Converted simulation into a scheduled Production Plan.');
     loadBatchesAndSummary();
+    loadPlansTab();
     setTab('plans');
   };
+
+  const simFilteredReqs = useMemo(() => {
+    const all = simResult?.ingredientRequirements ?? [];
+    const q = simReqSearch.trim().toLowerCase();
+    const filtered = all.filter((ing) => {
+      if (simReqStatus !== 'All' && ing.status !== simReqStatus) return false;
+      if (q && !ing.itemName.toLowerCase().includes(q) && !(ing.sku || '').toLowerCase().includes(q)) return false;
+      return true;
+    });
+    return [...filtered].sort((a, b) => {
+      const av = a[simReqSortBy];
+      const bv = b[simReqSortBy];
+      const cmp = typeof av === 'number' && typeof bv === 'number' ? av - bv : String(av).localeCompare(String(bv));
+      return simReqSortOrder === 'asc' ? cmp : -cmp;
+    });
+  }, [simResult, simReqSearch, simReqStatus, simReqSortBy, simReqSortOrder]);
+
+  const simReqLimit = 8;
+  const simReqTotalPages = Math.max(1, Math.ceil(simFilteredReqs.length / simReqLimit));
+  const simReqPageSafe = Math.min(simReqPage, simReqTotalPages);
+  const simReqRows = simFilteredReqs.slice((simReqPageSafe - 1) * simReqLimit, simReqPageSafe * simReqLimit);
 
   const batchColumns: DataColumn<ProductionRow>[] = [
     {
@@ -382,11 +480,11 @@ export function ProductionPage() {
       ),
     },
     { key: 'productName', label: 'Product', sortable: true, render: (r) => <span className="font-medium text-xs">{r.productName}</span> },
-    { key: 'department', label: 'Department', render: (r) => <span className="text-xs text-slate-500">{r.department}</span> },
-    { key: 'plannedQty', label: 'Planned', align: 'right', render: (r) => <span className="tabular-nums text-xs">{r.plannedQty} {r.unit}</span> },
-    { key: 'producedQty', label: 'Produced / Waste', align: 'right', render: (r) => <span className="tabular-nums text-xs">{r.producedQty} / {r.wasteQty}</span> },
+    { key: 'department', label: 'Department', sortable: true, render: (r) => <span className="text-xs text-slate-500">{r.department}</span> },
+    { key: 'plannedQty', label: 'Planned', align: 'right', sortable: true, render: (r) => <span className="tabular-nums text-xs">{r.plannedQty} {r.unit}</span> },
+    { key: 'producedQty', label: 'Produced / Waste', align: 'right', sortable: true, render: (r) => <span className="tabular-nums text-xs">{r.producedQty} / {r.wasteQty}</span> },
     { key: 'batchCost', label: 'Batch Cost', align: 'right', render: (r) => <span className="tabular-nums text-xs font-medium">{r.batchCost ? format(r.batchCost) : '-'}</span> },
-    { key: 'status', label: 'Status', render: (r) => <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 dark:bg-slate-800">{r.status}</span> },
+    { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 dark:bg-slate-800">{r.status}</span> },
     {
       key: 'actions',
       label: 'Workflow',
@@ -566,6 +664,13 @@ export function ProductionPage() {
             setPage(1);
             setStatusFilter(val);
           }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={(f) => {
+            setSortOrder((prev) => (sortBy === f && prev === 'asc' ? 'desc' : 'asc'));
+            setSortBy(f);
+            setPage(1);
+          }}
           meta={meta}
           onPageChange={setPage}
         />
@@ -574,8 +679,41 @@ export function ProductionPage() {
       {/* 3. PRODUCTION PLANS */}
       {tab === 'plans' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Group multi-recipe production runs by shift and generate kitchen prep batches with one click.</div>
+          <div className="flex flex-wrap justify-between items-center gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={plansSearch}
+                onChange={(e) => { setPlansSearch(e.target.value); setPlansPage(1); }}
+                placeholder="Search plan code, title, department, lead..."
+                className="w-64 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+              <select
+                value={plansStatus}
+                onChange={(e) => { setPlansStatus(e.target.value); setPlansPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {['All', 'Draft', 'Scheduled', 'In Execution', 'Completed'].map((st) => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </select>
+              <select
+                value={`${plansSortBy}:${plansSortOrder}`}
+                onChange={(e) => {
+                  const [f, o] = e.target.value.split(':');
+                  setPlansSortBy(f);
+                  setPlansSortOrder(o as 'asc' | 'desc');
+                  setPlansPage(1);
+                }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="planDate:desc">Newest Date</option>
+                <option value="planDate:asc">Oldest Date</option>
+                <option value="title:asc">Title A–Z</option>
+                <option value="priority:desc">Priority High–Low</option>
+                <option value="status:asc">Status A–Z</option>
+              </select>
+            </div>
             <button
               type="button"
               onClick={() => {
@@ -589,7 +727,7 @@ export function ProductionPage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {plans.map((plan) => (
+            {pagedPlans.map((plan) => (
               <div key={plan._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
                 <div className="flex justify-between items-start gap-2">
                   <div>
@@ -623,6 +761,33 @@ export function ProductionPage() {
                 </div>
               </div>
             ))}
+            {pagedPlans.length === 0 && (
+              <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-xs text-slate-500">
+                No production plans match your filters.
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+            <span>Page {plansMeta.page} of {plansMeta.totalPages} ({plansMeta.total} plans)</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={plansMeta.page <= 1}
+                onClick={() => setPlansPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={plansMeta.page >= plansMeta.totalPages}
+                onClick={() => setPlansPage((p) => p + 1)}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -734,37 +899,58 @@ export function ProductionPage() {
                   </div>
                 </div>
 
-                <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-                  <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold">Live Inventory Ingredient Requirements</div>
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500 border-b border-slate-200 dark:border-slate-800">
-                      <tr>
-                        <th className="py-2.5 px-4">Ingredient</th>
-                        <th className="py-2.5 px-4 text-right">Required</th>
-                        <th className="py-2.5 px-4 text-right">Available</th>
-                        <th className="py-2.5 px-4 text-right">Shortage</th>
-                        <th className="py-2.5 px-4 text-right">Cost</th>
-                        <th className="py-2.5 px-4 text-right">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {simResult.ingredientRequirements.map((ing) => (
-                        <tr key={ing.sku || ing.itemName}>
-                          <td className="py-2.5 px-4 font-medium">{ing.itemName} <span className="text-[11px] font-mono text-slate-500">({ing.sku})</span></td>
-                          <td className="py-2.5 px-4 text-right tabular-nums">{ing.requiredQty} {ing.unit}</td>
-                          <td className="py-2.5 px-4 text-right tabular-nums">{ing.availableStock} {ing.unit}</td>
-                          <td className="py-2.5 px-4 text-right tabular-nums text-red-600 font-semibold">{ing.shortageQty > 0 ? `${ing.shortageQty} ${ing.unit}` : '-'}</td>
-                          <td className="py-2.5 px-4 text-right tabular-nums">{format(ing.totalCost)}</td>
-                          <td className="py-2.5 px-4 text-right">
-                            <span className={`px-2 py-0.5 text-[11px] rounded ${ing.status === 'Shortage' ? 'bg-red-100 text-red-700' : ing.status === 'Low Margin' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>
-                              {ing.status}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                <DataTable
+                  rows={simReqRows}
+                  rowKey={(ing) => ing.sku || ing.itemName}
+                  search={simReqSearch}
+                  onSearchChange={(v) => { setSimReqSearch(v); setSimReqPage(1); }}
+                  searchPlaceholder="Search required ingredient or SKU..."
+                  filterOptions={['All', 'Sufficient', 'Low Margin', 'Shortage']}
+                  activeFilter={simReqStatus}
+                  onFilterChange={(v) => { setSimReqStatus(v); setSimReqPage(1); }}
+                  sortBy={simReqSortBy}
+                  sortOrder={simReqSortOrder}
+                  onSortChange={(f) => {
+                    const field = f as typeof simReqSortBy;
+                    setSimReqSortOrder((prev) => (simReqSortBy === field && prev === 'asc' ? 'desc' : 'asc'));
+                    setSimReqSortBy(field);
+                    setSimReqPage(1);
+                  }}
+                  meta={{
+                    page: simReqPageSafe,
+                    limit: simReqLimit,
+                    total: simFilteredReqs.length,
+                    totalPages: simReqTotalPages,
+                  }}
+                  onPageChange={setSimReqPage}
+                  columns={[
+                    {
+                      key: 'itemName',
+                      label: 'Ingredient',
+                      sortable: true,
+                      render: (ing) => (
+                        <span className="font-medium text-xs">
+                          {ing.itemName} <span className="text-[11px] font-mono text-slate-500">({ing.sku})</span>
+                        </span>
+                      ),
+                    },
+                    { key: 'requiredQty', label: 'Required', align: 'right', sortable: true, render: (ing) => <span className="tabular-nums text-xs">{ing.requiredQty} {ing.unit}</span> },
+                    { key: 'availableStock', label: 'Available', align: 'right', sortable: true, render: (ing) => <span className="tabular-nums text-xs">{ing.availableStock} {ing.unit}</span> },
+                    { key: 'shortageQty', label: 'Shortage', align: 'right', sortable: true, render: (ing) => <span className="tabular-nums text-xs text-red-600 font-semibold">{ing.shortageQty > 0 ? `${ing.shortageQty} ${ing.unit}` : '-'}</span> },
+                    { key: 'totalCost', label: 'Cost', align: 'right', sortable: true, render: (ing) => <span className="tabular-nums text-xs">{format(ing.totalCost)}</span> },
+                    {
+                      key: 'status',
+                      label: 'Status',
+                      align: 'right',
+                      sortable: true,
+                      render: (ing) => (
+                        <span className={`px-2 py-0.5 text-[11px] rounded ${ing.status === 'Shortage' ? 'bg-red-100 text-red-700' : ing.status === 'Low Margin' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}`}>
+                          {ing.status}
+                        </span>
+                      ),
+                    },
+                  ]}
+                />
               </>
             )}
           </div>
@@ -774,15 +960,48 @@ export function ProductionPage() {
       {/* 5. RECIPES (BOM) */}
       {tab === 'recipes' && (
         <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Standardized bills of materials (BOM) linking inventory raw materials to batch yield & unit costs.</div>
+          <div className="flex flex-wrap justify-between items-center gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={recipesSearch}
+                onChange={(e) => { setRecipesSearch(e.target.value); setRecipesPage(1); }}
+                placeholder="Search recipe name, code, department..."
+                className="w-64 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+              <select
+                value={recipesStatus}
+                onChange={(e) => { setRecipesStatus(e.target.value); setRecipesPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </select>
+              <select
+                value={`${recipesSortBy}:${recipesSortOrder}`}
+                onChange={(e) => {
+                  const [f, o] = e.target.value.split(':');
+                  setRecipesSortBy(f);
+                  setRecipesSortOrder(o as 'asc' | 'desc');
+                  setRecipesPage(1);
+                }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Name A–Z</option>
+                <option value="name:desc">Name Z–A</option>
+                <option value="yieldQty:desc">Yield High–Low</option>
+                <option value="prepTimeMinutes:asc">Prep Time Shortest</option>
+                <option value="createdAt:desc">Newest Added</option>
+              </select>
+            </div>
             <button type="button" onClick={() => setRecipeModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg">
               <Plus className="w-3.5 h-3.5" /><span>Create Recipe</span>
             </button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {recipes.map((rcp) => {
+            {pagedRecipes.map((rcp) => {
               const matCost = rcp.ingredients.reduce((s, i) => s + i.qty * i.unitCost, 0);
               const totalCost = matCost + (rcp.laborCostPerBatch || 0) + (rcp.overheadCostPerBatch || 0);
               const perUnit = rcp.yieldQty > 0 ? totalCost / rcp.yieldQty : 0;
@@ -814,6 +1033,7 @@ export function ProductionPage() {
                       onClick={async () => {
                         await apiClient.delete(`/operations/production/recipes/${rcp._id}`);
                         loadBatchesAndSummary();
+                        loadRecipesTab();
                       }}
                       className="text-xs text-red-600 hover:underline"
                     >
@@ -823,6 +1043,33 @@ export function ProductionPage() {
                 </div>
               );
             })}
+            {pagedRecipes.length === 0 && (
+              <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-xs text-slate-500">
+                No recipes match your search criteria.
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+            <span>Page {recipesMeta.page} of {recipesMeta.totalPages} ({recipesMeta.total} recipes)</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={recipesMeta.page <= 1}
+                onClick={() => setRecipesPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={recipesMeta.page >= recipesMeta.totalPages}
+                onClick={() => setRecipesPage((p) => p + 1)}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
           </div>
         </div>
       )}

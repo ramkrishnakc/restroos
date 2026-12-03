@@ -158,10 +158,10 @@ export function OnlineOrdersPage() {
               </div>
             ),
           },
-          { key: 'channel', label: 'Channel', render: (r) => <span className="inline-flex items-center gap-1.5 text-xs"><Globe className="w-3.5 h-3.5 text-slate-400" />{r.channel}</span> },
-          { key: 'customerName', label: 'Customer', render: (r) => <div><div>{r.customerName}</div><div className="text-xs text-slate-500">{r.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}</div></div> },
-          { key: 'serviceType', label: 'Fulfillment', render: (r) => <span className="text-xs">{r.serviceType}</span> },
-          { key: 'kitchenStatus', label: 'Kitchen Stage', render: (r) => <span className="text-xs font-medium">{r.kitchenStatus}</span> },
+          { key: 'channel', label: 'Channel', sortable: true, render: (r) => <span className="inline-flex items-center gap-1.5 text-xs"><Globe className="w-3.5 h-3.5 text-slate-400" />{r.channel}</span> },
+          { key: 'customerName', label: 'Customer', sortable: true, render: (r) => <div><div>{r.customerName}</div><div className="text-xs text-slate-500">{r.items.map((i) => `${i.qty}x ${i.name}`).join(', ')}</div></div> },
+          { key: 'serviceType', label: 'Fulfillment', sortable: true, render: (r) => <span className="text-xs">{r.serviceType}</span> },
+          { key: 'kitchenStatus', label: 'Kitchen Stage', sortable: true, render: (r) => <span className="text-xs font-medium">{r.kitchenStatus}</span> },
           { key: 'totalAmount', label: 'Total', sortable: true, align: 'right', render: (r) => <span className="font-mono font-medium">{format(r.totalAmount)}</span> },
           {
             key: 'actions',

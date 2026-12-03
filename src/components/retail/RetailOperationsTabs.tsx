@@ -1,5 +1,7 @@
-import { CheckCircle2, Plus, RotateCcw, ShieldCheck, Wrench } from 'lucide-react';
+import type { PaginationMeta } from '@restro/shared';
+import { CheckCircle2, ChevronLeft, ChevronRight, Plus, RotateCcw, Search, ShieldCheck, Wrench } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { DataTable } from '../ui/DataTable';
 import { Modal } from '../ui/Modal';
 import { apiClient } from '../../services/api';
 import { useCurrency } from '../../utils/currency';
@@ -104,8 +106,13 @@ export function RetailOperationsTabs({
 
   // Serials state
   const [serials, setSerials] = useState<RetailSerialRow[]>([]);
+  const [serialsMeta, setSerialsMeta] = useState<PaginationMeta>();
+  const [serialsLoading, setSerialsLoading] = useState(false);
+  const [serialPage, setSerialPage] = useState(1);
   const [serialSearch, setSerialSearch] = useState('');
   const [serialStatusFilter, setSerialStatusFilter] = useState('All');
+  const [serialSortBy, setSerialSortBy] = useState('createdAt');
+  const [serialSortOrder, setSerialSortOrder] = useState<'asc' | 'desc'>('desc');
   const [serialModalOpen, setSerialModalOpen] = useState(false);
   const [snProductId, setSnProductId] = useState('');
   const [snPrefix, setSnPrefix] = useState('');
@@ -115,6 +122,12 @@ export function RetailOperationsTabs({
 
   // Returns state
   const [returns, setReturns] = useState<RetailReturnRow[]>([]);
+  const [returnsMeta, setReturnsMeta] = useState<PaginationMeta>();
+  const [returnsLoading, setReturnsLoading] = useState(false);
+  const [returnsPage, setReturnsPage] = useState(1);
+  const [returnsSearch, setReturnsSearch] = useState('');
+  const [returnsStatusFilter, setReturnsStatusFilter] = useState('All');
+  const [returnsSort, setReturnsSort] = useState('createdAt:desc');
   const [returnModalOpen, setReturnModalOpen] = useState(false);
   const [retOrderNumber, setRetOrderNumber] = useState('');
   const [retCustomerName, setRetCustomerName] = useState('');
@@ -127,6 +140,12 @@ export function RetailOperationsTabs({
 
   // Services state
   const [services, setServices] = useState<RetailServiceRow[]>([]);
+  const [servicesMeta, setServicesMeta] = useState<PaginationMeta>();
+  const [servicesLoading, setServicesLoading] = useState(false);
+  const [servicesPage, setServicesPage] = useState(1);
+  const [servicesSearch, setServicesSearch] = useState('');
+  const [servicesStatusFilter, setServicesStatusFilter] = useState('All');
+  const [servicesSort, setServicesSort] = useState('createdAt:desc');
   const [serviceModalOpen, setServiceModalOpen] = useState(false);
   const [srvCustomer, setSrvCustomer] = useState('');
   const [srvPhone, setSrvPhone] = useState('');
@@ -138,6 +157,13 @@ export function RetailOperationsTabs({
 
   // Warranties state
   const [warranties, setWarranties] = useState<RetailWarrantyRow[]>([]);
+  const [warrantiesMeta, setWarrantiesMeta] = useState<PaginationMeta>();
+  const [warrantiesLoading, setWarrantiesLoading] = useState(false);
+  const [warrantiesPage, setWarrantiesPage] = useState(1);
+  const [warrantiesSearch, setWarrantiesSearch] = useState('');
+  const [warrantiesStatusFilter, setWarrantiesStatusFilter] = useState('All');
+  const [warrantiesSortBy, setWarrantiesSortBy] = useState('createdAt');
+  const [warrantiesSortOrder, setWarrantiesSortOrder] = useState<'asc' | 'desc'>('desc');
   const [warrantyModalOpen, setWarrantyModalOpen] = useState(false);
   const [wrnProductId, setWrnProductId] = useState('');
   const [wrnSerial, setWrnSerial] = useState('');
@@ -163,29 +189,129 @@ export function RetailOperationsTabs({
   const [savingSettings, setSavingSettings] = useState(false);
   const [settingsSavedMsg, setSettingsSavedMsg] = useState('');
 
-  const loadSerials = () =>
-    apiClient
+  const loadSerials = () => {
+    setSerialsLoading(true);
+    return apiClient
       .get('/retail/serials', {
         params: {
-          limit: 60,
+          page: serialPage,
+          limit: 12,
           search: serialSearch || undefined,
           status: serialStatusFilter !== 'All' ? serialStatusFilter : undefined,
+          sortBy: serialSortBy,
+          sortOrder: serialSortOrder,
         },
       })
-      .then((res) => setSerials(res.data.items ?? []));
+      .then((res) => {
+        setSerials(res.data.items ?? []);
+        setSerialsMeta(res.data.meta);
+      })
+      .finally(() => setSerialsLoading(false));
+  };
 
-  const loadReturns = () => apiClient.get('/retail/returns', { params: { limit: 60 } }).then((res) => setReturns(res.data.items ?? []));
-  const loadServices = () => apiClient.get('/retail/services', { params: { limit: 60 } }).then((res) => setServices(res.data.items ?? []));
-  const loadWarranties = () => apiClient.get('/retail/warranties', { params: { limit: 60 } }).then((res) => setWarranties(res.data.items ?? []));
+  const loadReturns = () => {
+    setReturnsLoading(true);
+    const [sortBy, sortOrder] = returnsSort.split(':');
+    return apiClient
+      .get('/retail/returns', {
+        params: {
+          page: returnsPage,
+          limit: 8,
+          search: returnsSearch || undefined,
+          status: returnsStatusFilter !== 'All' ? returnsStatusFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      })
+      .then((res) => {
+        setReturns(res.data.items ?? []);
+        setReturnsMeta(res.data.meta);
+      })
+      .finally(() => setReturnsLoading(false));
+  };
+
+  const loadServices = () => {
+    setServicesLoading(true);
+    const [sortBy, sortOrder] = servicesSort.split(':');
+    return apiClient
+      .get('/retail/services', {
+        params: {
+          page: servicesPage,
+          limit: 9,
+          search: servicesSearch || undefined,
+          status: servicesStatusFilter !== 'All' ? servicesStatusFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      })
+      .then((res) => {
+        setServices(res.data.items ?? []);
+        setServicesMeta(res.data.meta);
+      })
+      .finally(() => setServicesLoading(false));
+  };
+
+  const loadWarranties = () => {
+    setWarrantiesLoading(true);
+    return apiClient
+      .get('/retail/warranties', {
+        params: {
+          page: warrantiesPage,
+          limit: 12,
+          search: warrantiesSearch || undefined,
+          status: warrantiesStatusFilter !== 'All' ? warrantiesStatusFilter : undefined,
+          sortBy: warrantiesSortBy,
+          sortOrder: warrantiesSortOrder,
+        },
+      })
+      .then((res) => {
+        setWarranties(res.data.items ?? []);
+        setWarrantiesMeta(res.data.meta);
+      })
+      .finally(() => setWarrantiesLoading(false));
+  };
+
   const loadSettings = () => apiClient.get('/retail/settings').then((res) => setSettings(res.data));
 
   useEffect(() => {
     if (activeTab === 'serials') loadSerials();
+  }, [activeTab, serialPage, serialSearch, serialStatusFilter, serialSortBy, serialSortOrder]);
+
+  useEffect(() => {
     if (activeTab === 'returns') loadReturns();
+  }, [activeTab, returnsPage, returnsSearch, returnsStatusFilter, returnsSort]);
+
+  useEffect(() => {
     if (activeTab === 'services') loadServices();
+  }, [activeTab, servicesPage, servicesSearch, servicesStatusFilter, servicesSort]);
+
+  useEffect(() => {
     if (activeTab === 'warranties') loadWarranties();
+  }, [activeTab, warrantiesPage, warrantiesSearch, warrantiesStatusFilter, warrantiesSortBy, warrantiesSortOrder]);
+
+  useEffect(() => {
     if (activeTab === 'settings') loadSettings();
-  }, [activeTab, serialSearch, serialStatusFilter]);
+  }, [activeTab]);
+
+  const handleSerialSort = (field: string) => {
+    if (serialSortBy === field) {
+      setSerialSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSerialSortBy(field);
+      setSerialSortOrder('asc');
+    }
+    setSerialPage(1);
+  };
+
+  const handleWarrantiesSort = (field: string) => {
+    if (warrantiesSortBy === field) {
+      setWarrantiesSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setWarrantiesSortBy(field);
+      setWarrantiesSortOrder('asc');
+    }
+    setWarrantiesPage(1);
+  };
 
   const handleCreateSerial = async (e: FormEvent) => {
     e.preventDefault();
@@ -323,101 +449,111 @@ export function RetailOperationsTabs({
   if (activeTab === 'serials') {
     return (
       <div className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              value={serialSearch}
-              onChange={(e) => setSerialSearch(e.target.value)}
-              placeholder="Search serial #, SKU, customer, order..."
-              className="w-64 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-            />
-            <select
-              value={serialStatusFilter}
-              onChange={(e) => setSerialStatusFilter(e.target.value)}
-              className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+        <DataTable
+          rows={serials}
+          rowKey={(r) => r._id}
+          loading={serialsLoading}
+          search={serialSearch}
+          onSearchChange={(v) => { setSerialSearch(v); setSerialPage(1); }}
+          searchPlaceholder="Search serial #, SKU, product, customer, order..."
+          filterOptions={['All', 'In Stock', 'Reserved', 'Sold', 'Returned', 'In Service', 'Defective']}
+          activeFilter={serialStatusFilter}
+          onFilterChange={(v) => { setSerialStatusFilter(v); setSerialPage(1); }}
+          sortBy={serialSortBy}
+          sortOrder={serialSortOrder}
+          onSortChange={handleSerialSort}
+          meta={serialsMeta}
+          onPageChange={setSerialPage}
+          toolbarExtra={
+            <button
+              type="button"
+              onClick={() => {
+                setSnProductId(products[0]?._id ?? '');
+                setSerialModalOpen(true);
+              }}
+              className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg"
             >
-              {['All', 'In Stock', 'Reserved', 'Sold', 'Returned', 'In Service', 'Defective'].map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSnProductId(products[0]?._id ?? '');
-              setSerialModalOpen(true);
-            }}
-            className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Register Serial Batch</span>
-          </button>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
-              <tr>
-                <th className="py-3 px-4">Serial Number</th>
-                <th className="py-3 px-4">Product & SKU</th>
-                <th className="py-3 px-4">Warehouse / Batch</th>
-                <th className="py-3 px-4">Customer / Order</th>
-                <th className="py-3 px-4">Warranty</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Update</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {serials.map((sn) => (
-                <tr key={sn._id}>
-                  <td className="py-3 px-4 font-mono font-semibold text-slate-900 dark:text-slate-100">{sn.serialNumber}</td>
-                  <td className="py-3 px-4">
-                    <div className="font-medium">{sn.itemName}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{sn.sku}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div>{sn.warehouseName || 'Main Retail Floor'}</div>
-                    <div className="text-[11px] text-slate-500">{sn.batchNumber || '-'}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div>{sn.customerName || 'Unassigned'}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{sn.orderNumber || '-'}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div>{sn.warrantyMonths} mo</div>
-                    {sn.warrantyExpiresAt && <div className="text-[11px] text-slate-500">Exp {sn.warrantyExpiresAt}</div>}
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-slate-100 dark:bg-slate-800">{sn.status}</span>
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <select
-                      value={sn.status}
-                      onChange={(e) => handleSerialStatus(sn._id, e.target.value as RetailSerialRow['status'])}
-                      className="px-2 py-1 text-[11px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded"
-                    >
-                      {['In Stock', 'Reserved', 'Sold', 'Returned', 'In Service', 'Defective'].map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </td>
-                </tr>
-              ))}
-              {serials.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500">
-                    No serial numbers found.
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+              <Plus className="w-3.5 h-3.5" />
+              <span>Register Serial Batch</span>
+            </button>
+          }
+          columns={[
+            {
+              key: 'serialNumber',
+              label: 'Serial Number',
+              sortable: true,
+              render: (sn) => <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">{sn.serialNumber}</span>,
+            },
+            {
+              key: 'itemName',
+              label: 'Product & SKU',
+              sortable: true,
+              render: (sn) => (
+                <div className="text-xs">
+                  <div className="font-medium">{sn.itemName}</div>
+                  <div className="text-[11px] font-mono text-slate-500">{sn.sku}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'warehouseName',
+              label: 'Warehouse / Batch',
+              sortable: true,
+              render: (sn) => (
+                <div className="text-xs">
+                  <div>{sn.warehouseName || 'Main Retail Floor'}</div>
+                  <div className="text-[11px] text-slate-500">{sn.batchNumber || '-'}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'customerName',
+              label: 'Customer / Order',
+              sortable: true,
+              render: (sn) => (
+                <div className="text-xs">
+                  <div>{sn.customerName || 'Unassigned'}</div>
+                  <div className="text-[11px] font-mono text-slate-500">{sn.orderNumber || '-'}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'warrantyExpiresAt',
+              label: 'Warranty',
+              sortable: true,
+              render: (sn) => (
+                <div className="text-xs">
+                  <div>{sn.warrantyMonths} mo</div>
+                  {sn.warrantyExpiresAt && <div className="text-[11px] text-slate-500">Exp {sn.warrantyExpiresAt}</div>}
+                </div>
+              ),
+            },
+            {
+              key: 'status',
+              label: 'Status',
+              sortable: true,
+              render: (sn) => <span className="px-2 py-0.5 text-[11px] font-medium rounded bg-slate-100 dark:bg-slate-800">{sn.status}</span>,
+            },
+            {
+              key: 'actions',
+              label: 'Update',
+              align: 'right',
+              render: (sn) => (
+                <select
+                  value={sn.status}
+                  onChange={(e) => handleSerialStatus(sn._id, e.target.value as RetailSerialRow['status'])}
+                  className="px-2 py-1 text-[11px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded"
+                >
+                  {['In Stock', 'Reserved', 'Sold', 'Returned', 'In Service', 'Defective'].map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              ),
+            },
+          ]}
+        />
 
         <Modal isOpen={serialModalOpen} onClose={() => setSerialModalOpen(false)} title="Register Serial Numbers">
           <form onSubmit={handleCreateSerial} className="space-y-3">
@@ -495,8 +631,45 @@ export function RetailOperationsTabs({
   if (activeTab === 'returns') {
     return (
       <div className="space-y-4">
-        <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Manage customer returns (RMA), refunds, exchanges, and automatic inventory restocking.</div>
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={returnsSearch}
+                onChange={(e) => { setReturnsSearch(e.target.value); setReturnsPage(1); }}
+                placeholder="Search RMA #, order #, customer, reason..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              {['All', 'Requested', 'Approved', 'Completed', 'Rejected'].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => { setReturnsStatusFilter(st); setReturnsPage(1); }}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                    returnsStatusFilter === st
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+            <select
+              value={returnsSort}
+              onChange={(e) => { setReturnsSort(e.target.value); setReturnsPage(1); }}
+              className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            >
+              <option value="createdAt:desc">Sort: Newest</option>
+              <option value="returnNumber:asc">Sort: RMA #</option>
+              <option value="customerName:asc">Sort: Customer (A–Z)</option>
+              <option value="refundAmount:desc">Sort: Highest Refund</option>
+            </select>
+          </div>
           <button
             type="button"
             onClick={() => {
@@ -510,60 +683,84 @@ export function RetailOperationsTabs({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {returns.map((ret) => (
-            <div key={ret._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="font-mono text-xs font-semibold">{ret.returnNumber} · {ret.orderNumber || 'Walk-in'}</div>
-                  <div className="text-sm font-semibold mt-0.5">{ret.customerName}</div>
-                  <div className="text-xs text-slate-500">{ret.returnReason} · {ret.condition} · {ret.resolution}</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-sm font-semibold tabular-nums">{format(ret.refundAmount)}</div>
-                  <span className="inline-block mt-1 px-2 py-0.5 text-[11px] rounded bg-slate-100 dark:bg-slate-800 font-medium">
-                    {ret.status}
-                  </span>
-                </div>
-              </div>
-              <div className="text-xs bg-slate-50 dark:bg-slate-950 rounded-lg p-2.5 space-y-1">
-                {ret.items.map((it, idx) => (
-                  <div key={idx} className="flex justify-between">
-                    <span>
-                      {it.qty}× {it.itemName} {it.serialNumber ? `(SN: ${it.serialNumber})` : ''}
-                    </span>
-                    <span className="tabular-nums">{format(it.unitPrice * it.qty)}</span>
+        {returnsLoading ? (
+          <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">Loading retail returns...</div>
+        ) : returns.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">No retail returns match your filters.</div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {returns.map((ret) => (
+              <div key={ret._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="font-mono text-xs font-semibold">{ret.returnNumber} · {ret.orderNumber || 'Walk-in'}</div>
+                    <div className="text-sm font-semibold mt-0.5">{ret.customerName}</div>
+                    <div className="text-xs text-slate-500">{ret.returnReason} · {ret.condition} · {ret.resolution}</div>
                   </div>
-                ))}
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                <span className="text-[11px] text-slate-500">
-                  {ret.restocked ? 'Inventory Restocked' : 'Pending Restock'}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {ret.status === 'Requested' && (
-                    <button
-                      type="button"
-                      onClick={() => handleReturnAction(ret._id, 'Approved')}
-                      className="px-2.5 py-1.5 text-xs bg-slate-100 dark:bg-slate-800 rounded-md"
-                    >
-                      Approve RMA
-                    </button>
-                  )}
-                  {ret.status !== 'Completed' && ret.status !== 'Rejected' && (
-                    <button
-                      type="button"
-                      onClick={() => handleReturnAction(ret._id, 'Completed', true)}
-                      className="btn-accent px-2.5 py-1.5 text-xs rounded-md"
-                    >
-                      Complete & Restock
-                    </button>
-                  )}
+                  <div className="text-right">
+                    <div className="text-sm font-semibold tabular-nums">{format(ret.refundAmount)}</div>
+                    <span className="inline-block mt-1 px-2 py-0.5 text-[11px] rounded bg-slate-100 dark:bg-slate-800 font-medium">
+                      {ret.status}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-xs bg-slate-50 dark:bg-slate-950 rounded-lg p-2.5 space-y-1">
+                  {ret.items.map((it, idx) => (
+                    <div key={idx} className="flex justify-between">
+                      <span>
+                        {it.qty}× {it.itemName} {it.serialNumber ? `(SN: ${it.serialNumber})` : ''}
+                      </span>
+                      <span className="tabular-nums">{format(it.unitPrice * it.qty)}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <span className="text-[11px] text-slate-500">
+                    {ret.restocked ? 'Inventory Restocked' : 'Pending Restock'}
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {ret.status === 'Requested' && (
+                      <button
+                        type="button"
+                        onClick={() => handleReturnAction(ret._id, 'Approved')}
+                        className="px-2.5 py-1.5 text-xs bg-slate-100 dark:bg-slate-800 rounded-md"
+                      >
+                        Approve RMA
+                      </button>
+                    )}
+                    {ret.status !== 'Completed' && ret.status !== 'Rejected' && (
+                      <button
+                        type="button"
+                        onClick={() => handleReturnAction(ret._id, 'Completed', true)}
+                        className="btn-accent px-2.5 py-1.5 text-xs rounded-md"
+                      >
+                        Complete & Restock
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
+            ))}
+          </div>
+        )}
+
+        {returnsMeta && (
+          <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+            <span className="tabular-nums">
+              Showing page <strong className="text-slate-900 dark:text-slate-100">{returnsMeta.page}</strong> of{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{returnsMeta.totalPages}</strong> ·{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{returnsMeta.total}</strong> total returns
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={returnsMeta.page <= 1} onClick={() => setReturnsPage((p) => Math.max(1, p - 1))} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+              </button>
+              <button type="button" disabled={returnsMeta.page >= returnsMeta.totalPages} onClick={() => setReturnsPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+              </button>
             </div>
-          ))}
-        </div>
+          </div>
+        )}
 
         <Modal isOpen={returnModalOpen} onClose={() => setReturnModalOpen(false)} title="Create Retail Return (RMA)">
           <form onSubmit={handleCreateReturn} className="space-y-3">
@@ -632,8 +829,46 @@ export function RetailOperationsTabs({
   if (activeTab === 'services') {
     return (
       <div className="space-y-4">
-        <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Track equipment calibration, custom grinding, engraving, repairs, and gift wrapping services.</div>
+        <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={servicesSearch}
+                onChange={(e) => { setServicesSearch(e.target.value); setServicesPage(1); }}
+                placeholder="Search ticket #, item, customer, SN..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+              {['All', 'Queued', 'In Progress', 'Ready', 'Completed'].map((st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => { setServicesStatusFilter(st); setServicesPage(1); }}
+                  className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                    servicesStatusFilter === st
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  {st}
+                </button>
+              ))}
+            </div>
+            <select
+              value={servicesSort}
+              onChange={(e) => { setServicesSort(e.target.value); setServicesPage(1); }}
+              className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            >
+              <option value="createdAt:desc">Sort: Newest</option>
+              <option value="ticketNumber:asc">Sort: Ticket #</option>
+              <option value="customerName:asc">Sort: Customer (A–Z)</option>
+              <option value="promisedDate:asc">Sort: Due Date</option>
+              <option value="fee:desc">Sort: Highest Fee</option>
+            </select>
+          </div>
           <button
             type="button"
             onClick={() => setServiceModalOpen(true)}
@@ -644,37 +879,61 @@ export function RetailOperationsTabs({
           </button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {services.map((srv) => (
-            <div key={srv._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
-              <div className="flex justify-between items-start gap-2">
-                <div>
-                  <div className="font-mono text-xs font-semibold">{srv.ticketNumber}</div>
-                  <div className="text-sm font-semibold mt-0.5">{srv.itemName}</div>
-                  <div className="text-xs text-slate-500">{srv.serviceType} · {srv.customerName}</div>
+        {servicesLoading ? (
+          <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">Loading service tickets...</div>
+        ) : services.length === 0 ? (
+          <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">No service tickets match your filters.</div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {services.map((srv) => (
+              <div key={srv._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+                <div className="flex justify-between items-start gap-2">
+                  <div>
+                    <div className="font-mono text-xs font-semibold">{srv.ticketNumber}</div>
+                    <div className="text-sm font-semibold mt-0.5">{srv.itemName}</div>
+                    <div className="text-xs text-slate-500">{srv.serviceType} · {srv.customerName}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-xs font-semibold tabular-nums">{format(srv.fee)}</div>
+                    <span className="inline-block mt-1 px-2 py-0.5 text-[11px] bg-slate-100 dark:bg-slate-800 rounded">{srv.status}</span>
+                  </div>
                 </div>
-                <div className="text-right">
-                  <div className="text-xs font-semibold tabular-nums">{format(srv.fee)}</div>
-                  <span className="inline-block mt-1 px-2 py-0.5 text-[11px] bg-slate-100 dark:bg-slate-800 rounded">{srv.status}</span>
+                {srv.serialNumber && <div className="text-[11px] font-mono text-slate-500">Serial: {srv.serialNumber}</div>}
+                {srv.notes && <div className="text-xs text-slate-600 dark:text-slate-400">{srv.notes}</div>}
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px]">
+                  <span className="text-slate-500">Due: {srv.promisedDate || 'TBD'}</span>
+                  <select
+                    value={srv.status}
+                    onChange={(e) => handleServiceStatus(srv._id, e.target.value as RetailServiceRow['status'])}
+                    className="px-2 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded"
+                  >
+                    {['Queued', 'In Progress', 'Ready', 'Completed'].map((st) => (
+                      <option key={st} value={st}>{st}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
-              {srv.serialNumber && <div className="text-[11px] font-mono text-slate-500">Serial: {srv.serialNumber}</div>}
-              {srv.notes && <div className="text-xs text-slate-600 dark:text-slate-400">{srv.notes}</div>}
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-[11px]">
-                <span className="text-slate-500">Due: {srv.promisedDate || 'TBD'}</span>
-                <select
-                  value={srv.status}
-                  onChange={(e) => handleServiceStatus(srv._id, e.target.value as RetailServiceRow['status'])}
-                  className="px-2 py-1 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-700 rounded"
-                >
-                  {['Queued', 'In Progress', 'Ready', 'Completed'].map((st) => (
-                    <option key={st} value={st}>{st}</option>
-                  ))}
-                </select>
-              </div>
+            ))}
+          </div>
+        )}
+
+        {servicesMeta && (
+          <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+            <span className="tabular-nums">
+              Showing page <strong className="text-slate-900 dark:text-slate-100">{servicesMeta.page}</strong> of{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{servicesMeta.totalPages}</strong> ·{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{servicesMeta.total}</strong> total tickets
+            </span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={servicesMeta.page <= 1} onClick={() => setServicesPage((p) => Math.max(1, p - 1))} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+              </button>
+              <button type="button" disabled={servicesMeta.page >= servicesMeta.totalPages} onClick={() => setServicesPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800">
+                <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+              </button>
             </div>
-          ))}
-        </div>
+          </div>
+        )}
 
         <Modal isOpen={serviceModalOpen} onClose={() => setServiceModalOpen(false)} title="Create Retail Service Ticket">
           <form onSubmit={handleCreateService} className="space-y-3">
@@ -729,86 +988,115 @@ export function RetailOperationsTabs({
   if (activeTab === 'warranties') {
     return (
       <div className="space-y-4">
-        <div className="flex justify-between items-center bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Track hardware & merchandise warranties, expiration dates, and warranty service claims.</div>
-          <button
-            type="button"
-            onClick={() => {
-              setWrnProductId(products[0]?._id ?? '');
-              setWarrantyModalOpen(true);
-            }}
-            className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg"
-          >
-            <ShieldCheck className="w-3.5 h-3.5" />
-            <span>Register Warranty</span>
-          </button>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-slate-500">
-              <tr>
-                <th className="py-3 px-4">Warranty #</th>
-                <th className="py-3 px-4">Product & Serial</th>
-                <th className="py-3 px-4">Customer / Order</th>
-                <th className="py-3 px-4">Coverage Window</th>
-                <th className="py-3 px-4">Claims</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {warranties.map((w) => (
-                <tr key={w._id}>
-                  <td className="py-3 px-4 font-mono font-semibold">{w.warrantyNumber}</td>
-                  <td className="py-3 px-4">
-                    <div className="font-medium">{w.itemName}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{w.serialNumber || 'Non-serialized'}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div>{w.customerName}</div>
-                    <div className="text-[11px] font-mono text-slate-500">{w.orderNumber || '-'}</div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <div>{w.coverageMonths} months</div>
-                    <div className="text-[11px] text-slate-500">{w.startDate} → {w.endDate}</div>
-                  </td>
-                  <td className="py-3 px-4 tabular-nums">{w.claimCount}</td>
-                  <td className="py-3 px-4">
-                    <span className="px-2 py-0.5 text-[11px] bg-slate-100 dark:bg-slate-800 rounded font-medium">{w.status}</span>
-                  </td>
-                  <td className="py-3 px-4 text-right">
-                    <div className="inline-flex gap-1.5">
-                      {w.status === 'Active' && (
-                        <button
-                          type="button"
-                          onClick={() => handleWarrantyClaim(w._id, 'Claim Open')}
-                          className="px-2.5 py-1 text-[11px] border border-amber-300 text-amber-700 dark:text-amber-300 rounded"
-                        >
-                          Open Claim
-                        </button>
-                      )}
-                      {w.status === 'Claim Open' && (
-                        <button
-                          type="button"
-                          onClick={() => handleWarrantyClaim(w._id, 'Replaced')}
-                          className="px-2.5 py-1 text-[11px] bg-emerald-600 text-white rounded"
-                        >
-                          Mark Replaced
-                        </button>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {warranties.length === 0 && (
-                <tr>
-                  <td colSpan={7} className="py-10 text-center text-slate-500">No warranties registered.</td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          rows={warranties}
+          rowKey={(r) => r._id}
+          loading={warrantiesLoading}
+          search={warrantiesSearch}
+          onSearchChange={(v) => { setWarrantiesSearch(v); setWarrantiesPage(1); }}
+          searchPlaceholder="Search warranty #, serial #, customer, product..."
+          filterOptions={['All', 'Active', 'Claim Open', 'Replaced', 'Expired']}
+          activeFilter={warrantiesStatusFilter}
+          onFilterChange={(v) => { setWarrantiesStatusFilter(v); setWarrantiesPage(1); }}
+          sortBy={warrantiesSortBy}
+          sortOrder={warrantiesSortOrder}
+          onSortChange={handleWarrantiesSort}
+          meta={warrantiesMeta}
+          onPageChange={setWarrantiesPage}
+          toolbarExtra={
+            <button
+              type="button"
+              onClick={() => {
+                setWrnProductId(products[0]?._id ?? '');
+                setWarrantyModalOpen(true);
+              }}
+              className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg"
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>Register Warranty</span>
+            </button>
+          }
+          columns={[
+            {
+              key: 'warrantyNumber',
+              label: 'Warranty #',
+              sortable: true,
+              render: (w) => <span className="font-mono text-xs font-semibold">{w.warrantyNumber}</span>,
+            },
+            {
+              key: 'itemName',
+              label: 'Product & Serial',
+              sortable: true,
+              render: (w) => (
+                <div className="text-xs">
+                  <div className="font-medium">{w.itemName}</div>
+                  <div className="text-[11px] font-mono text-slate-500">{w.serialNumber || 'Non-serialized'}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'customerName',
+              label: 'Customer / Order',
+              sortable: true,
+              render: (w) => (
+                <div className="text-xs">
+                  <div>{w.customerName}</div>
+                  <div className="text-[11px] font-mono text-slate-500">{w.orderNumber || '-'}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'endDate',
+              label: 'Coverage Window',
+              sortable: true,
+              render: (w) => (
+                <div className="text-xs">
+                  <div>{w.coverageMonths} months</div>
+                  <div className="text-[11px] text-slate-500">{w.startDate} → {w.endDate}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'claimCount',
+              label: 'Claims',
+              sortable: true,
+              render: (w) => <span className="text-xs tabular-nums">{w.claimCount}</span>,
+            },
+            {
+              key: 'status',
+              label: 'Status',
+              sortable: true,
+              render: (w) => <span className="px-2 py-0.5 text-[11px] bg-slate-100 dark:bg-slate-800 rounded font-medium">{w.status}</span>,
+            },
+            {
+              key: 'actions',
+              label: 'Actions',
+              align: 'right',
+              render: (w) => (
+                <div className="inline-flex gap-1.5">
+                  {w.status === 'Active' && (
+                    <button
+                      type="button"
+                      onClick={() => handleWarrantyClaim(w._id, 'Claim Open')}
+                      className="px-2.5 py-1 text-[11px] border border-amber-300 text-amber-700 dark:text-amber-300 rounded"
+                    >
+                      Open Claim
+                    </button>
+                  )}
+                  {w.status === 'Claim Open' && (
+                    <button
+                      type="button"
+                      onClick={() => handleWarrantyClaim(w._id, 'Replaced')}
+                      className="px-2.5 py-1 text-[11px] bg-emerald-600 text-white rounded"
+                    >
+                      Mark Replaced
+                    </button>
+                  )}
+                </div>
+              ),
+            },
+          ]}
+        />
 
         <Modal isOpen={warrantyModalOpen} onClose={() => setWarrantyModalOpen(false)} title="Register Product Warranty">
           <form onSubmit={handleCreateWarranty} className="space-y-3">

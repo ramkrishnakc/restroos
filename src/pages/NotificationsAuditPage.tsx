@@ -24,12 +24,23 @@ export function NotificationsAuditPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const loadData = () => {
     setLoading(true);
     if (tab === 'notifications') {
       apiClient
-        .get('/governance/notifications', { params: { page, limit: 10, search: search || undefined, unreadOnly: filter === 'Unread' ? 'true' : undefined } })
+        .get('/governance/notifications', {
+          params: {
+            page,
+            limit: 10,
+            search: search || undefined,
+            status: filter !== 'All' ? filter : undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
         .then((res) => {
           setNotifs(res.data.items ?? []);
           setMeta(res.data.meta);
@@ -37,7 +48,16 @@ export function NotificationsAuditPage() {
         .finally(() => setLoading(false));
     } else if (tab === 'audit') {
       apiClient
-        .get('/governance/audit', { params: { page, limit: 12, search: search || undefined, status: filter !== 'All' ? filter : undefined } })
+        .get('/governance/audit', {
+          params: {
+            page,
+            limit: 12,
+            search: search || undefined,
+            status: filter !== 'All' ? filter : undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
         .then((res) => {
           setAudits(res.data.items ?? []);
           setMeta(res.data.meta);
@@ -45,7 +65,16 @@ export function NotificationsAuditPage() {
         .finally(() => setLoading(false));
     } else {
       apiClient
-        .get('/governance/logs', { params: { page, limit: 12, search: search || undefined, status: filter !== 'All' ? filter : undefined } })
+        .get('/governance/logs', {
+          params: {
+            page,
+            limit: 12,
+            search: search || undefined,
+            status: filter !== 'All' ? filter : undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
         .then((res) => {
           setLogs(res.data.items ?? []);
           setMeta(res.data.meta);
@@ -56,7 +85,17 @@ export function NotificationsAuditPage() {
 
   useEffect(() => {
     loadData();
-  }, [tab, page, search, filter, tenant?._id]);
+  }, [tab, page, search, filter, sortBy, sortOrder, tenant?._id]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
+  };
 
   const markRead = async (id: string) => {
     await apiClient.patch(`/governance/notifications/${id}/read`);
@@ -94,7 +133,14 @@ export function NotificationsAuditPage() {
           <button
             key={t.id}
             type="button"
-            onClick={() => { setTab(t.id as typeof tab); setFilter('All'); setPage(1); setSearch(''); }}
+            onClick={() => {
+              setTab(t.id as typeof tab);
+              setFilter('All');
+              setPage(1);
+              setSearch('');
+              setSortBy('createdAt');
+              setSortOrder('desc');
+            }}
             className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === t.id ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}
           >
             {t.label}
@@ -109,19 +155,23 @@ export function NotificationsAuditPage() {
           loading={loading}
           search={search}
           onSearchChange={(v) => { setSearch(v); setPage(1); }}
-          filterOptions={['All', 'Unread']}
+          filterOptions={['All', 'Unread', 'Read', 'Critical', 'Warning']}
           activeFilter={filter}
           onFilterChange={(v) => { setFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={meta}
           onPageChange={setPage}
           columns={[
-            { key: 'title', label: 'Alert', render: (r) => <div><div className={`font-medium ${r.isRead ? 'text-slate-500' : 'text-slate-900 dark:text-slate-100'}`}>{r.title}</div><div className="text-xs text-slate-500">{r.message}</div></div> },
-            { key: 'module', label: 'Module', render: (r) => <span className="text-xs">{r.module}</span> },
-            { key: 'severity', label: 'Severity', render: (r) => <span className={`text-xs font-medium ${r.severity === 'critical' ? 'text-red-600' : r.severity === 'warning' ? 'text-amber-600' : 'text-slate-600'}`}>{r.severity}</span> },
+            { key: 'title', label: 'Alert', sortable: true, render: (r) => <div><div className={`font-medium ${r.isRead ? 'text-slate-500' : 'text-slate-900 dark:text-slate-100'}`}>{r.title}</div><div className="text-xs text-slate-500">{r.message}</div></div> },
+            { key: 'module', label: 'Module', sortable: true, render: (r) => <span className="text-xs">{r.module}</span> },
+            { key: 'severity', label: 'Severity', sortable: true, render: (r) => <span className={`text-xs font-medium ${r.severity === 'critical' ? 'text-red-600' : r.severity === 'warning' ? 'text-amber-600' : 'text-slate-600'}`}>{r.severity}</span> },
             {
-              key: 'actions',
+              key: 'isRead',
               label: 'State',
               align: 'right',
+              sortable: true,
               render: (r) =>
                 r.isRead ? (
                   <span className="text-xs text-slate-400">Read</span>
@@ -142,17 +192,20 @@ export function NotificationsAuditPage() {
           loading={loading}
           search={search}
           onSearchChange={(v) => { setSearch(v); setPage(1); }}
-          filterOptions={['All', 'CREATE', 'UPDATE', 'RECONCILE', 'SYNC', 'REFUND']}
+          filterOptions={['All', 'CREATE', 'UPDATE', 'DELETE', 'RECONCILE', 'SYNC', 'REFUND']}
           activeFilter={filter}
           onFilterChange={(v) => { setFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={meta}
           onPageChange={setPage}
           columns={[
-            { key: 'createdAt', label: 'Timestamp', render: (r) => <span className="font-mono text-xs">{new Date(r.createdAt).toLocaleString()}</span> },
-            { key: 'actorName', label: 'Actor', render: (r) => <div><div className="font-medium">{r.actorName}</div><div className="text-xs text-slate-500">{r.actorRole}</div></div> },
-            { key: 'action', label: 'Action', render: (r) => <span className="font-mono text-xs font-semibold">{r.action}</span> },
-            { key: 'resource', label: 'Resource', render: (r) => <span className="text-xs">{r.resource} {r.resourceId ? `(${r.resourceId})` : ''}</span> },
-            { key: 'summary', label: 'Detail', render: (r) => <span className="text-xs text-slate-600 dark:text-slate-400">{r.summary}</span> },
+            { key: 'createdAt', label: 'Timestamp', sortable: true, render: (r) => <span className="font-mono text-xs">{new Date(r.createdAt).toLocaleString()}</span> },
+            { key: 'actorName', label: 'Actor', sortable: true, render: (r) => <div><div className="font-medium">{r.actorName}</div><div className="text-xs text-slate-500">{r.actorRole}</div></div> },
+            { key: 'action', label: 'Action', sortable: true, render: (r) => <span className="font-mono text-xs font-semibold">{r.action}</span> },
+            { key: 'resource', label: 'Resource', sortable: true, render: (r) => <span className="text-xs">{r.resource} {r.resourceId ? `(${r.resourceId})` : ''}</span> },
+            { key: 'summary', label: 'Detail', sortable: true, render: (r) => <span className="text-xs text-slate-600 dark:text-slate-400">{r.summary}</span> },
           ]}
         />
       )}
@@ -167,14 +220,17 @@ export function NotificationsAuditPage() {
           filterOptions={['All', 'INFO', 'WARN', 'ERROR']}
           activeFilter={filter}
           onFilterChange={(v) => { setFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={meta}
           onPageChange={setPage}
           columns={[
-            { key: 'createdAt', label: 'Timestamp', render: (r) => <span className="font-mono text-xs">{new Date(r.createdAt).toLocaleString()}</span> },
-            { key: 'level', label: 'Level', render: (r) => <span className="font-mono text-xs font-semibold">{r.level}</span> },
-            { key: 'module', label: 'Module', render: (r) => <span className="text-xs">{r.module}</span> },
+            { key: 'createdAt', label: 'Timestamp', sortable: true, render: (r) => <span className="font-mono text-xs">{new Date(r.createdAt).toLocaleString()}</span> },
+            { key: 'level', label: 'Level', sortable: true, render: (r) => <span className="font-mono text-xs font-semibold">{r.level}</span> },
+            { key: 'module', label: 'Module', sortable: true, render: (r) => <span className="text-xs">{r.module}</span> },
             { key: 'message', label: 'Event', render: (r) => <span className="text-xs">{r.message}</span> },
-            { key: 'latencyMs', label: 'Duration', align: 'right', render: (r) => <span className="font-mono text-xs">{r.latencyMs}ms</span> },
+            { key: 'latencyMs', label: 'Duration', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs">{r.latencyMs}ms</span> },
           ]}
         />
       )}

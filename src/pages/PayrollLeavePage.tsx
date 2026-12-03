@@ -46,6 +46,8 @@ export function PayrollLeavePage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const [leaveModalOpen, setLeaveModalOpen] = useState(false);
   const [empName, setEmpName] = useState('');
@@ -59,7 +61,16 @@ export function PayrollLeavePage() {
     setLoading(true);
     if (tab === 'payroll') {
       apiClient
-        .get('/organization/payroll', { params: { page, limit: 10, search: search || undefined, status: statusFilter !== 'All' ? statusFilter : undefined } })
+        .get('/organization/payroll', {
+          params: {
+            page,
+            limit: 10,
+            search: search || undefined,
+            status: statusFilter !== 'All' ? statusFilter : undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
         .then((res) => {
           setPayrollRows(res.data.items ?? []);
           setPayrollMeta(res.data.meta);
@@ -67,7 +78,16 @@ export function PayrollLeavePage() {
         .finally(() => setLoading(false));
     } else {
       apiClient
-        .get('/organization/leaves', { params: { page, limit: 10, search: search || undefined, status: statusFilter !== 'All' ? statusFilter : undefined } })
+        .get('/organization/leaves', {
+          params: {
+            page,
+            limit: 10,
+            search: search || undefined,
+            status: statusFilter !== 'All' ? statusFilter : undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
         .then((res) => {
           setLeaveRows(res.data.items ?? []);
           setLeaveMeta(res.data.meta);
@@ -78,7 +98,17 @@ export function PayrollLeavePage() {
 
   useEffect(() => {
     loadData();
-  }, [tab, page, search, statusFilter, tenant?._id]);
+  }, [tab, page, search, statusFilter, sortBy, sortOrder, tenant?._id]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
+  };
 
   const generatePayroll = async () => {
     await apiClient.post('/organization/payroll/generate', { periodLabel: 'Dec 2026 — Cycle 1' });
@@ -132,10 +162,10 @@ export function PayrollLeavePage() {
       />
 
       <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-        <button type="button" onClick={() => { setTab('payroll'); setStatusFilter('All'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'payroll' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+        <button type="button" onClick={() => { setTab('payroll'); setStatusFilter('All'); setPage(1); setSortBy('createdAt'); setSortOrder('desc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'payroll' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
           Payroll Runs
         </button>
-        <button type="button" onClick={() => { setTab('leave'); setStatusFilter('All'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'leave' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+        <button type="button" onClick={() => { setTab('leave'); setStatusFilter('All'); setPage(1); setSortBy('createdAt'); setSortOrder('desc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'leave' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
           Leave Requests
         </button>
       </div>
@@ -151,15 +181,18 @@ export function PayrollLeavePage() {
           filterOptions={['All', 'Pending', 'Paid']}
           activeFilter={statusFilter}
           onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={payrollMeta}
           onPageChange={setPage}
           columns={[
-            { key: 'periodLabel', label: 'Cycle', render: (r) => <span className="text-xs font-medium">{r.periodLabel}</span> },
-            { key: 'employeeName', label: 'Employee', render: (r) => <div><div className="font-medium">{r.employeeName}</div><div className="text-xs text-slate-500">{r.employeeCode} · {r.departmentName}</div></div> },
-            { key: 'basePay', label: 'Base Pay', align: 'right', render: (r) => <span className="font-mono">{formatMoney(r.basePay)}</span> },
-            { key: 'overtime', label: 'Tips/OT', align: 'right', render: (r) => <span className="font-mono">+{formatMoney(r.overtimeAndTips)}</span> },
-            { key: 'netPay', label: 'Net Pay', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(r.netPay)}</span> },
-            { key: 'status', label: 'Status', render: (r) => <span className={`text-xs font-medium ${r.status === 'Paid' ? 'text-emerald-600' : 'text-amber-600'}`}>{r.status}</span> },
+            { key: 'periodLabel', label: 'Cycle', sortable: true, render: (r) => <span className="text-xs font-medium">{r.periodLabel}</span> },
+            { key: 'employeeName', label: 'Employee', sortable: true, render: (r) => <div><div className="font-medium">{r.employeeName}</div><div className="text-xs text-slate-500">{r.employeeCode} · {r.departmentName}</div></div> },
+            { key: 'basePay', label: 'Base Pay', align: 'right', sortable: true, render: (r) => <span className="font-mono">{formatMoney(r.basePay)}</span> },
+            { key: 'overtimeAndTips', label: 'Tips/OT', align: 'right', sortable: true, render: (r) => <span className="font-mono">+{formatMoney(r.overtimeAndTips)}</span> },
+            { key: 'netPay', label: 'Net Pay', align: 'right', sortable: true, render: (r) => <span className="font-mono font-semibold">{formatMoney(r.netPay)}</span> },
+            { key: 'status', label: 'Status', sortable: true, render: (r) => <span className={`text-xs font-medium ${r.status === 'Paid' ? 'text-emerald-600' : 'text-amber-600'}`}>{r.status}</span> },
             {
               key: 'actions',
               label: 'Disbursement',
@@ -186,14 +219,17 @@ export function PayrollLeavePage() {
           filterOptions={['All', 'Pending', 'Approved', 'Rejected']}
           activeFilter={statusFilter}
           onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={leaveMeta}
           onPageChange={setPage}
           columns={[
-            { key: 'employeeName', label: 'Employee', render: (r) => <span className="font-medium">{r.employeeName}</span> },
-            { key: 'leaveType', label: 'Type', render: (r) => <span className="text-xs">{r.leaveType}</span> },
-            { key: 'dates', label: 'Window', render: (r) => <span className="font-mono text-xs">{r.startDate} → {r.endDate} ({r.daysCount}d)</span> },
+            { key: 'employeeName', label: 'Employee', sortable: true, render: (r) => <span className="font-medium">{r.employeeName}</span> },
+            { key: 'leaveType', label: 'Type', sortable: true, render: (r) => <span className="text-xs">{r.leaveType}</span> },
+            { key: 'startDate', label: 'Window', sortable: true, render: (r) => <span className="font-mono text-xs">{r.startDate} → {r.endDate} ({r.daysCount}d)</span> },
             { key: 'reason', label: 'Reason', render: (r) => <span className="text-xs text-slate-500">{r.reason || '—'}</span> },
-            { key: 'status', label: 'Status', render: (r) => <span className="text-xs font-medium">{r.status}</span> },
+            { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },
             {
               key: 'actions',
               label: 'Review',

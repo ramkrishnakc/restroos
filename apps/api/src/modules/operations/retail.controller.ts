@@ -108,11 +108,19 @@ export class RetailController {
   // --- BRANDS ---
   @Get('brands')
   async listBrands(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['name', 'code', 'country', 'createdAt'], 'name', 'asc');
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'country', 'website', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ name: rx }, { code: rx }, { country: rx }];
+      filter.$or = [{ name: rx }, { code: rx }, { country: rx }, { supportContact: rx }];
     }
     const [items, total] = await Promise.all([
       this.brandModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -167,9 +175,26 @@ export class RetailController {
 
   // --- BUNDLES ---
   @Get('bundles')
-  async listBundles(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.bundleModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ createdAt: -1 }).lean().exec();
-    return { items };
+  async listBundles(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'name', 'sku', 'bundlePrice', 'compareAtPrice', 'isActive'],
+      'createdAt',
+      'desc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { sku: rx }, { description: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.bundleModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.bundleModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('bundles')
@@ -228,9 +253,28 @@ export class RetailController {
 
   // --- LAYOUT ZONES ---
   @Get('layout-zones')
-  async listLayoutZones(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.layoutModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ zoneCode: 1 }).lean().exec();
-    return { items };
+  async listLayoutZones(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['zoneCode', 'zoneName', 'zoneType', 'aisle', 'shelvesCount', 'capacityUnits', 'isActive', 'createdAt'],
+      'zoneCode',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    const category = asCleanString(query.category, 40);
+    if (category && category !== 'All') filter.zoneType = category;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ zoneName: rx }, { zoneCode: rx }, { zoneType: rx }, { aisle: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.layoutModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.layoutModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('layout-zones')
@@ -269,7 +313,10 @@ export class RetailController {
   // --- SERIAL NUMBERS ---
   @Get('serials')
   async listSerials(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'serialNumber', 'itemName', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'serialNumber', 'itemName', 'sku', 'warehouseName', 'customerName', 'warrantyExpiresAt', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -353,7 +400,10 @@ export class RetailController {
   // --- RETAIL RETURNS ---
   @Get('returns')
   async listReturns(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'returnNumber', 'refundAmount', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'returnNumber', 'orderNumber', 'customerName', 'condition', 'resolution', 'refundAmount', 'restocked', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -441,7 +491,10 @@ export class RetailController {
   // --- RETAIL SERVICES ---
   @Get('services')
   async listServices(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'ticketNumber', 'fee', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'ticketNumber', 'customerName', 'itemName', 'serviceType', 'assignedTechnician', 'promisedDate', 'fee', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -501,7 +554,10 @@ export class RetailController {
   // --- WARRANTIES ---
   @Get('warranties')
   async listWarranties(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'warrantyNumber', 'endDate', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'warrantyNumber', 'serialNumber', 'customerName', 'itemName', 'coverageMonths', 'startDate', 'endDate', 'claimCount', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;

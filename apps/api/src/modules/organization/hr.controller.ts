@@ -160,9 +160,28 @@ export class HrController {
   // --- BENEFITS ---
   @Get('benefits')
   @RequirePermissions('hr:read')
-  async listBenefits(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.benefitModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ name: 1 }).lean().exec();
-    return { items };
+  async listBenefits(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'category', 'provider', 'employerContribution', 'employeeContribution', 'frequency', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const statusFilter = asCleanString(query.status, 30);
+    if (statusFilter === 'Active') filter.isActive = true;
+    else if (statusFilter === 'Inactive') filter.isActive = false;
+    const categoryFilter = asCleanString(query.category, 60);
+    if (categoryFilter && categoryFilter !== 'All') filter.category = categoryFilter;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { category: rx }, { provider: rx }, { eligibility: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.benefitModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.benefitModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('benefits')
@@ -252,7 +271,12 @@ export class HrController {
   @Get('goals')
   @RequirePermissions('hr:read')
   async listGoals(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['dueDate', 'title', 'employeeName', 'progressPct', 'status'], 'dueDate', 'asc');
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['dueDate', 'title', 'employeeName', 'departmentName', 'category', 'progressPct', 'weightPct', 'status', 'createdAt'],
+      'dueDate',
+      'asc',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -350,7 +374,12 @@ export class HrController {
   @Get('reviews')
   @RequirePermissions('hr:read')
   async listReviews(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['reviewedAt', 'employeeName', 'rating', 'kpiScore', 'status'], 'reviewedAt', 'desc');
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['reviewedAt', 'employeeName', 'departmentName', 'reviewPeriod', 'reviewType', 'reviewerName', 'rating', 'kpiScore', 'recommendation', 'status', 'createdAt'],
+      'reviewedAt',
+      'desc',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -458,11 +487,26 @@ export class HrController {
   @Get('policies')
   @RequirePermissions('hr:read')
   async listPolicies(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'policyCode', 'title', 'category', 'version', 'effectiveDate', 'status'],
+      'createdAt',
+      'desc',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
-    const items = await this.policyModel.find(filter).sort({ createdAt: -1 }).lean().exec();
-    return { items };
+    const category = asCleanString(query.category, 60);
+    if (category && category !== 'All') filter.category = category;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ title: rx }, { policyCode: rx }, { category: rx }, { summary: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.policyModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.policyModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('policies')

@@ -220,7 +220,10 @@ export class SupplyController {
   @Get('inventory')
   @RequirePermissions('inventory:read')
   async listInventory(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['name', 'sku', 'currentStock', 'unitCost', 'status', 'warehouseName']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'sku', 'category', 'currentStock', 'reorderLevel', 'unitCost', 'unit', 'supplierName', 'status', 'warehouseName', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
@@ -387,13 +390,28 @@ export class SupplyController {
 
   @Get('warehouses')
   @RequirePermissions('inventory:read')
-  async listWarehouses(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.warehouseModel
-      .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .sort({ isDefault: -1, name: 1 })
-      .lean()
-      .exec();
-    return { items };
+  async listWarehouses(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'warehouseType', 'managerName', 'capacityUnits', 'isDefault', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
+    const category = asCleanString(query.category, 60);
+    if (category && category !== 'All') filter.warehouseType = category;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { warehouseType: rx }, { managerName: rx }, { temperatureRange: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.warehouseModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.warehouseModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('warehouses')
@@ -453,12 +471,17 @@ export class SupplyController {
   @RequirePermissions('inventory:read')
   async listBatches(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const search = asCleanString(query.search, 120);
+    const { page, limit, skip, search } = parsePaginationAndSort(
+      query,
+      ['expiryDate', 'batchNumber', 'itemName', 'sku', 'warehouseName', 'quantity', 'remainingQty', 'status', 'daysRemaining', 'createdAt'],
+      'expiryDate',
+      'asc',
+    );
     const statusFilter = asCleanString(query.status, 30);
     const filter: Record<string, unknown> = { tenantId: tenantObj };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ batchNumber: rx }, { itemName: rx }, { sku: rx }, { supplierName: rx }];
+      filter.$or = [{ batchNumber: rx }, { itemName: rx }, { sku: rx }, { supplierName: rx }, { warehouseName: rx }];
     }
     const raw = await this.batchModel.find(filter).sort({ expiryDate: 1 }).lean().exec();
     const enriched = raw.map((b) => ({
@@ -467,7 +490,24 @@ export class SupplyController {
       daysRemaining: Math.ceil((Date.parse(b.expiryDate) - Date.now()) / 86400000),
     }));
     const filtered = statusFilter && statusFilter !== 'All' ? enriched.filter((b) => b.status === statusFilter) : enriched;
-    return { items: filtered };
+
+    const sortBy = asCleanString(query.sortBy, 40) || 'expiryDate';
+    const sortDir = query.sortOrder === 'desc' ? -1 : 1;
+    filtered.sort((a, b) => {
+      if (sortBy === 'remainingQty' || sortBy === 'quantity' || sortBy === 'daysRemaining') {
+        return ((Number(a[sortBy]) || 0) - (Number(b[sortBy]) || 0)) * sortDir;
+      }
+      if (sortBy === 'batchNumber' || sortBy === 'itemName' || sortBy === 'sku' || sortBy === 'warehouseName' || sortBy === 'status' || sortBy === 'expiryDate') {
+        return String(a[sortBy] ?? '').localeCompare(String(b[sortBy] ?? '')) * sortDir;
+      }
+      const ad = new Date(String((a as { createdAt?: unknown }).createdAt ?? 0)).getTime();
+      const bd = new Date(String((b as { createdAt?: unknown }).createdAt ?? 0)).getTime();
+      return (ad - bd) * sortDir;
+    });
+
+    const total = filtered.length;
+    const items = filtered.slice(skip, skip + limit);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('batches')
@@ -573,7 +613,10 @@ export class SupplyController {
   @Get('ledger')
   @RequirePermissions('inventory:read')
   async listLedger(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'itemName', 'movementType', 'qtyChange']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'itemName', 'sku', 'warehouseName', 'movementType', 'referenceNo', 'qtyChange', 'balanceAfter', 'totalValue', 'performedBy'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const movementType = asCleanString(query.status, 40);
     if (movementType && movementType !== 'All') filter.movementType = movementType;
@@ -595,7 +638,10 @@ export class SupplyController {
   @Get('adjustments')
   @RequirePermissions('inventory:read')
   async listAdjustments(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'adjustmentNumber', 'adjustmentType']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'adjustmentNumber', 'itemName', 'sku', 'adjustmentType', 'qtyChange', 'approvedBy', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const adjType = asCleanString(query.status, 30);
     if (adjType && adjType !== 'All') filter.adjustmentType = adjType;
@@ -677,7 +723,10 @@ export class SupplyController {
   @Get('counts')
   @RequirePermissions('inventory:read')
   async listCounts(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'countNumber', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'countNumber', 'warehouseName', 'countDate', 'countType', 'totalVarianceValue', 'countedBy', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -809,7 +858,10 @@ export class SupplyController {
   @Get('issues')
   @RequirePermissions('inventory:read')
   async listIssues(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'issueNumber', 'issuedToDepartment']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'issueNumber', 'issuedToDepartment', 'issuedToPerson', 'warehouseName', 'totalValue', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
@@ -901,7 +953,10 @@ export class SupplyController {
   @Get('receipts')
   @RequirePermissions('inventory:read')
   async listReceipts(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'receiptNumber', 'supplierName', 'totalValue']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'receiptNumber', 'poNumber', 'supplierName', 'warehouseName', 'receivedDate', 'totalValue', 'receivedBy', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
@@ -1027,7 +1082,10 @@ export class SupplyController {
   @Get('reservations')
   @RequirePermissions('inventory:read')
   async listReservations(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'reservationNumber', 'status', 'neededByDate']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'reservationNumber', 'itemName', 'reservedQty', 'purpose', 'referenceLabel', 'status', 'neededByDate'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -1157,7 +1215,10 @@ export class SupplyController {
   @Get('transfers')
   @RequirePermissions('inventory:read')
   async listTransfers(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'transferNumber', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'transferNumber', 'fromWarehouseName', 'toWarehouseName', 'requestedBy', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -1291,7 +1352,10 @@ export class SupplyController {
   @Get('suppliers')
   @RequirePermissions('procurement:read')
   async listSuppliers(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['name', 'category', 'createdAt']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'contactPerson', 'email', 'category', 'paymentTerms', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
@@ -1323,7 +1387,10 @@ export class SupplyController {
   @Get('purchase-orders')
   @RequirePermissions('procurement:read')
   async listPurchaseOrders(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'poNumber', 'totalAmount', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'poNumber', 'supplierName', 'expectedDate', 'totalAmount', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -1434,7 +1501,10 @@ export class SupplyController {
   @Get('files')
   @RequirePermissions('files:read')
   async listFiles(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'originalName', 'sizeBytes', 'folder']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'originalName', 'mimeType', 'sizeBytes', 'folder', 'storageProvider', 'uploadedBy'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const folder = asCleanString(query.category, 60);
     if (folder && folder !== 'All') filter.folder = folder;

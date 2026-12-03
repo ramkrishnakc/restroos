@@ -3,6 +3,8 @@ import {
   Banknote,
   CalendarRange,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   CreditCard,
   Eye,
@@ -12,13 +14,14 @@ import {
   Play,
   Plus,
   Printer,
+  Search,
   Trash2,
   UserPlus,
   Users,
   Wallet,
   XCircle,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -188,9 +191,16 @@ export function PayrollManagementPage() {
   const [runsPage, setRunsPage] = useState(1);
   const [runsSearch, setRunsSearch] = useState('');
   const [runsStatus, setRunsStatus] = useState('All');
+  const [runsSortBy, setRunsSortBy] = useState('createdAt');
+  const [runsSortOrder, setRunsSortOrder] = useState<'asc' | 'desc'>('desc');
 
   // Run Detail modal
   const [runDetailModal, setRunDetailModal] = useState<{ run: PayrollBatchRunRow; slips: PayrollSlipRow[] } | null>(null);
+  const [runSlipSearch, setRunSlipSearch] = useState('');
+  const [runSlipStatus, setRunSlipStatus] = useState('All');
+  const [runSlipSortBy, setRunSlipSortBy] = useState('employeeName');
+  const [runSlipSortOrder, setRunSlipSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [runSlipPage, setRunSlipPage] = useState(1);
 
   // Payments tab
   const [payments, setPayments] = useState<PayrollPaymentRow[]>([]);
@@ -198,7 +208,30 @@ export function PayrollManagementPage() {
   const [paymentsLoading, setPaymentsLoading] = useState(false);
   const [paymentsPage, setPaymentsPage] = useState(1);
   const [paymentsSearch, setPaymentsSearch] = useState('');
+  const [paymentsSortBy, setPaymentsSortBy] = useState('paidAt');
+  const [paymentsSortOrder, setPaymentsSortOrder] = useState<'asc' | 'desc'>('desc');
   const [pendingSlips, setPendingSlips] = useState<PayrollSlipRow[]>([]);
+  const [pendingSearch, setPendingSearch] = useState('');
+  const [pendingSort, setPendingSort] = useState('employeeName:asc');
+  const [pendingPage, setPendingPage] = useState(1);
+
+  // Periods tab
+  const [pagedPeriods, setPagedPeriods] = useState<PayrollPeriodRow[]>([]);
+  const [periodsMeta, setPeriodsMeta] = useState<PaginationMeta>();
+  const [periodsLoading, setPeriodsLoading] = useState(false);
+  const [periodsPage, setPeriodsPage] = useState(1);
+  const [periodsSearch, setPeriodsSearch] = useState('');
+  const [periodsStatus, setPeriodsStatus] = useState('All');
+  const [periodsSort, setPeriodsSort] = useState('startDate:desc');
+
+  // Salary Structures tab
+  const [pagedStructures, setPagedStructures] = useState<SalaryStructureRow[]>([]);
+  const [structuresMeta, setStructuresMeta] = useState<PaginationMeta>();
+  const [structuresLoading, setStructuresLoading] = useState(false);
+  const [structuresPage, setStructuresPage] = useState(1);
+  const [structuresSearch, setStructuresSearch] = useState('');
+  const [structuresStatus, setStructuresStatus] = useState('All');
+  const [structuresSort, setStructuresSort] = useState('name:asc');
 
   // History tab
   const [historySlips, setHistorySlips] = useState<PayrollSlipRow[]>([]);
@@ -208,6 +241,8 @@ export function PayrollManagementPage() {
   const [historySearch, setHistorySearch] = useState('');
   const [historyStatus, setHistoryStatus] = useState('All');
   const [historyPeriodFilter, setHistoryPeriodFilter] = useState('All');
+  const [historySortBy, setHistorySortBy] = useState('createdAt');
+  const [historySortOrder, setHistorySortOrder] = useState<'asc' | 'desc'>('desc');
 
   // Modals
   const [executeModalOpen, setExecuteModalOpen] = useState(false);
@@ -259,8 +294,8 @@ export function PayrollManagementPage() {
 
   const loadLookups = async () => {
     const [pRes, sRes, eRes] = await Promise.all([
-      apiClient.get('/organization/payroll/periods'),
-      apiClient.get('/organization/payroll/salary-structures'),
+      apiClient.get('/organization/payroll/periods', { params: { limit: 100 } }),
+      apiClient.get('/organization/payroll/salary-structures', { params: { limit: 100 } }),
       apiClient.get('/organization/employees', { params: { limit: 100 } }),
     ]);
     const pItems: PayrollPeriodRow[] = pRes.data?.items ?? [];
@@ -287,6 +322,8 @@ export function PayrollManagementPage() {
           limit: 10,
           status: runsStatus !== 'All' ? runsStatus : undefined,
           search: runsSearch || undefined,
+          sortBy: runsSortBy,
+          sortOrder: runsSortOrder,
         },
       });
       setRuns(res.data?.items ?? []);
@@ -301,15 +338,63 @@ export function PayrollManagementPage() {
     try {
       const [payRes, pendRes] = await Promise.all([
         apiClient.get('/organization/payroll/payments', {
-          params: { page: paymentsPage, limit: 10, search: paymentsSearch || undefined },
+          params: {
+            page: paymentsPage,
+            limit: 10,
+            search: paymentsSearch || undefined,
+            sortBy: paymentsSortBy,
+            sortOrder: paymentsSortOrder,
+          },
         }),
-        apiClient.get('/organization/payroll/history', { params: { status: 'Pending', limit: 50 } }),
+        apiClient.get('/organization/payroll/history', { params: { status: 'Pending', limit: 100 } }),
       ]);
       setPayments(payRes.data?.items ?? []);
       setPaymentsMeta(payRes.data?.meta);
       setPendingSlips(pendRes.data?.items ?? []);
     } finally {
       setPaymentsLoading(false);
+    }
+  };
+
+  const loadPeriodsTab = async () => {
+    const [sortBy, sortOrder] = periodsSort.split(':');
+    setPeriodsLoading(true);
+    try {
+      const res = await apiClient.get('/organization/payroll/periods', {
+        params: {
+          page: periodsPage,
+          limit: 9,
+          search: periodsSearch || undefined,
+          status: periodsStatus !== 'All' ? periodsStatus : undefined,
+          sortBy,
+          sortOrder,
+        },
+      });
+      setPagedPeriods(res.data?.items ?? []);
+      setPeriodsMeta(res.data?.meta);
+    } finally {
+      setPeriodsLoading(false);
+    }
+  };
+
+  const loadStructuresTab = async () => {
+    const [sortBy, sortOrder] = structuresSort.split(':');
+    setStructuresLoading(true);
+    try {
+      const res = await apiClient.get('/organization/payroll/salary-structures', {
+        params: {
+          page: structuresPage,
+          limit: 6,
+          search: structuresSearch || undefined,
+          status: structuresStatus !== 'All' ? structuresStatus : undefined,
+          sortBy,
+          sortOrder,
+        },
+      });
+      setPagedStructures(res.data?.items ?? []);
+      setStructuresMeta(res.data?.meta);
+    } finally {
+      setStructuresLoading(false);
     }
   };
 
@@ -323,6 +408,8 @@ export function PayrollManagementPage() {
           status: historyStatus !== 'All' ? historyStatus : undefined,
           periodLabel: historyPeriodFilter !== 'All' ? historyPeriodFilter : undefined,
           search: historySearch || undefined,
+          sortBy: historySortBy,
+          sortOrder: historySortOrder,
         },
       });
       setHistorySlips(res.data?.items ?? []);
@@ -336,6 +423,8 @@ export function PayrollManagementPage() {
     await Promise.all([loadDashboard(), loadLookups()]);
     if (activeTab === 'runs') await loadRuns();
     if (activeTab === 'payments') await loadPayments();
+    if (activeTab === 'periods') await loadPeriodsTab();
+    if (activeTab === 'structures') await loadStructuresTab();
     if (activeTab === 'history') await loadHistory();
   };
 
@@ -346,15 +435,23 @@ export function PayrollManagementPage() {
 
   useEffect(() => {
     if (activeTab === 'runs') void loadRuns();
-  }, [activeTab, runsPage, runsStatus, runsSearch, tenant?._id]);
+  }, [activeTab, runsPage, runsStatus, runsSearch, runsSortBy, runsSortOrder, tenant?._id]);
 
   useEffect(() => {
     if (activeTab === 'payments') void loadPayments();
-  }, [activeTab, paymentsPage, paymentsSearch, tenant?._id]);
+  }, [activeTab, paymentsPage, paymentsSearch, paymentsSortBy, paymentsSortOrder, tenant?._id]);
+
+  useEffect(() => {
+    if (activeTab === 'periods') void loadPeriodsTab();
+  }, [activeTab, periodsPage, periodsSearch, periodsStatus, periodsSort, tenant?._id]);
+
+  useEffect(() => {
+    if (activeTab === 'structures') void loadStructuresTab();
+  }, [activeTab, structuresPage, structuresSearch, structuresStatus, structuresSort, tenant?._id]);
 
   useEffect(() => {
     if (activeTab === 'history') void loadHistory();
-  }, [activeTab, historyPage, historyStatus, historyPeriodFilter, historySearch, tenant?._id]);
+  }, [activeTab, historyPage, historyStatus, historyPeriodFilter, historySearch, historySortBy, historySortOrder, tenant?._id]);
 
   const handleExecuteRun = async (e: FormEvent) => {
     e.preventDefault();
@@ -380,6 +477,9 @@ export function PayrollManagementPage() {
 
   const handleOpenRunDetail = async (runId: string) => {
     const res = await apiClient.get(`/organization/payroll/runs/${runId}`);
+    setRunSlipSearch('');
+    setRunSlipStatus('All');
+    setRunSlipPage(1);
     setRunDetailModal(res.data);
   };
 
@@ -544,6 +644,96 @@ export function PayrollManagementPage() {
 
   const departments = Array.from(new Set(employees.map((e) => e.departmentName).filter(Boolean)));
   const periodLabels = Array.from(new Set(periods.map((p) => p.name)));
+
+  const handleRunsSort = (field: string) => {
+    if (runsSortBy === field) {
+      setRunsSortOrder((p) => (p === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setRunsSortBy(field);
+      setRunsSortOrder(field === 'runNumber' || field === 'periodLabel' ? 'asc' : 'desc');
+    }
+    setRunsPage(1);
+  };
+
+  const handlePaymentsSort = (field: string) => {
+    if (paymentsSortBy === field) {
+      setPaymentsSortOrder((p) => (p === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setPaymentsSortBy(field);
+      setPaymentsSortOrder(field === 'employeeName' || field === 'paymentNumber' ? 'asc' : 'desc');
+    }
+    setPaymentsPage(1);
+  };
+
+  const handleHistorySort = (field: string) => {
+    if (historySortBy === field) {
+      setHistorySortOrder((p) => (p === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setHistorySortBy(field);
+      setHistorySortOrder(field === 'employeeName' || field === 'periodLabel' ? 'asc' : 'desc');
+    }
+    setHistoryPage(1);
+  };
+
+  const filteredPendingSlips = useMemo(() => {
+    const q = pendingSearch.trim().toLowerCase();
+    const list = pendingSlips.filter((s) => {
+      if (!q) return true;
+      return (
+        s.employeeName.toLowerCase().includes(q) ||
+        s.periodLabel.toLowerCase().includes(q) ||
+        s.departmentName.toLowerCase().includes(q) ||
+        (s.employeeCode || '').toLowerCase().includes(q)
+      );
+    });
+    const [field, dir] = pendingSort.split(':');
+    const mul = dir === 'desc' ? -1 : 1;
+    return [...list].sort((a, b) => {
+      if (field === 'netPay') return (a.netPay - b.netPay) * mul;
+      return String((a as unknown as Record<string, unknown>)[field] ?? '').localeCompare(
+        String((b as unknown as Record<string, unknown>)[field] ?? ''),
+      ) * mul;
+    });
+  }, [pendingSlips, pendingSearch, pendingSort]);
+
+  const PENDING_PAGE_SIZE = 6;
+  const pendingTotalPages = Math.max(1, Math.ceil(filteredPendingSlips.length / PENDING_PAGE_SIZE));
+  const safePendingPage = Math.min(pendingPage, pendingTotalPages);
+  const pagedPendingSlips = filteredPendingSlips.slice(
+    (safePendingPage - 1) * PENDING_PAGE_SIZE,
+    safePendingPage * PENDING_PAGE_SIZE,
+  );
+
+  const filteredRunSlips = useMemo(() => {
+    if (!runDetailModal) return [];
+    const q = runSlipSearch.trim().toLowerCase();
+    const list = runDetailModal.slips.filter((s) => {
+      if (runSlipStatus !== 'All' && s.status !== runSlipStatus) return false;
+      if (!q) return true;
+      return (
+        s.employeeName.toLowerCase().includes(q) ||
+        s.employeeCode.toLowerCase().includes(q) ||
+        (s.salaryStructureName || '').toLowerCase().includes(q)
+      );
+    });
+    const mul = runSlipSortOrder === 'desc' ? -1 : 1;
+    return [...list].sort((a, b) => {
+      if (runSlipSortBy === 'grossPay') {
+        return ((a.grossPay ?? a.basePay + a.overtimeAndTips) - (b.grossPay ?? b.basePay + b.overtimeAndTips)) * mul;
+      }
+      if (runSlipSortBy === 'deductions' || runSlipSortBy === 'netPay') {
+        return (a[runSlipSortBy] - b[runSlipSortBy]) * mul;
+      }
+      return String((a as unknown as Record<string, unknown>)[runSlipSortBy] ?? '').localeCompare(
+        String((b as unknown as Record<string, unknown>)[runSlipSortBy] ?? ''),
+      ) * mul;
+    });
+  }, [runDetailModal, runSlipSearch, runSlipStatus, runSlipSortBy, runSlipSortOrder]);
+
+  const RUN_SLIP_PAGE_SIZE = 8;
+  const runSlipTotalPages = Math.max(1, Math.ceil(filteredRunSlips.length / RUN_SLIP_PAGE_SIZE));
+  const safeRunSlipPage = Math.min(runSlipPage, runSlipTotalPages);
+  const pagedRunSlips = filteredRunSlips.slice((safeRunSlipPage - 1) * RUN_SLIP_PAGE_SIZE, safeRunSlipPage * RUN_SLIP_PAGE_SIZE);
 
   const statusBadge = (status: string) => {
     const map: Record<string, string> = {
@@ -782,12 +972,16 @@ export function PayrollManagementPage() {
             filterOptions={['All', 'Draft', 'Approved', 'Partially Paid', 'Completed', 'Voided']}
             activeFilter={runsStatus}
             onFilterChange={(v) => { setRunsStatus(v); setRunsPage(1); }}
+            sortBy={runsSortBy}
+            sortOrder={runsSortOrder}
+            onSortChange={handleRunsSort}
             meta={runsMeta}
             onPageChange={setRunsPage}
             columns={[
               {
                 key: 'runNumber',
                 label: 'Run #',
+                sortable: true,
                 render: (r) => (
                   <div>
                     <div className="font-mono text-xs font-semibold">{r.runNumber}</div>
@@ -798,6 +992,7 @@ export function PayrollManagementPage() {
               {
                 key: 'periodLabel',
                 label: 'Period & Scope',
+                sortable: true,
                 render: (r) => (
                   <div>
                     <div className="text-xs font-medium">{r.periodLabel}</div>
@@ -808,30 +1003,35 @@ export function PayrollManagementPage() {
               {
                 key: 'employeeCount',
                 label: 'Coverage',
+                sortable: true,
                 align: 'right',
                 render: (r) => <span className="font-mono text-xs">{r.paidCount}/{r.employeeCount} paid</span>,
               },
               {
                 key: 'totalGross',
                 label: 'Gross',
+                sortable: true,
                 align: 'right',
                 render: (r) => <span className="font-mono text-xs">{formatMoney(r.totalGross)}</span>,
               },
               {
                 key: 'totalDeductions',
                 label: 'Deductions',
+                sortable: true,
                 align: 'right',
                 render: (r) => <span className="font-mono text-xs text-red-600">-{formatMoney(r.totalDeductions)}</span>,
               },
               {
                 key: 'totalNet',
                 label: 'Net Total',
+                sortable: true,
                 align: 'right',
                 render: (r) => <span className="font-mono text-xs font-semibold">{formatMoney(r.totalNet)}</span>,
               },
               {
                 key: 'status',
                 label: 'Status',
+                sortable: true,
                 render: (r) => statusBadge(r.status),
               },
               {
@@ -890,47 +1090,100 @@ export function PayrollManagementPage() {
       {activeTab === 'payments' && (
         <div className="space-y-6">
           <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h3 className="text-sm font-semibold">Pending Disbursement Queue</h3>
                 <p className="text-xs text-slate-500">Approve and settle pending employee payslips; automatically updates Operating & Payroll Expense ledgers.</p>
               </div>
-              <span className="text-xs font-mono font-semibold text-amber-600 dark:text-amber-400">
-                {pendingSlips.length} pending
-              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {pendingSlips.length > 0 && (
+                  <>
+                    <div className="relative w-52">
+                      <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        value={pendingSearch}
+                        onChange={(e) => { setPendingSearch(e.target.value); setPendingPage(1); }}
+                        placeholder="Search pending employee..."
+                        className="w-full pl-8 pr-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                      />
+                    </div>
+                    <select
+                      value={pendingSort}
+                      onChange={(e) => { setPendingSort(e.target.value); setPendingPage(1); }}
+                      className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                    >
+                      <option value="employeeName:asc">Sort: Employee (A–Z)</option>
+                      <option value="netPay:desc">Sort: Net Pay (High)</option>
+                      <option value="netPay:asc">Sort: Net Pay (Low)</option>
+                      <option value="periodLabel:asc">Sort: Period</option>
+                    </select>
+                  </>
+                )}
+                <span className="text-xs font-mono font-semibold text-amber-600 dark:text-amber-400">
+                  {filteredPendingSlips.length} pending
+                </span>
+              </div>
             </div>
             {pendingSlips.length === 0 ? (
               <div className="text-xs text-slate-500 py-4">All generated payslips have been disbursed.</div>
+            ) : filteredPendingSlips.length === 0 ? (
+              <div className="text-xs text-slate-500 py-4">No pending payslips match "{pendingSearch}".</div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {pendingSlips.map((s) => (
-                  <div key={s._id} className="p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-xs font-semibold truncate">{s.employeeName}</div>
-                      <div className="text-[11px] text-slate-500 truncate">{s.periodLabel} · {s.departmentName}</div>
-                      <div className="text-xs font-mono font-bold mt-1">{formatMoney(s.netPay)}</div>
-                    </div>
-                    <div className="flex flex-col gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => setPayslipView(s)}
-                        className="px-2.5 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded hover:bg-white dark:hover:bg-slate-900"
-                      >
-                        Slip
-                      </button>
-                      {canWrite && (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {pagedPendingSlips.map((s) => (
+                    <div key={s._id} className="p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold truncate">{s.employeeName}</div>
+                        <div className="text-[11px] text-slate-500 truncate">{s.periodLabel} · {s.departmentName}</div>
+                        <div className="text-xs font-mono font-bold mt-1">{formatMoney(s.netPay)}</div>
+                      </div>
+                      <div className="flex flex-col gap-1 shrink-0">
                         <button
                           type="button"
-                          onClick={() => setDisburseTarget({ slipId: s._id, label: `${s.employeeName} — ${s.periodLabel}`, amount: s.netPay })}
-                          className="px-2.5 py-1 text-[11px] font-medium bg-emerald-600 text-white rounded hover:bg-emerald-700"
+                          onClick={() => setPayslipView(s)}
+                          className="px-2.5 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded hover:bg-white dark:hover:bg-slate-900"
                         >
-                          Pay Now
+                          Slip
                         </button>
-                      )}
+                        {canWrite && (
+                          <button
+                            type="button"
+                            onClick={() => setDisburseTarget({ slipId: s._id, label: `${s.employeeName} — ${s.periodLabel}`, amount: s.netPay })}
+                            className="px-2.5 py-1 text-[11px] font-medium bg-emerald-600 text-white rounded hover:bg-emerald-700"
+                          >
+                            Pay Now
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+                {pendingTotalPages > 1 && (
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500">
+                    <span className="tabular-nums">Page {safePendingPage} of {pendingTotalPages} · {filteredPendingSlips.length} slips</span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={safePendingPage <= 1}
+                        onClick={() => setPendingPage((p) => Math.max(1, p - 1))}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"
+                      >
+                        <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={safePendingPage >= pendingTotalPages}
+                        onClick={() => setPendingPage((p) => Math.min(pendingTotalPages, p + 1))}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"
+                      >
+                        <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                      </button>
                     </div>
                   </div>
-                ))}
-              </div>
+                )}
+              </>
             )}
           </div>
 
@@ -941,13 +1194,17 @@ export function PayrollManagementPage() {
             search={paymentsSearch}
             onSearchChange={(v) => { setPaymentsSearch(v); setPaymentsPage(1); }}
             searchPlaceholder="Search payment #, employee, run #, or reference..."
+            sortBy={paymentsSortBy}
+            sortOrder={paymentsSortOrder}
+            onSortChange={handlePaymentsSort}
             meta={paymentsMeta}
             onPageChange={setPaymentsPage}
             columns={[
-              { key: 'paymentNumber', label: 'Payout #', render: (p) => <span className="font-mono text-xs font-semibold">{p.paymentNumber}</span> },
+              { key: 'paymentNumber', label: 'Payout #', sortable: true, render: (p) => <span className="font-mono text-xs font-semibold">{p.paymentNumber}</span> },
               {
                 key: 'employeeName',
                 label: 'Employee',
+                sortable: true,
                 render: (p) => (
                   <div>
                     <div className="text-xs font-medium">{p.employeeName}</div>
@@ -958,6 +1215,7 @@ export function PayrollManagementPage() {
               {
                 key: 'periodLabel',
                 label: 'Cycle & Run',
+                sortable: true,
                 render: (p) => (
                   <div>
                     <div className="text-xs">{p.periodLabel}</div>
@@ -968,6 +1226,7 @@ export function PayrollManagementPage() {
               {
                 key: 'paymentMethod',
                 label: 'Method & Reference',
+                sortable: true,
                 render: (p) => (
                   <div>
                     <div className="text-xs font-medium">{p.paymentMethod}</div>
@@ -978,15 +1237,17 @@ export function PayrollManagementPage() {
               {
                 key: 'amount',
                 label: 'Amount',
+                sortable: true,
                 align: 'right',
                 render: (p) => <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">{formatMoney(p.amount)}</span>,
               },
               {
                 key: 'paidAt',
                 label: 'Settled At',
+                sortable: true,
                 render: (p) => <span className="text-xs text-slate-500">{p.paidAt ? new Date(p.paidAt).toLocaleDateString() : '—'}</span>,
               },
-              { key: 'status', label: 'Status', render: (p) => statusBadge(p.status) },
+              { key: 'status', label: 'Status', sortable: true, render: (p) => statusBadge(p.status) },
             ]}
           />
         </div>
@@ -995,8 +1256,45 @@ export function PayrollManagementPage() {
       {/* TAB 4: PAYROLL PERIODS */}
       {activeTab === 'periods' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="text-xs text-slate-500">Define Monthly, Bi-Weekly, or Weekly pay schedules and working-day divisors.</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={periodsSearch}
+                  onChange={(e) => { setPeriodsSearch(e.target.value); setPeriodsPage(1); }}
+                  placeholder="Search period name or code..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {['All', 'Open', 'Processing', 'Closed'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setPeriodsStatus(st); setPeriodsPage(1); }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      periodsStatus === st
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={periodsSort}
+                onChange={(e) => { setPeriodsSort(e.target.value); setPeriodsPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="startDate:desc">Sort: Newest Window</option>
+                <option value="startDate:asc">Sort: Oldest Window</option>
+                <option value="payDate:desc">Sort: Pay Date</option>
+                <option value="name:asc">Sort: Name (A–Z)</option>
+              </select>
+            </div>
             {canWrite && (
               <button
                 type="button"
@@ -1008,50 +1306,125 @@ export function PayrollManagementPage() {
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {periods.map((p) => (
-              <div key={p._id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-mono text-[11px] text-slate-400">{p.periodCode} · {p.frequency}</div>
-                    <div className="text-sm font-semibold">{p.name}</div>
-                  </div>
-                  {statusBadge(p.status)}
-                </div>
-                <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
-                  <div><span className="text-slate-400 block text-[10px]">Window</span>{p.startDate} → {p.endDate}</div>
-                  <div><span className="text-slate-400 block text-[10px]">Pay Date & Days</span>{p.payDate} ({p.workingDays}d)</div>
-                </div>
-                {canWrite && (
-                  <div className="flex items-center justify-between pt-1">
-                    <div className="flex gap-1.5">
-                      {p.status !== 'Open' && (
-                        <button type="button" onClick={() => handleCyclePeriodStatus(p, 'Open')} className="px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50">
-                          Reopen
-                        </button>
-                      )}
-                      {p.status !== 'Closed' && (
-                        <button type="button" onClick={() => handleCyclePeriodStatus(p, 'Closed')} className="px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50">
-                          Close Period
-                        </button>
-                      )}
+          {periodsLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              Loading payroll periods...
+            </div>
+          ) : pagedPeriods.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              No payroll periods match your filters.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {pagedPeriods.map((p) => (
+                <div key={p._id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-[11px] text-slate-400">{p.periodCode} · {p.frequency}</div>
+                      <div className="text-sm font-semibold">{p.name}</div>
                     </div>
-                    <button type="button" onClick={() => handleDeletePeriod(p._id)} className="p-1 text-slate-400 hover:text-red-600" aria-label="Delete period">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    {statusBadge(p.status)}
                   </div>
-                )}
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
+                    <div><span className="text-slate-400 block text-[10px]">Window</span>{p.startDate} → {p.endDate}</div>
+                    <div><span className="text-slate-400 block text-[10px]">Pay Date & Days</span>{p.payDate} ({p.workingDays}d)</div>
+                  </div>
+                  {canWrite && (
+                    <div className="flex items-center justify-between pt-1">
+                      <div className="flex gap-1.5">
+                        {p.status !== 'Open' && (
+                          <button type="button" onClick={() => handleCyclePeriodStatus(p, 'Open')} className="px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50">
+                            Reopen
+                          </button>
+                        )}
+                        {p.status !== 'Closed' && (
+                          <button type="button" onClick={() => handleCyclePeriodStatus(p, 'Closed')} className="px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50">
+                            Close Period
+                          </button>
+                        )}
+                      </div>
+                      <button type="button" onClick={() => handleDeletePeriod(p._id)} className="p-1 text-slate-400 hover:text-red-600" aria-label="Delete period">
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {periodsMeta && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{periodsMeta.page}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{periodsMeta.totalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{periodsMeta.total}</strong> total periods
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={periodsMeta.page <= 1}
+                  onClick={() => setPeriodsPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={periodsMeta.page >= periodsMeta.totalPages}
+                  onClick={() => setPeriodsPage((p) => p + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* TAB 5: SALARY STRUCTURES */}
       {activeTab === 'structures' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="text-xs text-slate-500">Configure earnings split, overtime rates, PF/SSF/tax deductions, and assign templates to staff.</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={structuresSearch}
+                  onChange={(e) => { setStructuresSearch(e.target.value); setStructuresPage(1); }}
+                  placeholder="Search template name, code, or type..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setStructuresStatus(st); setStructuresPage(1); }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      structuresStatus === st
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={structuresSort}
+                onChange={(e) => { setStructuresSort(e.target.value); setStructuresPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Sort: Name (A–Z)</option>
+                <option value="name:desc">Sort: Name (Z–A)</option>
+                <option value="basicPercent:desc">Sort: Basic % (High)</option>
+                <option value="taxRatePercent:asc">Sort: Tax Rate (Low)</option>
+                <option value="createdAt:desc">Sort: Newest</option>
+              </select>
+            </div>
             {canWrite && (
               <button
                 type="button"
@@ -1063,85 +1436,108 @@ export function PayrollManagementPage() {
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {structures.map((st) => {
-              const assignedCount = employees.filter((e) => e.salaryStructureId === st._id).length;
-              return (
-                <div key={st._id} className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs text-slate-400">{st.code}</span>
-                        {st.isDefault && (
-                          <span className="px-2 py-0.5 text-[10px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded">
-                            Default
-                          </span>
-                        )}
+          {structuresLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              Loading salary structures...
+            </div>
+          ) : pagedStructures.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              No salary structures match your filters.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {pagedStructures.map((st) => {
+                const assignedCount = employees.filter((e) => e.salaryStructureId === st._id).length;
+                return (
+                  <div key={st._id} className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs text-slate-400">{st.code}</span>
+                          {st.isDefault && (
+                            <span className="px-2 py-0.5 text-[10px] font-medium bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 rounded">
+                              Default
+                            </span>
+                          )}
+                        </div>
+                        <h3 className="text-base font-semibold mt-0.5">{st.name}</h3>
+                        <div className="text-xs text-slate-500">{st.employmentType} · {st.payFrequency} · {assignedCount} employee(s) assigned</div>
                       </div>
-                      <h3 className="text-base font-semibold mt-0.5">{st.name}</h3>
-                      <div className="text-xs text-slate-500">{st.employmentType} · {st.payFrequency} · {assignedCount} employee(s) assigned</div>
+                      {canWrite && (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => openAssignModal(st)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700"
+                          >
+                            <UserPlus className="w-3.5 h-3.5" />
+                            <span>Assign</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openStructModal(st)}
+                            className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            Edit
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    {canWrite && (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => openAssignModal(st)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 rounded-lg hover:bg-slate-200 dark:hover:bg-slate-700"
-                        >
-                          <UserPlus className="w-3.5 h-3.5" />
-                          <span>Assign</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => openStructModal(st)}
-                          className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
-                        >
-                          Edit
-                        </button>
+                    {st.description && <p className="text-xs text-slate-500">{st.description}</p>}
+                    <div className="grid grid-cols-2 gap-3 text-xs">
+                      <div className="p-3 bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900 rounded-lg space-y-1">
+                        <div className="font-semibold text-emerald-700 dark:text-emerald-300">Earnings Rules</div>
+                        <div className="flex justify-between"><span>Basic Pay</span><span className="font-mono">{st.basicPercent}%</span></div>
+                        <div className="flex justify-between"><span>HRA / Housing</span><span className="font-mono">{st.hraPercent}%</span></div>
+                        <div className="flex justify-between"><span>Fixed Allowance</span><span className="font-mono">{formatMoney(st.allowanceFixed)}</span></div>
+                        <div className="flex justify-between"><span>Overtime / Hr</span><span className="font-mono">{formatMoney(st.overtimeHourlyRate)}</span></div>
                       </div>
-                    )}
-                  </div>
-                  {st.description && <p className="text-xs text-slate-500">{st.description}</p>}
-                  <div className="grid grid-cols-2 gap-3 text-xs">
-                    <div className="p-3 bg-emerald-50/50 dark:bg-emerald-950/20 border border-emerald-200/60 dark:border-emerald-900 rounded-lg space-y-1">
-                      <div className="font-semibold text-emerald-700 dark:text-emerald-300">Earnings Rules</div>
-                      <div className="flex justify-between"><span>Basic Pay</span><span className="font-mono">{st.basicPercent}%</span></div>
-                      <div className="flex justify-between"><span>HRA / Housing</span><span className="font-mono">{st.hraPercent}%</span></div>
-                      <div className="flex justify-between"><span>Fixed Allowance</span><span className="font-mono">{formatMoney(st.allowanceFixed)}</span></div>
-                      <div className="flex justify-between"><span>Overtime / Hr</span><span className="font-mono">{formatMoney(st.overtimeHourlyRate)}</span></div>
-                    </div>
-                    <div className="p-3 bg-red-50/50 dark:bg-red-950/20 border border-red-200/60 dark:border-red-900 rounded-lg space-y-1">
-                      <div className="font-semibold text-red-700 dark:text-red-300">Statutory Deductions</div>
-                      <div className="flex justify-between"><span>Provident Fund</span><span className="font-mono">{st.providentFundPercent}%</span></div>
-                      <div className="flex justify-between"><span>Social Security</span><span className="font-mono">{st.socialSecurityPercent}%</span></div>
-                      <div className="flex justify-between"><span>TDS / Income Tax</span><span className="font-mono">{st.taxRatePercent}%</span></div>
-                      <div className="flex justify-between"><span>Late Penalty / Day</span><span className="font-mono">{formatMoney(st.latePenaltyPerDay)}</span></div>
+                      <div className="p-3 bg-red-50/50 dark:bg-red-950/20 border border-red-200/60 dark:border-red-900 rounded-lg space-y-1">
+                        <div className="font-semibold text-red-700 dark:text-red-300">Statutory Deductions</div>
+                        <div className="flex justify-between"><span>Provident Fund</span><span className="font-mono">{st.providentFundPercent}%</span></div>
+                        <div className="flex justify-between"><span>Social Security</span><span className="font-mono">{st.socialSecurityPercent}%</span></div>
+                        <div className="flex justify-between"><span>TDS / Income Tax</span><span className="font-mono">{st.taxRatePercent}%</span></div>
+                        <div className="flex justify-between"><span>Late Penalty / Day</span><span className="font-mono">{formatMoney(st.latePenaltyPerDay)}</span></div>
+                      </div>
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
+          {structuresMeta && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{structuresMeta.page}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{structuresMeta.totalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{structuresMeta.total}</strong> total templates
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={structuresMeta.page <= 1}
+                  onClick={() => setStructuresPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={structuresMeta.page >= structuresMeta.totalPages}
+                  onClick={() => setStructuresPage((p) => p + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* TAB 6: PAYROLL HISTORY */}
       {activeTab === 'history' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <label className="text-xs font-medium text-slate-500">Filter by Period:</label>
-            <select
-              value={historyPeriodFilter}
-              onChange={(e) => { setHistoryPeriodFilter(e.target.value); setHistoryPage(1); }}
-              className="px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
-            >
-              <option value="All">All Periods</option>
-              {periodLabels.map((lbl) => (
-                <option key={lbl} value={lbl}>{lbl}</option>
-              ))}
-            </select>
-          </div>
-
           <DataTable
             rows={historySlips}
             rowKey={(r) => r._id}
@@ -1152,12 +1548,31 @@ export function PayrollManagementPage() {
             filterOptions={['All', 'Pending', 'Paid', 'Voided']}
             activeFilter={historyStatus}
             onFilterChange={(v) => { setHistoryStatus(v); setHistoryPage(1); }}
+            sortBy={historySortBy}
+            sortOrder={historySortOrder}
+            onSortChange={handleHistorySort}
             meta={historyMeta}
             onPageChange={setHistoryPage}
+            toolbarExtra={
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-medium text-slate-500">Period:</label>
+                <select
+                  value={historyPeriodFilter}
+                  onChange={(e) => { setHistoryPeriodFilter(e.target.value); setHistoryPage(1); }}
+                  className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="All">All Periods</option>
+                  {periodLabels.map((lbl) => (
+                    <option key={lbl} value={lbl}>{lbl}</option>
+                  ))}
+                </select>
+              </div>
+            }
             columns={[
               {
                 key: 'employeeName',
                 label: 'Employee',
+                sortable: true,
                 render: (r) => (
                   <div>
                     <div className="text-xs font-medium">{r.employeeName}</div>
@@ -1168,6 +1583,7 @@ export function PayrollManagementPage() {
               {
                 key: 'periodLabel',
                 label: 'Cycle & Template',
+                sortable: true,
                 render: (r) => (
                   <div>
                     <div className="text-xs">{r.periodLabel}</div>
@@ -1178,22 +1594,25 @@ export function PayrollManagementPage() {
               {
                 key: 'grossPay',
                 label: 'Gross',
+                sortable: true,
                 align: 'right',
                 render: (r) => <span className="font-mono text-xs">{formatMoney(r.grossPay ?? r.basePay + r.overtimeAndTips)}</span>,
               },
               {
                 key: 'deductions',
                 label: 'Deductions',
+                sortable: true,
                 align: 'right',
                 render: (r) => <span className="font-mono text-xs text-red-600">-{formatMoney(r.deductions)}</span>,
               },
               {
                 key: 'netPay',
                 label: 'Net Pay',
+                sortable: true,
                 align: 'right',
                 render: (r) => <span className="font-mono text-xs font-semibold">{formatMoney(r.netPay)}</span>,
               },
-              { key: 'status', label: 'Status', render: (r) => statusBadge(r.status) },
+              { key: 'status', label: 'Status', sortable: true, render: (r) => statusBadge(r.status) },
               {
                 key: 'actions',
                 label: 'Payslip',
@@ -1321,48 +1740,89 @@ export function PayrollManagementPage() {
               </div>
             </div>
 
-            <div className="max-h-[380px] overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
-              <table className="w-full text-xs">
-                <thead className="bg-slate-50 dark:bg-slate-950 text-slate-500">
-                  <tr>
-                    <th className="text-left p-2.5 font-medium">Employee</th>
-                    <th className="text-right p-2.5 font-medium">Gross</th>
-                    <th className="text-right p-2.5 font-medium">PF/Tax/Other</th>
-                    <th className="text-right p-2.5 font-medium">Net Pay</th>
-                    <th className="text-left p-2.5 font-medium">Status</th>
-                    <th className="text-right p-2.5 font-medium">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {runDetailModal.slips.map((s) => (
-                    <tr key={s._id}>
-                      <td className="p-2.5">
-                        <div className="font-medium">{s.employeeName}</div>
-                        <div className="text-[11px] text-slate-500">{s.employeeCode} · {s.salaryStructureName}</div>
-                      </td>
-                      <td className="p-2.5 text-right font-mono">{formatMoney(s.grossPay ?? s.basePay + s.overtimeAndTips)}</td>
-                      <td className="p-2.5 text-right font-mono text-red-600">-{formatMoney(s.deductions)}</td>
-                      <td className="p-2.5 text-right font-mono font-semibold">{formatMoney(s.netPay)}</td>
-                      <td className="p-2.5">{statusBadge(s.status)}</td>
-                      <td className="p-2.5 text-right space-x-2">
-                        <button type="button" onClick={() => setPayslipView(s)} className="text-accent hover:underline">
-                          Payslip
+            <DataTable
+              rows={pagedRunSlips}
+              rowKey={(s) => s._id}
+              search={runSlipSearch}
+              onSearchChange={(v) => { setRunSlipSearch(v); setRunSlipPage(1); }}
+              searchPlaceholder="Search employee or code..."
+              filterOptions={['All', 'Pending', 'Paid', 'Voided']}
+              activeFilter={runSlipStatus}
+              onFilterChange={(v) => { setRunSlipStatus(v); setRunSlipPage(1); }}
+              sortBy={runSlipSortBy}
+              sortOrder={runSlipSortOrder}
+              onSortChange={(field) => {
+                if (runSlipSortBy === field) setRunSlipSortOrder((p) => (p === 'asc' ? 'desc' : 'asc'));
+                else {
+                  setRunSlipSortBy(field);
+                  setRunSlipSortOrder(field === 'employeeName' ? 'asc' : 'desc');
+                }
+                setRunSlipPage(1);
+              }}
+              meta={{
+                page: safeRunSlipPage,
+                limit: RUN_SLIP_PAGE_SIZE,
+                total: filteredRunSlips.length,
+                totalPages: runSlipTotalPages,
+              }}
+              onPageChange={setRunSlipPage}
+              columns={[
+                {
+                  key: 'employeeName',
+                  label: 'Employee',
+                  sortable: true,
+                  render: (s) => (
+                    <div>
+                      <div className="font-medium text-xs">{s.employeeName}</div>
+                      <div className="text-[11px] text-slate-500">{s.employeeCode} · {s.salaryStructureName}</div>
+                    </div>
+                  ),
+                },
+                {
+                  key: 'grossPay',
+                  label: 'Gross',
+                  sortable: true,
+                  align: 'right',
+                  render: (s) => <span className="font-mono text-xs">{formatMoney(s.grossPay ?? s.basePay + s.overtimeAndTips)}</span>,
+                },
+                {
+                  key: 'deductions',
+                  label: 'PF/Tax/Other',
+                  sortable: true,
+                  align: 'right',
+                  render: (s) => <span className="font-mono text-xs text-red-600">-{formatMoney(s.deductions)}</span>,
+                },
+                {
+                  key: 'netPay',
+                  label: 'Net Pay',
+                  sortable: true,
+                  align: 'right',
+                  render: (s) => <span className="font-mono text-xs font-semibold">{formatMoney(s.netPay)}</span>,
+                },
+                { key: 'status', label: 'Status', sortable: true, render: (s) => statusBadge(s.status) },
+                {
+                  key: 'actions',
+                  label: 'Actions',
+                  align: 'right',
+                  render: (s) => (
+                    <div className="inline-flex items-center gap-2">
+                      <button type="button" onClick={() => setPayslipView(s)} className="text-accent hover:underline text-xs">
+                        Payslip
+                      </button>
+                      {canWrite && s.status === 'Pending' && (
+                        <button
+                          type="button"
+                          onClick={() => setDisburseTarget({ slipId: s._id, batchRunId: runDetailModal.run._id, label: `${s.employeeName}`, amount: s.netPay })}
+                          className="text-emerald-600 font-medium hover:underline text-xs"
+                        >
+                          Pay
                         </button>
-                        {canWrite && s.status === 'Pending' && (
-                          <button
-                            type="button"
-                            onClick={() => setDisburseTarget({ slipId: s._id, batchRunId: runDetailModal.run._id, label: `${s.employeeName}`, amount: s.netPay })}
-                            className="text-emerald-600 font-medium hover:underline"
-                          >
-                            Pay
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                      )}
+                    </div>
+                  ),
+                },
+              ]}
+            />
           </div>
         )}
       </Modal>

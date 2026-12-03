@@ -1,5 +1,7 @@
+import type { PaginationMeta } from '@restro/shared';
 import { Download } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { DataTable, type DataColumn } from '../components/ui/DataTable';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
@@ -11,6 +13,7 @@ interface ReportResponse {
   generatedAt: string;
   summary: Record<string, number | string>;
   rows: Array<Record<string, unknown>>;
+  meta?: PaginationMeta;
 }
 
 export function ReportsPage() {
@@ -18,21 +21,61 @@ export function ReportsPage() {
   const branchId = useAppSelector(selectActiveBranchId);
   const token = useAppSelector(selectAuthToken);
   const { format: formatMoney } = useCurrency();
+
   const [reportType, setReportType] = useState<'sales_summary' | 'inventory_valuation' | 'payments_settlement'>('sales_summary');
   const [report, setReport] = useState<ReportResponse | null>(null);
+  const [knownCols, setKnownCols] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   useEffect(() => {
     setLoading(true);
     apiClient
-      .get('/governance/reports', { params: { type: reportType, branchId: branchId || undefined } })
-      .then((res) => setReport(res.data))
+      .get('/governance/reports', {
+        params: {
+          type: reportType,
+          branchId: branchId || undefined,
+          page,
+          limit: 12,
+          search: search || undefined,
+          status: statusFilter !== 'All' ? statusFilter : undefined,
+          sortBy: sortBy || undefined,
+          sortOrder,
+        },
+      })
+      .then((res) => {
+        setReport(res.data);
+        if (res.data?.rows?.[0]) {
+          setKnownCols(Object.keys(res.data.rows[0]));
+        }
+      })
       .finally(() => setLoading(false));
-  }, [reportType, branchId, tenant?._id]);
+  }, [reportType, branchId, tenant?._id, page, search, statusFilter, sortBy, sortOrder]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
+  };
 
   const handleDownloadCsv = async () => {
     const res = await apiClient.get('/governance/reports/export', {
-      params: { type: reportType, branchId: branchId || undefined },
+      params: {
+        type: reportType,
+        branchId: branchId || undefined,
+        search: search || undefined,
+        status: statusFilter !== 'All' ? statusFilter : undefined,
+        sortBy: sortBy || undefined,
+        sortOrder,
+      },
       responseType: 'blob',
       headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
@@ -46,7 +89,24 @@ export function ReportsPage() {
     URL.revokeObjectURL(url);
   };
 
-  const columns = report?.rows?.[0] ? Object.keys(report.rows[0]) : [];
+  const colKeys = report?.rows?.[0] ? Object.keys(report.rows[0]) : knownCols;
+  const columns: Array<DataColumn<Record<string, unknown>>> = colKeys.map((c) => {
+    const isNumeric = ['subtotal', 'taxAmount', 'tipAmount', 'totalAmount', 'amount', 'tip', 'unitCost', 'valuation', 'currentStock'].includes(c);
+    return {
+      key: c,
+      label: c.replace(/([A-Z])/g, ' $1').replace(/^./, (ch) => ch.toUpperCase()),
+      sortable: true,
+      align: isNumeric ? 'right' : 'left',
+      render: (row) => <span className="text-xs font-mono tabular-nums">{String(row[c] ?? '—')}</span>,
+    };
+  });
+
+  const statusFilters =
+    reportType === 'inventory_valuation'
+      ? ['All', 'In Stock', 'Low Stock', 'Out of Stock']
+      : reportType === 'payments_settlement'
+        ? ['All', 'Captured', 'Pending', 'Refunded']
+        : ['All', 'Completed', 'Pending', 'Preparing', 'Cancelled', 'Refunded'];
 
   return (
     <div className="space-y-6">
@@ -74,7 +134,14 @@ export function ReportsPage() {
           <button
             key={t.id}
             type="button"
-            onClick={() => setReportType(t.id as typeof reportType)}
+            onClick={() => {
+              setReportType(t.id as typeof reportType);
+              setPage(1);
+              setSearch('');
+              setStatusFilter('All');
+              setSortBy('');
+              setKnownCols([]);
+            }}
             className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${
               reportType === t.id ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'
             }`}
@@ -97,38 +164,25 @@ export function ReportsPage() {
         </div>
       )}
 
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 text-xs font-medium text-slate-500">
-                {columns.map((c) => (
-                  <th key={c} className="py-3 px-4 capitalize whitespace-nowrap">
-                    {c.replace(/([A-Z])/g, ' $1')}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {loading ? (
-                <tr><td colSpan={Math.max(1, columns.length)} className="py-8 px-4 text-center text-xs text-slate-500">Aggregating report...</td></tr>
-              ) : (report?.rows ?? []).length === 0 ? (
-                <tr><td colSpan={1} className="py-10 px-4 text-center text-xs text-slate-500">No report rows available for current branch.</td></tr>
-              ) : (
-                report?.rows.map((row, idx) => (
-                  <tr key={idx} className="hover:bg-slate-50/60 dark:hover:bg-slate-800/40">
-                    {columns.map((c) => (
-                      <td key={c} className="py-3 px-4 text-xs font-mono tabular-nums">
-                        {String(row[c] ?? '—')}
-                      </td>
-                    ))}
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <DataTable
+        rows={report?.rows ?? []}
+        rowKey={(r) => String(r.orderNumber ?? r.sku ?? r.reference ?? JSON.stringify(r))}
+        loading={loading}
+        search={search}
+        onSearchChange={(v) => { setSearch(v); setPage(1); }}
+        searchPlaceholder="Search report rows..."
+        filterOptions={statusFilters}
+        activeFilter={statusFilter}
+        onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortChange={handleSort}
+        meta={report?.meta}
+        onPageChange={setPage}
+        columns={columns.length > 0 ? columns : [{ key: 'empty', label: 'Report Data', render: () => '—' }]}
+        emptyTitle="No matching report rows"
+        emptySubtitle="Adjust filters or switch report type."
+      />
     </div>
   );
 }

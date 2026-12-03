@@ -101,9 +101,9 @@ export function DeliveryPage() {
         onPageChange={setPage}
         columns={[
           { key: 'orderNumber', label: 'Order #', sortable: true, render: (r) => <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">{r.orderNumber}</span> },
-          { key: 'customerName', label: 'Customer & Address', render: (r) => <div><div className="font-medium">{r.customerName}</div><div className="text-xs text-slate-500">{r.deliveryAddress}</div></div> },
-          { key: 'provider', label: 'Fleet', render: (r) => <span className="text-xs">{r.provider}</span> },
-          { key: 'riderName', label: 'Assigned Rider', render: (r) => <span className="text-xs font-medium">{r.riderName}</span> },
+          { key: 'customerName', label: 'Customer & Address', sortable: true, render: (r) => <div><div className="font-medium">{r.customerName}</div><div className="text-xs text-slate-500">{r.deliveryAddress}</div></div> },
+          { key: 'provider', label: 'Fleet', sortable: true, render: (r) => <span className="text-xs">{r.provider}</span> },
+          { key: 'riderName', label: 'Assigned Rider', sortable: true, render: (r) => <span className="text-xs font-medium">{r.riderName}</span> },
           { key: 'etaMinutes', label: 'ETA', sortable: true, align: 'right', render: (r) => <span className="font-mono text-xs">{r.etaMinutes} min</span> },
           { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },
           {

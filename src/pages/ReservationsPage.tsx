@@ -123,7 +123,7 @@ export function ReservationsPage() {
           { key: 'guestName', label: 'Guest', sortable: true, render: (r) => <div><div className="font-medium text-slate-900 dark:text-slate-100">{r.guestName}</div><div className="text-xs text-slate-500">{r.guestPhone}</div></div> },
           { key: 'reservationTime', label: 'Date & Time', sortable: true, render: (r) => <span className="font-mono text-xs tabular-nums">{r.reservationTime}</span> },
           { key: 'partySize', label: 'Party', sortable: true, align: 'right', render: (r) => <span className="font-mono">{r.partySize} guests</span> },
-          { key: 'tableNumber', label: 'Table', render: (r) => <span className="font-mono text-xs">{r.tableNumber || 'Unassigned'}</span> },
+          { key: 'tableNumber', label: 'Table', sortable: true, render: (r) => <span className="font-mono text-xs">{r.tableNumber || 'Unassigned'}</span> },
           { key: 'notes', label: 'Notes', render: (r) => <span className="text-xs text-slate-500">{r.notes || '—'}</span> },
           { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },
           {

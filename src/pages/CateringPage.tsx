@@ -125,7 +125,7 @@ export function CateringPage() {
         columns={[
           { key: 'eventName', label: 'Event', sortable: true, render: (r) => <div><div className="font-medium text-slate-900 dark:text-slate-100">{r.eventName}</div><div className="text-xs text-slate-500">{r.clientName} · {r.packageName}</div></div> },
           { key: 'eventDate', label: 'Event Date', sortable: true, render: (r) => <span className="font-mono text-xs">{r.eventDate}</span> },
-          { key: 'guestCount', label: 'Guests', align: 'right', render: (r) => <span className="font-mono">{r.guestCount}</span> },
+          { key: 'guestCount', label: 'Guests', sortable: true, align: 'right', render: (r) => <span className="font-mono">{r.guestCount}</span> },
           { key: 'totalValue', label: 'Contract Value', sortable: true, align: 'right', render: (r) => <span className="font-mono font-medium">{formatMoney(r.totalValue)}</span> },
           { key: 'balance', label: 'Balance Due', align: 'right', render: (r) => <span className="font-mono text-xs">{formatMoney(Math.max(0, r.totalValue - r.depositPaid))}</span> },
           { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },

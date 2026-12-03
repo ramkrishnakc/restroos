@@ -104,6 +104,10 @@ export function PosTerminalPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('All');
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalogTotalPages, setCatalogTotalPages] = useState(1);
+  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [catalogSort, setCatalogSort] = useState<'name:asc' | 'price:asc' | 'price:desc' | 'category:asc'>('name:asc');
   const [promoCode, setPromoCode] = useState('');
   const [tipPercent, setTipPercent] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState('Card');
@@ -127,27 +131,35 @@ export function PosTerminalPage() {
 
   const loadMenu = () => {
     setLoading(true);
+    const [sortBy, sortOrder] = catalogSort.split(':') as [string, 'asc' | 'desc'];
     apiClient
       .get('/operations/menu', {
         params: {
-          limit: 80,
+          page: catalogPage,
+          limit: 24,
           search: search || undefined,
           category: category !== 'All' ? category : undefined,
+          sortBy,
+          sortOrder,
         },
       })
-      .then((res) => setCatalog(res.data.items ?? []))
+      .then((res) => {
+        setCatalog(res.data.items ?? []);
+        setCatalogTotalPages(res.data.meta?.totalPages ?? 1);
+        setCatalogTotal(res.data.meta?.total ?? (res.data.items?.length ?? 0));
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     loadMenu();
-  }, [search, category, tenant?._id]);
+  }, [catalogPage, search, category, catalogSort, tenant?._id]);
 
   useEffect(() => {
     Promise.all([
-      apiClient.get('/operations/menu-categories'),
-      apiClient.get('/operations/modifier-groups'),
-      apiClient.get('/operations/price-lists'),
+      apiClient.get('/operations/menu-categories', { params: { limit: 100 } }),
+      apiClient.get('/operations/modifier-groups', { params: { limit: 100 } }),
+      apiClient.get('/operations/price-lists', { params: { limit: 100 } }),
     ]).then(([catRes, modRes, plRes]) => {
       setCategoriesList((catRes.data.items ?? []).filter((c: CategoryRow) => c.isActive));
       setModifierGroups(modRes.data.items ?? []);
@@ -402,11 +414,21 @@ export function PosTerminalPage() {
                 <input
                   type="text"
                   value={search}
-                  onChange={(e) => setSearch(e.target.value)}
+                  onChange={(e) => { setSearch(e.target.value); setCatalogPage(1); }}
                   placeholder="Search dishes, espresso drinks, pastries, cocktails, or retail SKUs..."
                   className="w-full pl-9 pr-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none"
                 />
               </div>
+              <select
+                value={catalogSort}
+                onChange={(e) => { setCatalogSort(e.target.value as typeof catalogSort); setCatalogPage(1); }}
+                className="px-3 py-2 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Sort: Name A–Z</option>
+                <option value="price:asc">Sort: Price Low–High</option>
+                <option value="price:desc">Sort: Price High–Low</option>
+                <option value="category:asc">Sort: Category</option>
+              </select>
               {priceLists.length > 0 && (
                 <select
                   value={selectedPriceListId}
@@ -428,7 +450,7 @@ export function PosTerminalPage() {
                 <button
                   key={cat}
                   type="button"
-                  onClick={() => setCategory(cat)}
+                  onClick={() => { setCategory(cat); setCatalogPage(1); }}
                   className={`px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap shrink-0 ${
                     category === cat
                       ? 'btn-accent'
@@ -506,6 +528,15 @@ export function PosTerminalPage() {
                   </button>
                 );
               })}
+            </div>
+          )}
+          {catalogTotalPages > 1 && (
+            <div className="flex items-center justify-between bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-2.5 text-xs text-slate-500">
+              <span>Page {catalogPage} of {catalogTotalPages} · {catalogTotal} items</span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={catalogPage <= 1} onClick={() => setCatalogPage((p) => p - 1)} className="px-3 py-1 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40">Previous</button>
+                <button type="button" disabled={catalogPage >= catalogTotalPages} onClick={() => setCatalogPage((p) => p + 1)} className="px-3 py-1 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40">Next</button>
+              </div>
             </div>
           )}
         </div>

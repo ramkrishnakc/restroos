@@ -90,9 +90,16 @@ export class GovernanceService {
   }
 
   async listNotifications(tenantId: string, query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'severity', 'isRead']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'title', 'module', 'severity', 'isRead'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(tenantId) };
     if (query.unreadOnly === 'true') filter.isRead = false;
+    const statusFilter = asCleanString(query.status, 30);
+    if (statusFilter === 'Unread') filter.isRead = false;
+    else if (statusFilter === 'Read') filter.isRead = true;
+    else if (statusFilter && statusFilter !== 'All') filter.severity = statusFilter.toLowerCase();
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [{ title: rx }, { message: rx }, { module: rx }];
@@ -123,13 +130,16 @@ export class GovernanceService {
   }
 
   async listAuditLogs(tenantId: string, query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'action', 'resource']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'actorName', 'actorRole', 'action', 'resource', 'summary'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(tenantId) };
     const actionFilter = asCleanString(query.status, 40);
     if (actionFilter && actionFilter !== 'All') filter.action = actionFilter;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ actorName: rx }, { resource: rx }, { summary: rx }, { resourceId: rx }];
+      filter.$or = [{ actorName: rx }, { actorRole: rx }, { action: rx }, { resource: rx }, { summary: rx }, { resourceId: rx }];
     }
     const [items, total] = await Promise.all([
       this.auditModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -139,7 +149,10 @@ export class GovernanceService {
   }
 
   async listSystemLogs(tenantId: string, query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'level', 'module', 'latencyMs']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'level', 'module', 'route', 'latencyMs'],
+    );
     const filter: Record<string, unknown> = {
       $or: [{ tenantId: new Types.ObjectId(tenantId) }, { tenantId: { $exists: false } }],
     };
@@ -156,13 +169,23 @@ export class GovernanceService {
     return { items, meta: buildPaginationMeta(page, limit, total) };
   }
 
-  async generateReport(tenantId: string, reportType: string, branchId?: string) {
+  async generateReport(
+    tenantId: string,
+    reportType: string,
+    branchId?: string,
+    query: Record<string, unknown> = {},
+    paginate = true,
+  ) {
     const tenantObj = new Types.ObjectId(tenantId);
     const branchMatch = branchId && Types.ObjectId.isValid(branchId) ? { branchId: new Types.ObjectId(branchId) } : {};
 
+    let summary: Record<string, unknown> = {};
+    let rows: Array<Record<string, unknown>> = [];
+    let resolvedType = reportType;
+
     if (reportType === 'inventory_valuation') {
       const items = await this.invModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec();
-      const rows = items.map((i) => ({
+      rows = items.map((i) => ({
         sku: i.sku,
         name: i.name,
         category: i.category,
@@ -172,45 +195,40 @@ export class GovernanceService {
         valuation: Number((i.currentStock * i.unitCost).toFixed(2)),
         status: i.status,
       }));
-      const totalValuation = rows.reduce((acc, r) => acc + r.valuation, 0);
-      return { reportType, generatedAt: new Date().toISOString(), summary: { totalValuation: Number(totalValuation.toFixed(2)), skuCount: rows.length }, rows };
-    }
-
-    if (reportType === 'payments_settlement') {
+      const totalValuation = rows.reduce((acc, r) => acc + Number(r.valuation || 0), 0);
+      summary = { totalValuation: Number(totalValuation.toFixed(2)), skuCount: rows.length };
+    } else if (reportType === 'payments_settlement') {
       const payments = await this.paymentModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ createdAt: -1 }).lean().exec();
       const totalCaptured = payments.filter((p) => p.status === 'Captured').reduce((acc, p) => acc + p.amount, 0);
       const totalTips = payments.filter((p) => p.status === 'Captured').reduce((acc, p) => acc + p.tipAmount, 0);
-      return {
-        reportType,
-        generatedAt: new Date().toISOString(),
-        summary: { totalCaptured: Number(totalCaptured.toFixed(2)), totalTips: Number(totalTips.toFixed(2)), transactionCount: payments.length },
-        rows: payments.map((p) => ({
-          reference: p.referenceNumber,
-          orderNumber: p.orderNumber,
-          method: p.method,
-          gateway: p.gateway,
-          amount: p.amount,
-          tip: p.tipAmount,
-          status: p.status,
-        })),
+      summary = {
+        totalCaptured: Number(totalCaptured.toFixed(2)),
+        totalTips: Number(totalTips.toFixed(2)),
+        transactionCount: payments.length,
       };
-    }
-
-    const orders = await this.orderModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ createdAt: -1 }).lean().exec();
-    const grossSales = orders.reduce((acc, o) => acc + o.totalAmount, 0);
-    const taxTotal = orders.reduce((acc, o) => acc + o.taxAmount, 0);
-    const tipTotal = orders.reduce((acc, o) => acc + o.tipAmount, 0);
-    return {
-      reportType: 'sales_summary',
-      generatedAt: new Date().toISOString(),
-      summary: {
+      rows = payments.map((p) => ({
+        reference: p.referenceNumber,
+        orderNumber: p.orderNumber,
+        method: p.method,
+        gateway: p.gateway,
+        amount: p.amount,
+        tip: p.tipAmount,
+        status: p.status,
+      }));
+    } else {
+      resolvedType = 'sales_summary';
+      const orders = await this.orderModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ createdAt: -1 }).lean().exec();
+      const grossSales = orders.reduce((acc, o) => acc + o.totalAmount, 0);
+      const taxTotal = orders.reduce((acc, o) => acc + o.taxAmount, 0);
+      const tipTotal = orders.reduce((acc, o) => acc + o.tipAmount, 0);
+      summary = {
         orderCount: orders.length,
         grossSales: Number(grossSales.toFixed(2)),
         taxTotal: Number(taxTotal.toFixed(2)),
         tipTotal: Number(tipTotal.toFixed(2)),
         avgTicket: orders.length ? Number((grossSales / orders.length).toFixed(2)) : 0,
-      },
-      rows: orders.map((o) => ({
+      };
+      rows = orders.map((o) => ({
         orderNumber: o.orderNumber,
         channel: o.channel,
         serviceType: o.serviceType,
@@ -221,7 +239,42 @@ export class GovernanceService {
         totalAmount: o.totalAmount,
         paymentMethod: o.paymentMethod,
         status: o.status,
-      })),
+      }));
+    }
+
+    const search = asCleanString(query.search, 120).toLowerCase();
+    const statusFilter = asCleanString(query.status, 40);
+    if (statusFilter && statusFilter !== 'All') {
+      rows = rows.filter((r) => String(r.status ?? '') === statusFilter);
+    }
+    if (search) {
+      rows = rows.filter((r) =>
+        Object.values(r).some((val) => String(val ?? '').toLowerCase().includes(search)),
+      );
+    }
+
+    const sortBy = asCleanString(query.sortBy, 40);
+    const sortDir = query.sortOrder === 'asc' ? 1 : -1;
+    if (sortBy && rows.some((r) => sortBy in r)) {
+      rows.sort((a, b) => {
+        const av = a[sortBy];
+        const bv = b[sortBy];
+        if (typeof av === 'number' && typeof bv === 'number') return (av - bv) * sortDir;
+        return String(av ?? '').localeCompare(String(bv ?? '')) * sortDir;
+      });
+    }
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 12));
+    const total = rows.length;
+    const pagedRows = paginate ? rows.slice((page - 1) * limit, page * limit) : rows;
+
+    return {
+      reportType: resolvedType,
+      generatedAt: new Date().toISOString(),
+      summary,
+      rows: pagedRows,
+      meta: buildPaginationMeta(page, limit, total),
     };
   }
 
@@ -392,26 +445,27 @@ export class GovernanceController {
 
   @Get('reports')
   @RequirePermissions('reports:read')
-  getReport(
-    @CurrentUser() auth: AuthenticatedContext,
-    @Query('type') type: string,
-    @Query('branchId') branchId?: string,
-  ) {
-    return this.governanceService.generateReport(auth.activeTenantId, asCleanString(type, 50) || 'sales_summary', branchId);
+  getReport(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const type = asCleanString(query?.type, 50) || 'sales_summary';
+    const branchId = asCleanString(query?.branchId, 64);
+    return this.governanceService.generateReport(auth.activeTenantId, type, branchId || undefined, query, true);
   }
 
   @Get('reports/export')
   @RequirePermissions('reports:read')
   async exportCsv(
     @CurrentUser() auth: AuthenticatedContext,
-    @Query('type') type: string,
-    @Query('branchId') branchId: string | undefined,
+    @Query() query: Record<string, unknown>,
     @Res() res: Response,
   ) {
+    const type = asCleanString(query?.type, 50) || 'sales_summary';
+    const branchId = asCleanString(query?.branchId, 64);
     const report = await this.governanceService.generateReport(
       auth.activeTenantId,
-      asCleanString(type, 50) || 'sales_summary',
-      branchId,
+      type,
+      branchId || undefined,
+      query,
+      false,
     );
     const rows = report.rows as Array<Record<string, unknown>>;
     const headers = rows.length > 0 ? Object.keys(rows[0]!) : ['message'];

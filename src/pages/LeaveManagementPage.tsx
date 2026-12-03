@@ -155,8 +155,12 @@ export function LeaveManagementPage() {
   const [dashboard, setDashboard] = useState<LeaveDashboard | null>(null);
   const [employees, setEmployees] = useState<EmployeeRef[]>([]);
   const [leaveTypes, setLeaveTypes] = useState<LeaveTypeRow[]>([]);
+  const [pagedTypes, setPagedTypes] = useState<LeaveTypeRow[]>([]);
+  const [typesMeta, setTypesMeta] = useState<PaginationMeta>({ page: 1, limit: 9, total: 0, totalPages: 1 });
   const [policies, setPolicies] = useState<LeavePolicyRow[]>([]);
+  const [policiesMeta, setPoliciesMeta] = useState<PaginationMeta>({ page: 1, limit: 8, total: 0, totalPages: 1 });
   const [holidays, setHolidays] = useState<LeaveHolidayRow[]>([]);
+  const [holMeta, setHolMeta] = useState<PaginationMeta>({ page: 1, limit: 12, total: 0, totalPages: 1 });
 
   const [requests, setRequests] = useState<LeaveRequestRow[]>([]);
   const [reqMeta, setReqMeta] = useState<PaginationMeta>();
@@ -166,6 +170,9 @@ export function LeaveManagementPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [holTypeFilter, setHolTypeFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
 
   // Request Modal
@@ -227,7 +234,7 @@ export function LeaveManagementPage() {
   const loadRefs = async () => {
     const [empRes, ltRes] = await Promise.all([
       apiClient.get('/organization/employees', { params: { limit: 100 } }),
-      apiClient.get('/organization/leave/types'),
+      apiClient.get('/organization/leave/types', { params: { limit: 100 } }),
     ]);
     const empItems: EmployeeRef[] = empRes.data.items ?? [];
     const typeItems: LeaveTypeRow[] = ltRes.data.items ?? [];
@@ -245,7 +252,7 @@ export function LeaveManagementPage() {
         setDashboard(res.data);
       } else if (tab === 'approvals') {
         const res = await apiClient.get('/organization/leave/requests', {
-          params: { page, limit: 12, status: 'Pending', search: search || undefined },
+          params: { page, limit: 12, status: 'Pending', search: search || undefined, sortBy, sortOrder },
         });
         setRequests(res.data.items ?? []);
         setReqMeta(res.data.meta);
@@ -256,27 +263,57 @@ export function LeaveManagementPage() {
             limit: 12,
             status: statusFilter !== 'All' ? statusFilter : undefined,
             search: search || undefined,
+            sortBy,
+            sortOrder,
           },
         });
         setRequests(res.data.items ?? []);
         setReqMeta(res.data.meta);
       } else if (tab === 'balances') {
         const res = await apiClient.get('/organization/leave/balances', {
-          params: { page, limit: 15, search: search || undefined },
+          params: { page, limit: 15, search: search || undefined, sortBy, sortOrder },
         });
         setBalances(res.data.items ?? []);
         setBalMeta(res.data.meta);
       } else if (tab === 'types') {
-        const res = await apiClient.get('/organization/leave/types');
-        setLeaveTypes(res.data.items ?? []);
+        const res = await apiClient.get('/organization/leave/types', {
+          params: {
+            page,
+            limit: 9,
+            status: statusFilter !== 'All' ? statusFilter : undefined,
+            search: search || undefined,
+            sortBy,
+            sortOrder,
+          },
+        });
+        setPagedTypes(res.data.items ?? []);
+        setTypesMeta(res.data.meta ?? { page: 1, limit: 9, total: 0, totalPages: 1 });
       } else if (tab === 'policies') {
-        const res = await apiClient.get('/organization/leave/policies');
+        const res = await apiClient.get('/organization/leave/policies', {
+          params: {
+            page,
+            limit: 8,
+            status: statusFilter !== 'All' ? statusFilter : undefined,
+            search: search || undefined,
+            sortBy,
+            sortOrder,
+          },
+        });
         setPolicies(res.data.items ?? []);
+        setPoliciesMeta(res.data.meta ?? { page: 1, limit: 8, total: 0, totalPages: 1 });
       } else if (tab === 'holidays') {
         const res = await apiClient.get('/organization/leave/holidays', {
-          params: { search: search || undefined },
+          params: {
+            page,
+            limit: 12,
+            holidayType: holTypeFilter !== 'All' ? holTypeFilter : undefined,
+            search: search || undefined,
+            sortBy,
+            sortOrder,
+          },
         });
         setHolidays(res.data.items ?? []);
+        setHolMeta(res.data.meta ?? { page: 1, limit: 12, total: 0, totalPages: 1 });
       }
     } finally {
       setLoading(false);
@@ -289,7 +326,7 @@ export function LeaveManagementPage() {
 
   useEffect(() => {
     loadTabData();
-  }, [tab, page, search, statusFilter, tenant?._id]);
+  }, [tab, page, search, statusFilter, holTypeFilter, sortBy, sortOrder, tenant?._id]);
 
   const handleSubmitRequest = async (e: FormEvent) => {
     e.preventDefault();
@@ -447,7 +484,23 @@ export function LeaveManagementPage() {
           <button
             key={t.id}
             type="button"
-            onClick={() => { setTab(t.id); setPage(1); setSearch(''); setStatusFilter('All'); }}
+            onClick={() => {
+              setTab(t.id);
+              setPage(1);
+              setSearch('');
+              setStatusFilter('All');
+              setHolTypeFilter('All');
+              if (t.id === 'balances' || t.id === 'types' || t.id === 'policies') {
+                setSortBy(t.id === 'balances' ? 'employeeName' : 'name');
+                setSortOrder('asc');
+              } else if (t.id === 'holidays') {
+                setSortBy('date');
+                setSortOrder('asc');
+              } else {
+                setSortBy('createdAt');
+                setSortOrder('desc');
+              }
+            }}
             className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg transition-colors whitespace-nowrap ${
               tab === t.id
                 ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -579,12 +632,20 @@ export function LeaveManagementPage() {
           search={search}
           onSearchChange={(v) => { setSearch(v); setPage(1); }}
           searchPlaceholder="Search pending approval by employee or type..."
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={(f) => {
+            setSortOrder((prev) => (sortBy === f && prev === 'asc' ? 'desc' : 'asc'));
+            setSortBy(f);
+            setPage(1);
+          }}
           meta={reqMeta}
           onPageChange={setPage}
           columns={[
             {
               key: 'employeeName',
               label: 'Employee & Dept',
+              sortable: true,
               render: (r) => (
                 <div>
                   <div className="font-medium text-slate-900 dark:text-slate-100">{r.employeeName}</div>
@@ -595,6 +656,7 @@ export function LeaveManagementPage() {
             {
               key: 'leaveType',
               label: 'Leave Type',
+              sortable: true,
               render: (r) => (
                 <div>
                   <div className="text-xs font-medium">{r.leaveType}</div>
@@ -605,8 +667,9 @@ export function LeaveManagementPage() {
               ),
             },
             {
-              key: 'dates',
+              key: 'startDate',
               label: 'Dates & Duration',
+              sortable: true,
               render: (r) => (
                 <div className="font-mono text-xs">
                   <div>{r.startDate} → {r.endDate}</div>
@@ -656,12 +719,20 @@ export function LeaveManagementPage() {
           filterOptions={['All', 'Pending', 'Approved', 'Rejected', 'Cancelled']}
           activeFilter={statusFilter}
           onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={(f) => {
+            setSortOrder((prev) => (sortBy === f && prev === 'asc' ? 'desc' : 'asc'));
+            setSortBy(f);
+            setPage(1);
+          }}
           meta={reqMeta}
           onPageChange={setPage}
           columns={[
             {
               key: 'employeeName',
               label: 'Employee',
+              sortable: true,
               render: (r) => (
                 <div>
                   <div className="font-medium">{r.employeeName}</div>
@@ -669,10 +740,11 @@ export function LeaveManagementPage() {
                 </div>
               ),
             },
-            { key: 'leaveType', label: 'Type', render: (r) => <span className="text-xs font-medium">{r.leaveType}</span> },
+            { key: 'leaveType', label: 'Type', sortable: true, render: (r) => <span className="text-xs font-medium">{r.leaveType}</span> },
             {
-              key: 'dates',
+              key: 'startDate',
               label: 'Window',
+              sortable: true,
               render: (r) => (
                 <span className="font-mono text-xs">
                   {r.startDate} → {r.endDate} ({r.daysCount}d)
@@ -683,6 +755,7 @@ export function LeaveManagementPage() {
             {
               key: 'status',
               label: 'Status',
+              sortable: true,
               render: (r) => (
                 <div>
                   <span className={`text-xs font-semibold ${
@@ -725,12 +798,20 @@ export function LeaveManagementPage() {
           search={search}
           onSearchChange={(v) => { setSearch(v); setPage(1); }}
           searchPlaceholder="Search employee name, code, or leave type..."
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={(f) => {
+            setSortOrder((prev) => (sortBy === f && prev === 'asc' ? 'desc' : 'asc'));
+            setSortBy(f);
+            setPage(1);
+          }}
           meta={balMeta}
           onPageChange={setPage}
           columns={[
             {
               key: 'employeeName',
               label: 'Employee',
+              sortable: true,
               render: (r) => (
                 <div>
                   <div className="font-medium">{r.employeeName}</div>
@@ -741,15 +822,16 @@ export function LeaveManagementPage() {
             {
               key: 'leaveTypeName',
               label: 'Leave Type',
+              sortable: true,
               render: (r) => (
                 <span className="text-xs font-medium">{r.leaveTypeName} <span className="font-mono text-slate-400">({r.leaveTypeCode})</span></span>
               ),
             },
-            { key: 'allocatedDays', label: 'Annual Alloc', align: 'right', render: (r) => <span className="font-mono text-xs">{r.allocatedDays}d</span> },
-            { key: 'carriedForwardDays', label: 'Carried Fwd', align: 'right', render: (r) => <span className="font-mono text-xs">{r.carriedForwardDays}d</span> },
-            { key: 'usedDays', label: 'Used', align: 'right', render: (r) => <span className="font-mono text-xs text-slate-600 dark:text-slate-300">{r.usedDays}d</span> },
-            { key: 'pendingDays', label: 'Pending', align: 'right', render: (r) => <span className="font-mono text-xs text-amber-600">{r.pendingDays}d</span> },
-            { key: 'remainingDays', label: 'Remaining', align: 'right', render: (r) => <span className="font-mono text-xs font-semibold text-emerald-600">{r.remainingDays}d</span> },
+            { key: 'allocatedDays', label: 'Annual Alloc', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs">{r.allocatedDays}d</span> },
+            { key: 'carriedForwardDays', label: 'Carried Fwd', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs">{r.carriedForwardDays}d</span> },
+            { key: 'usedDays', label: 'Used', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs text-slate-600 dark:text-slate-300">{r.usedDays}d</span> },
+            { key: 'pendingDays', label: 'Pending', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs text-amber-600">{r.pendingDays}d</span> },
+            { key: 'remainingDays', label: 'Remaining', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs font-semibold text-emerald-600">{r.remainingDays}d</span> },
             {
               key: 'actions',
               label: 'Adjust',
@@ -770,81 +852,213 @@ export function LeaveManagementPage() {
 
       {/* TAB 5: LEAVE TYPES */}
       {tab === 'types' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {leaveTypes.map((lt) => (
-            <div key={lt._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="w-3 h-3 rounded-full" style={{ backgroundColor: lt.colorHex }} />
-                  <span className="font-mono text-xs font-semibold text-accent">{lt.code}</span>
-                </div>
-                <span className={`text-[11px] font-medium ${lt.paidLeave ? 'text-emerald-600' : 'text-slate-500'}`}>
-                  {lt.paidLeave ? 'Paid Leave' : 'Unpaid (LWP)'}
-                </span>
-              </div>
-              <div>
-                <h3 className="text-base font-semibold">{lt.name}</h3>
-                <p className="text-xs text-slate-500 mt-1">{lt.description || 'Configured leave entitlement.'}</p>
-              </div>
-              <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                <div><div className="text-[11px] text-slate-400">Annual</div><div className="font-mono font-semibold">{lt.annualAllowanceDays}d</div></div>
-                <div><div className="text-[11px] text-slate-400">Accrual/Mo</div><div className="font-mono font-semibold">{lt.accrualRatePerMonth}d</div></div>
-                <div><div className="text-[11px] text-slate-400">Max Carry</div><div className="font-mono font-semibold">{lt.carryForwardMaxDays}d</div></div>
-              </div>
-              <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
-                <span>Min Notice: {lt.minNoticeDays}d · {lt.requiresDocument ? 'Doc Required' : 'No Doc Needed'}</span>
-                <button
-                  type="button"
-                  onClick={async () => { await apiClient.delete(`/organization/leave/types/${lt._id}`); loadTabData(); }}
-                  className="text-red-600 hover:underline inline-flex items-center gap-1"
-                >
-                  <Trash2 className="w-3 h-3" /><span>Delete</span>
-                </button>
-              </div>
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Search leave type name, code..."
+                className="w-64 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+              <select
+                value={statusFilter}
+                onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </select>
+              <select
+                value={`${sortBy}:${sortOrder}`}
+                onChange={(e) => {
+                  const [f, o] = e.target.value.split(':');
+                  setSortBy(f);
+                  setSortOrder(o as 'asc' | 'desc');
+                  setPage(1);
+                }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Name A–Z</option>
+                <option value="name:desc">Name Z–A</option>
+                <option value="annualAllowanceDays:desc">Allowance High–Low</option>
+                <option value="carryForwardMaxDays:desc">Max Carry High–Low</option>
+              </select>
             </div>
-          ))}
+            <span className="text-xs text-slate-500">{typesMeta.total} leave type(s)</span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {pagedTypes.map((lt) => (
+              <div key={lt._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="w-3 h-3 rounded-full" style={{ backgroundColor: lt.colorHex }} />
+                    <span className="font-mono text-xs font-semibold text-accent">{lt.code}</span>
+                  </div>
+                  <span className={`text-[11px] font-medium ${lt.paidLeave ? 'text-emerald-600' : 'text-slate-500'}`}>
+                    {lt.paidLeave ? 'Paid Leave' : 'Unpaid (LWP)'}
+                  </span>
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold">{lt.name}</h3>
+                  <p className="text-xs text-slate-500 mt-1">{lt.description || 'Configured leave entitlement.'}</p>
+                </div>
+                <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                  <div><div className="text-[11px] text-slate-400">Annual</div><div className="font-mono font-semibold">{lt.annualAllowanceDays}d</div></div>
+                  <div><div className="text-[11px] text-slate-400">Accrual/Mo</div><div className="font-mono font-semibold">{lt.accrualRatePerMonth}d</div></div>
+                  <div><div className="text-[11px] text-slate-400">Max Carry</div><div className="font-mono font-semibold">{lt.carryForwardMaxDays}d</div></div>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+                  <span>Min Notice: {lt.minNoticeDays}d · {lt.requiresDocument ? 'Doc Required' : 'No Doc Needed'}</span>
+                  <button
+                    type="button"
+                    onClick={async () => { await apiClient.delete(`/organization/leave/types/${lt._id}`); await loadRefs(); loadTabData(); }}
+                    className="text-red-600 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3 h-3" /><span>Delete</span>
+                  </button>
+                </div>
+              </div>
+            ))}
+            {pagedTypes.length === 0 && (
+              <div className="md:col-span-2 xl:col-span-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-xs text-slate-500">
+                No leave types match your filter.
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+            <span>Page {typesMeta.page} of {typesMeta.totalPages} ({typesMeta.total} types)</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={typesMeta.page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={typesMeta.page >= typesMeta.totalPages}
+                onClick={() => setPage((p) => p + 1)}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40"
+              >
+                Next
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
       {/* TAB 6: LEAVE POLICIES */}
       {tab === 'policies' && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {policies.map((pol) => (
-            <div key={pol._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-semibold text-accent">{pol.policyCode}</span>
-                <span className="text-xs font-medium text-emerald-600">{pol.isDefault ? 'Default Policy' : pol.appliesToEmploymentTypes}</span>
-              </div>
-              <div>
-                <h3 className="text-base font-semibold">{pol.name}</h3>
-                <p className="text-xs text-slate-500 mt-1">{pol.notes || 'Standard leave governance rules.'}</p>
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                <div><div className="text-[11px] text-slate-400">Applies To</div><div className="font-medium">{pol.appliesToEmploymentTypes}</div></div>
-                <div><div className="text-[11px] text-slate-400">Carry Forward</div><div className="font-mono">{pol.carryForwardEnabled ? `Up to ${pol.maxCarryForwardDays}d` : 'Disabled'}</div></div>
-                <div><div className="text-[11px] text-slate-400">Encashment</div><div>{pol.encashmentAllowed ? 'Allowed' : 'No'}</div></div>
-                <div><div className="text-[11px] text-slate-400">Probation Wait</div><div className="font-mono">{pol.probationEligibleDays} days</div></div>
-              </div>
-              <div className="flex justify-end gap-3 pt-1 text-xs">
-                {!pol.isDefault && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Search policy name, code, employment type..."
+                className="w-64 px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+              <select
+                value={statusFilter}
+                onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <option key={st} value={st}>{st}</option>
+                ))}
+              </select>
+              <select
+                value={`${sortBy}:${sortOrder}`}
+                onChange={(e) => {
+                  const [f, o] = e.target.value.split(':');
+                  setSortBy(f);
+                  setSortOrder(o as 'asc' | 'desc');
+                  setPage(1);
+                }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Name A–Z</option>
+                <option value="name:desc">Name Z–A</option>
+                <option value="maxCarryForwardDays:desc">Max Carry High–Low</option>
+                <option value="approvalLevels:desc">Approval Levels</option>
+              </select>
+            </div>
+            <span className="text-xs text-slate-500">{policiesMeta.total} policy(ies)</span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {policies.map((pol) => (
+              <div key={pol._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-semibold text-accent">{pol.policyCode}</span>
+                  <span className="text-xs font-medium text-emerald-600">{pol.isDefault ? 'Default Policy' : pol.appliesToEmploymentTypes}</span>
+                </div>
+                <div>
+                  <h3 className="text-base font-semibold">{pol.name}</h3>
+                  <p className="text-xs text-slate-500 mt-1">{pol.notes || 'Standard leave governance rules.'}</p>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                  <div><div className="text-[11px] text-slate-400">Applies To</div><div className="font-medium">{pol.appliesToEmploymentTypes}</div></div>
+                  <div><div className="text-[11px] text-slate-400">Carry Forward</div><div className="font-mono">{pol.carryForwardEnabled ? `Up to ${pol.maxCarryForwardDays}d` : 'Disabled'}</div></div>
+                  <div><div className="text-[11px] text-slate-400">Encashment</div><div>{pol.encashmentAllowed ? 'Allowed' : 'No'}</div></div>
+                  <div><div className="text-[11px] text-slate-400">Probation Wait</div><div className="font-mono">{pol.probationEligibleDays} days</div></div>
+                </div>
+                <div className="flex justify-end gap-3 pt-1 text-xs">
+                  {!pol.isDefault && (
+                    <button
+                      type="button"
+                      onClick={async () => { await apiClient.patch(`/organization/leave/policies/${pol._id}`, { isDefault: true }); loadTabData(); }}
+                      className="text-accent hover:underline"
+                    >
+                      Set Default
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={async () => { await apiClient.patch(`/organization/leave/policies/${pol._id}`, { isDefault: true }); loadTabData(); }}
-                    className="text-accent hover:underline"
+                    onClick={async () => { await apiClient.delete(`/organization/leave/policies/${pol._id}`); loadTabData(); }}
+                    className="text-red-600 hover:underline"
                   >
-                    Set Default
+                    Delete
                   </button>
-                )}
-                <button
-                  type="button"
-                  onClick={async () => { await apiClient.delete(`/organization/leave/policies/${pol._id}`); loadTabData(); }}
-                  className="text-red-600 hover:underline"
-                >
-                  Delete
-                </button>
+                </div>
               </div>
+            ))}
+            {policies.length === 0 && (
+              <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-8 text-center text-xs text-slate-500">
+                No leave policies match your filter.
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+            <span>Page {policiesMeta.page} of {policiesMeta.totalPages} ({policiesMeta.total} policies)</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                disabled={policiesMeta.page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40"
+              >
+                Previous
+              </button>
+              <button
+                type="button"
+                disabled={policiesMeta.page >= policiesMeta.totalPages}
+                onClick={() => setPage((p) => p + 1)}
+                className="px-3 py-1.5 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40"
+              >
+                Next
+              </button>
             </div>
-          ))}
+          </div>
         </div>
       )}
 
@@ -855,13 +1069,25 @@ export function LeaveManagementPage() {
           rowKey={(r) => r._id}
           loading={loading}
           search={search}
-          onSearchChange={setSearch}
+          onSearchChange={(v) => { setSearch(v); setPage(1); }}
           searchPlaceholder="Search holiday name or festival..."
+          filterOptions={['All', 'Public Holiday', 'Festival', 'Company Off', 'Optional']}
+          activeFilter={holTypeFilter}
+          onFilterChange={(v) => { setHolTypeFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={(f) => {
+            setSortOrder((prev) => (sortBy === f && prev === 'asc' ? 'desc' : 'asc'));
+            setSortBy(f);
+            setPage(1);
+          }}
+          meta={holMeta}
+          onPageChange={setPage}
           columns={[
-            { key: 'name', label: 'Holiday Name', render: (r) => <div><div className="font-medium">{r.name}</div><div className="text-xs text-slate-500">{r.description || 'Company holiday'}</div></div> },
-            { key: 'date', label: 'Date Window', render: (r) => <span className="font-mono text-xs">{r.date}{r.endDate && r.endDate !== r.date ? ` → ${r.endDate}` : ''}</span> },
-            { key: 'holidayType', label: 'Category', render: (r) => <span className="text-xs font-medium">{r.holidayType}</span> },
-            { key: 'isPaid', label: 'Paid / Recurring', render: (r) => <span className="text-xs text-slate-600 dark:text-slate-300">{r.isPaid ? 'Paid' : 'Unpaid'} · {r.recurringAnnual ? 'Annual' : 'One-Time'}</span> },
+            { key: 'name', label: 'Holiday Name', sortable: true, render: (r) => <div><div className="font-medium">{r.name}</div><div className="text-xs text-slate-500">{r.description || 'Company holiday'}</div></div> },
+            { key: 'date', label: 'Date Window', sortable: true, render: (r) => <span className="font-mono text-xs">{r.date}{r.endDate && r.endDate !== r.date ? ` → ${r.endDate}` : ''}</span> },
+            { key: 'holidayType', label: 'Category', sortable: true, render: (r) => <span className="text-xs font-medium">{r.holidayType}</span> },
+            { key: 'isPaid', label: 'Paid / Recurring', sortable: true, render: (r) => <span className="text-xs text-slate-600 dark:text-slate-300">{r.isPaid ? 'Paid' : 'Unpaid'} · {r.recurringAnnual ? 'Annual' : 'One-Time'}</span> },
             {
               key: 'actions',
               label: 'Action',

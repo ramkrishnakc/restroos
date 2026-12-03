@@ -46,6 +46,8 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   // Adjustment Modal
   const [adjModal, setAdjModal] = useState(false);
@@ -105,18 +107,18 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
   const [whCapacity, setWhCapacity] = useState(2500);
 
   const loadTab = () => {
-    if (activeSubTab === 'warehouses') {
-      setLoading(false);
-      return;
-    }
     setLoading(true);
     apiClient
       .get(`/supply/${activeSubTab}`, {
         params: {
           page,
-          limit: 12,
+          limit: activeSubTab === 'warehouses' ? 9 : 12,
           search: search || undefined,
-          status: statusFilter !== 'All' ? statusFilter : undefined,
+          ...(activeSubTab === 'warehouses'
+            ? { category: statusFilter !== 'All' ? statusFilter : undefined }
+            : { status: statusFilter !== 'All' ? statusFilter : undefined }),
+          sortBy,
+          sortOrder,
         },
       })
       .then((res) => {
@@ -130,11 +132,27 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
     setPage(1);
     setStatusFilter('All');
     setSearch('');
+    if (activeSubTab === 'warehouses') {
+      setSortBy('name');
+      setSortOrder('asc');
+    } else {
+      setSortBy('createdAt');
+      setSortOrder('desc');
+    }
   }, [activeSubTab]);
 
   useEffect(() => {
     loadTab();
-  }, [activeSubTab, page, search, statusFilter]);
+  }, [activeSubTab, page, search, statusFilter, sortBy, sortOrder]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortBy(field);
+      setSortOrder(field === 'createdAt' ? 'desc' : 'asc');
+    }
+    setPage(1);
+  };
 
   useEffect(() => {
     if (!adjItemId && inventoryItems[0]) setAdjItemId(inventoryItems[0]._id);
@@ -269,6 +287,7 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
     setWhModal(false);
     setWhName('');
     setWhCode('');
+    loadTab();
     onInventoryMutated();
   };
 
@@ -285,15 +304,18 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
           filterOptions={['All', 'Receipt', 'Issue', 'Adjustment', 'Count Variance', 'Transfer In', 'Transfer Out', 'Batch Waste']}
           activeFilter={statusFilter}
           onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={meta}
           onPageChange={setPage}
           columns={[
-            { key: 'referenceNo', label: 'Ref #', render: (r) => <span className="font-mono text-xs font-semibold">{String(r.referenceNo)}</span> },
-            { key: 'movementType', label: 'Type', render: (r) => <span className="text-xs font-medium">{String(r.movementType)}</span> },
-            { key: 'itemName', label: 'Item / Warehouse', render: (r) => <div><div className="font-medium">{String(r.itemName)}</div><div className="text-[11px] text-slate-500">{String(r.warehouseName)} · {String(r.reason)}</div></div> },
-            { key: 'qtyChange', label: 'Qty Delta', align: 'right', render: (r) => <span className={`font-mono font-semibold ${Number(r.qtyChange) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{Number(r.qtyChange) >= 0 ? '+' : ''}{Number(r.qtyChange)} {String(r.unit)}</span> },
-            { key: 'balanceAfter', label: 'Balance', align: 'right', render: (r) => <span className="font-mono text-xs">{Number(r.balanceAfter)} {String(r.unit)}</span> },
-            { key: 'performedBy', label: 'Actor', render: (r) => <span className="text-xs text-slate-500">{String(r.performedBy)}</span> },
+            { key: 'referenceNo', label: 'Ref #', sortable: true, render: (r) => <span className="font-mono text-xs font-semibold">{String(r.referenceNo)}</span> },
+            { key: 'movementType', label: 'Type', sortable: true, render: (r) => <span className="text-xs font-medium">{String(r.movementType)}</span> },
+            { key: 'itemName', label: 'Item / Warehouse', sortable: true, render: (r) => <div><div className="font-medium">{String(r.itemName)}</div><div className="text-[11px] text-slate-500">{String(r.warehouseName)} · {String(r.reason)}</div></div> },
+            { key: 'qtyChange', label: 'Qty Delta', sortable: true, align: 'right', render: (r) => <span className={`font-mono font-semibold ${Number(r.qtyChange) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{Number(r.qtyChange) >= 0 ? '+' : ''}{Number(r.qtyChange)} {String(r.unit)}</span> },
+            { key: 'balanceAfter', label: 'Balance', sortable: true, align: 'right', render: (r) => <span className="font-mono text-xs">{Number(r.balanceAfter)} {String(r.unit)}</span> },
+            { key: 'performedBy', label: 'Actor', sortable: true, render: (r) => <span className="text-xs text-slate-500">{String(r.performedBy)}</span> },
           ]}
         />
       )}
@@ -310,17 +332,21 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
             rowKey={(r) => String(r._id)}
             loading={loading}
             search={search}
-            onSearchChange={setSearch}
+            onSearchChange={(v) => { setSearch(v); setPage(1); }}
+            searchPlaceholder="Search adj #, item, SKU, or reason..."
             filterOptions={['All', 'Damage', 'Spoilage', 'Shrinkage', 'Correction', 'Found Stock']}
             activeFilter={statusFilter}
-            onFilterChange={setStatusFilter}
+            onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortChange={handleSort}
             meta={meta}
             onPageChange={setPage}
             columns={[
-              { key: 'adjustmentNumber', label: 'Adj #', render: (r) => <span className="font-mono font-semibold">{String(r.adjustmentNumber)}</span> },
-              { key: 'itemName', label: 'Item', render: (r) => <div><div className="font-medium">{String(r.itemName)}</div><div className="text-[11px] text-slate-500">{String(r.warehouseName)}</div></div> },
-              { key: 'adjustmentType', label: 'Type', render: (r) => <span className="text-xs font-medium">{String(r.adjustmentType)}</span> },
-              { key: 'qtyChange', label: 'Qty Change', align: 'right', render: (r) => <span className={`font-mono font-semibold ${Number(r.qtyChange) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{Number(r.qtyChange) >= 0 ? '+' : ''}{Number(r.qtyChange)} {String(r.unit)}</span> },
+              { key: 'adjustmentNumber', label: 'Adj #', sortable: true, render: (r) => <span className="font-mono font-semibold">{String(r.adjustmentNumber)}</span> },
+              { key: 'itemName', label: 'Item', sortable: true, render: (r) => <div><div className="font-medium">{String(r.itemName)}</div><div className="text-[11px] text-slate-500">{String(r.warehouseName)}</div></div> },
+              { key: 'adjustmentType', label: 'Type', sortable: true, render: (r) => <span className="text-xs font-medium">{String(r.adjustmentType)}</span> },
+              { key: 'qtyChange', label: 'Qty Change', sortable: true, align: 'right', render: (r) => <span className={`font-mono font-semibold ${Number(r.qtyChange) >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>{Number(r.qtyChange) >= 0 ? '+' : ''}{Number(r.qtyChange)} {String(r.unit)}</span> },
               { key: 'reason', label: 'Reason', render: (r) => <span className="text-xs text-slate-600 dark:text-slate-400">{String(r.reason)}</span> },
             ]}
           />
@@ -338,17 +364,23 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
             rows={rows}
             rowKey={(r) => String(r._id)}
             loading={loading}
+            search={search}
+            onSearchChange={(v) => { setSearch(v); setPage(1); }}
+            searchPlaceholder="Search count #, warehouse, or counter..."
             filterOptions={['All', 'Draft', 'Posted']}
             activeFilter={statusFilter}
-            onFilterChange={setStatusFilter}
+            onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortChange={handleSort}
             meta={meta}
             onPageChange={setPage}
             columns={[
-              { key: 'countNumber', label: 'Count #', render: (r) => <span className="font-mono font-semibold">{String(r.countNumber)}</span> },
-              { key: 'warehouseName', label: 'Warehouse / Type', render: (r) => <div><div className="font-medium">{String(r.warehouseName)}</div><div className="text-[11px] text-slate-500">{String(r.countType)} · {String(r.countDate)}</div></div> },
+              { key: 'countNumber', label: 'Count #', sortable: true, render: (r) => <span className="font-mono font-semibold">{String(r.countNumber)}</span> },
+              { key: 'warehouseName', label: 'Warehouse / Type', sortable: true, render: (r) => <div><div className="font-medium">{String(r.warehouseName)}</div><div className="text-[11px] text-slate-500">{String(r.countType)} · {String(r.countDate)}</div></div> },
               { key: 'items', label: 'Items Counted', render: (r) => <span className="font-mono text-xs">{Array.isArray(r.items) ? r.items.length : 0} SKUs</span> },
-              { key: 'totalVarianceValue', label: 'Variance Value', align: 'right', render: (r) => <span className={`font-mono font-semibold ${Number(r.totalVarianceValue) < 0 ? 'text-red-600' : 'text-emerald-600'}`}>{formatMoney(Number(r.totalVarianceValue))}</span> },
-              { key: 'status', label: 'Status', render: (r) => <span className={`text-xs font-medium ${r.status === 'Posted' ? 'text-emerald-600' : 'text-amber-600'}`}>{String(r.status)}</span> },
+              { key: 'totalVarianceValue', label: 'Variance Value', sortable: true, align: 'right', render: (r) => <span className={`font-mono font-semibold ${Number(r.totalVarianceValue) < 0 ? 'text-red-600' : 'text-emerald-600'}`}>{formatMoney(Number(r.totalVarianceValue))}</span> },
+              { key: 'status', label: 'Status', sortable: true, render: (r) => <span className={`text-xs font-medium ${r.status === 'Posted' ? 'text-emerald-600' : 'text-amber-600'}`}>{String(r.status)}</span> },
               {
                 key: 'actions',
                 label: 'Action',
@@ -386,13 +418,19 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
             rows={rows}
             rowKey={(r) => String(r._id)}
             loading={loading}
+            search={search}
+            onSearchChange={(v) => { setSearch(v); setPage(1); }}
+            searchPlaceholder="Search issue #, department, or recipient..."
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortChange={handleSort}
             meta={meta}
             onPageChange={setPage}
             columns={[
-              { key: 'issueNumber', label: 'Issue #', render: (r) => <span className="font-mono font-semibold">{String(r.issueNumber)}</span> },
-              { key: 'issuedToDepartment', label: 'Department', render: (r) => <div><div className="font-medium">{String(r.issuedToDepartment)}</div><div className="text-[11px] text-slate-500">To: {String(r.issuedToPerson)}</div></div> },
+              { key: 'issueNumber', label: 'Issue #', sortable: true, render: (r) => <span className="font-mono font-semibold">{String(r.issueNumber)}</span> },
+              { key: 'issuedToDepartment', label: 'Department', sortable: true, render: (r) => <div><div className="font-medium">{String(r.issuedToDepartment)}</div><div className="text-[11px] text-slate-500">To: {String(r.issuedToPerson)}</div></div> },
               { key: 'items', label: 'Items Issued', render: (r) => <span className="text-xs">{Array.isArray(r.items) ? (r.items as Array<{ qty: number; unit: string; itemName: string }>).map((i) => `${i.qty} ${i.unit} ${i.itemName}`).join(', ') : ''}</span> },
-              { key: 'totalValue', label: 'Value', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(Number(r.totalValue))}</span> },
+              { key: 'totalValue', label: 'Value', sortable: true, align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(Number(r.totalValue))}</span> },
             ]}
           />
         </div>
@@ -409,13 +447,19 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
             rows={rows}
             rowKey={(r) => String(r._id)}
             loading={loading}
+            search={search}
+            onSearchChange={(v) => { setSearch(v); setPage(1); }}
+            searchPlaceholder="Search GRN #, PO #, or supplier..."
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortChange={handleSort}
             meta={meta}
             onPageChange={setPage}
             columns={[
-              { key: 'receiptNumber', label: 'GRN #', render: (r) => <span className="font-mono font-semibold">{String(r.receiptNumber)}</span> },
-              { key: 'supplierName', label: 'Supplier / PO', render: (r) => <div><div className="font-medium">{String(r.supplierName)}</div><div className="text-[11px] text-slate-500">{r.poNumber ? `PO: ${String(r.poNumber)} · ` : ''}{String(r.warehouseName)}</div></div> },
+              { key: 'receiptNumber', label: 'GRN #', sortable: true, render: (r) => <span className="font-mono font-semibold">{String(r.receiptNumber)}</span> },
+              { key: 'supplierName', label: 'Supplier / PO', sortable: true, render: (r) => <div><div className="font-medium">{String(r.supplierName)}</div><div className="text-[11px] text-slate-500">{r.poNumber ? `PO: ${String(r.poNumber)} · ` : ''}{String(r.warehouseName)}</div></div> },
               { key: 'items', label: 'Lines Received', render: (r) => <span className="text-xs">{Array.isArray(r.items) ? (r.items as Array<{ qty: number; unit: string; itemName: string }>).map((i) => `${i.qty} ${i.unit} ${i.itemName}`).join(', ') : ''}</span> },
-              { key: 'totalValue', label: 'Total Value', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(Number(r.totalValue))}</span> },
+              { key: 'totalValue', label: 'Total Value', sortable: true, align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(Number(r.totalValue))}</span> },
             ]}
           />
         </div>
@@ -432,17 +476,23 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
             rows={rows}
             rowKey={(r) => String(r._id)}
             loading={loading}
+            search={search}
+            onSearchChange={(v) => { setSearch(v); setPage(1); }}
+            searchPlaceholder="Search res #, item, purpose, or event..."
             filterOptions={['All', 'Active', 'Fulfilled', 'Released']}
             activeFilter={statusFilter}
-            onFilterChange={setStatusFilter}
+            onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortChange={handleSort}
             meta={meta}
             onPageChange={setPage}
             columns={[
-              { key: 'reservationNumber', label: 'Res #', render: (r) => <span className="font-mono font-semibold">{String(r.reservationNumber)}</span> },
-              { key: 'itemName', label: 'Item', render: (r) => <div><div className="font-medium">{String(r.itemName)}</div><div className="text-[11px] text-slate-500">{String(r.purpose)} · {String(r.referenceLabel)}</div></div> },
-              { key: 'reservedQty', label: 'Reserved Qty', align: 'right', render: (r) => <span className="font-mono font-semibold">{Number(r.reservedQty)} {String(r.unit)}</span> },
-              { key: 'neededByDate', label: 'Needed By', render: (r) => <span className="font-mono text-xs">{String(r.neededByDate)}</span> },
-              { key: 'status', label: 'Status', render: (r) => <span className={`text-xs font-medium ${r.status === 'Active' ? 'text-amber-600' : 'text-emerald-600'}`}>{String(r.status)}</span> },
+              { key: 'reservationNumber', label: 'Res #', sortable: true, render: (r) => <span className="font-mono font-semibold">{String(r.reservationNumber)}</span> },
+              { key: 'itemName', label: 'Item', sortable: true, render: (r) => <div><div className="font-medium">{String(r.itemName)}</div><div className="text-[11px] text-slate-500">{String(r.purpose)} · {String(r.referenceLabel)}</div></div> },
+              { key: 'reservedQty', label: 'Reserved Qty', sortable: true, align: 'right', render: (r) => <span className="font-mono font-semibold">{Number(r.reservedQty)} {String(r.unit)}</span> },
+              { key: 'neededByDate', label: 'Needed By', sortable: true, render: (r) => <span className="font-mono text-xs">{String(r.neededByDate)}</span> },
+              { key: 'status', label: 'Status', sortable: true, render: (r) => <span className={`text-xs font-medium ${r.status === 'Active' ? 'text-amber-600' : 'text-emerald-600'}`}>{String(r.status)}</span> },
               {
                 key: 'actions',
                 label: 'Action',
@@ -493,16 +543,22 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
             rows={rows}
             rowKey={(r) => String(r._id)}
             loading={loading}
+            search={search}
+            onSearchChange={(v) => { setSearch(v); setPage(1); }}
+            searchPlaceholder="Search transfer # or warehouse..."
             filterOptions={['All', 'Requested', 'In Transit', 'Completed']}
             activeFilter={statusFilter}
-            onFilterChange={setStatusFilter}
+            onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortChange={handleSort}
             meta={meta}
             onPageChange={setPage}
             columns={[
-              { key: 'transferNumber', label: 'Transfer #', render: (r) => <span className="font-mono font-semibold">{String(r.transferNumber)}</span> },
-              { key: 'route', label: 'Route', render: (r) => <div className="text-xs"><span className="font-medium">{String(r.fromWarehouseName)}</span> → <span className="font-semibold text-accent">{String(r.toWarehouseName)}</span></div> },
+              { key: 'transferNumber', label: 'Transfer #', sortable: true, render: (r) => <span className="font-mono font-semibold">{String(r.transferNumber)}</span> },
+              { key: 'fromWarehouseName', label: 'Route', sortable: true, render: (r) => <div className="text-xs"><span className="font-medium">{String(r.fromWarehouseName)}</span> → <span className="font-semibold text-accent">{String(r.toWarehouseName)}</span></div> },
               { key: 'items', label: 'Items', render: (r) => <span className="text-xs">{Array.isArray(r.items) ? (r.items as Array<{ qty: number; unit: string; itemName: string }>).map((i) => `${i.qty} ${i.unit} ${i.itemName}`).join(', ') : ''}</span> },
-              { key: 'status', label: 'Status', render: (r) => <span className={`text-xs font-medium ${r.status === 'Completed' ? 'text-emerald-600' : 'text-amber-600'}`}>{String(r.status)}</span> },
+              { key: 'status', label: 'Status', sortable: true, render: (r) => <span className={`text-xs font-medium ${r.status === 'Completed' ? 'text-emerald-600' : 'text-amber-600'}`}>{String(r.status)}</span> },
               {
                 key: 'actions',
                 label: 'Workflow',
@@ -542,40 +598,91 @@ export function InventoryOperationsTabs({ activeSubTab, inventoryItems, warehous
 
       {activeSubTab === 'warehouses' && (
         <div className="space-y-4">
-          <div className="flex justify-end">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+                placeholder="Search warehouse, code, or manager..."
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg w-56"
+              />
+              <select
+                value={statusFilter}
+                onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="All">All Storage Types</option>
+                <option value="Cold Storage">Cold Storage</option>
+                <option value="Dry Store">Dry Store</option>
+                <option value="Freezer">Freezer</option>
+                <option value="Bar Cellar">Bar Cellar</option>
+                <option value="Commissary">Commissary</option>
+                <option value="Branch Store">Branch Store</option>
+              </select>
+              <select
+                value={`${sortBy}:${sortOrder}`}
+                onChange={(e) => {
+                  const [sb, so] = e.target.value.split(':') as [string, 'asc' | 'desc'];
+                  setSortBy(sb);
+                  setSortOrder(so);
+                  setPage(1);
+                }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Sort: Name A–Z</option>
+                <option value="name:desc">Sort: Name Z–A</option>
+                <option value="code:asc">Sort: Code</option>
+                <option value="warehouseType:asc">Sort: Type</option>
+                <option value="capacityUnits:desc">Sort: Capacity High–Low</option>
+              </select>
+            </div>
             <button type="button" onClick={() => setWhModal(true)} className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg">
               <Plus className="w-4 h-4" /><span>Add Warehouse / Store</span>
             </button>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {warehouses.map((wh) => (
-              <div key={wh._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-mono text-xs font-semibold text-accent">{wh.code}</span>
-                  <span className="text-xs text-slate-500">{wh.warehouseType}{wh.isDefault ? ' · Default' : ''}</span>
+            {rows.map((row) => {
+              const wh = row as unknown as WarehouseRef;
+              return (
+                <div key={wh._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-semibold text-accent">{wh.code}</span>
+                    <span className="text-xs text-slate-500">{wh.warehouseType}{wh.isDefault ? ' · Default' : ''}</span>
+                  </div>
+                  <h3 className="text-base font-semibold">{wh.name}</h3>
+                  <div className="text-xs text-slate-500">
+                    Temp: {wh.temperatureRange} · Manager: {wh.managerName}
+                  </div>
+                  <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                    <span className="font-mono text-slate-600 dark:text-slate-400">Capacity: {wh.capacityUnits} units</span>
+                    {!wh.isDefault && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await apiClient.delete(`/supply/warehouses/${wh._id}`);
+                          loadTab();
+                          onInventoryMutated();
+                        }}
+                        className="text-red-600 hover:underline inline-flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" /><span>Delete</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <h3 className="text-base font-semibold">{wh.name}</h3>
-                <div className="text-xs text-slate-500">
-                  Temp: {wh.temperatureRange} · Manager: {wh.managerName}
-                </div>
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                  <span className="font-mono text-slate-600 dark:text-slate-400">Capacity: {wh.capacityUnits} units</span>
-                  {!wh.isDefault && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        await apiClient.delete(`/supply/warehouses/${wh._id}`);
-                        onInventoryMutated();
-                      }}
-                      className="text-red-600 hover:underline inline-flex items-center gap-1"
-                    >
-                      <Trash2 className="w-3 h-3" /><span>Delete</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
+          {meta && (
+            <div className="flex items-center justify-between bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 text-xs text-slate-500">
+              <span>Page {meta.page} of {meta.totalPages} · {meta.total} warehouses</span>
+              <div className="flex items-center gap-2">
+                <button type="button" disabled={meta.page <= 1} onClick={() => setPage((p) => p - 1)} className="px-3 py-1 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40">Previous</button>
+                <button type="button" disabled={meta.page >= meta.totalPages} onClick={() => setPage((p) => p + 1)} className="px-3 py-1 border border-slate-200 dark:border-slate-700 rounded-lg disabled:opacity-40">Next</button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

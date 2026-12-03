@@ -42,6 +42,8 @@ export function ProcurementPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const [poModalOpen, setPoModalOpen] = useState(false);
   const [supModalOpen, setSupModalOpen] = useState(false);
@@ -60,7 +62,16 @@ export function ProcurementPage() {
     setLoading(true);
     if (tab === 'pos') {
       apiClient
-        .get('/supply/purchase-orders', { params: { page, limit: 10, search: search || undefined, status: statusFilter !== 'All' ? statusFilter : undefined } })
+        .get('/supply/purchase-orders', {
+          params: {
+            page,
+            limit: 10,
+            search: search || undefined,
+            status: statusFilter !== 'All' ? statusFilter : undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
         .then((res) => {
           setPosRows(res.data.items ?? []);
           setPosMeta(res.data.meta);
@@ -68,7 +79,9 @@ export function ProcurementPage() {
         .finally(() => setLoading(false));
     } else {
       apiClient
-        .get('/supply/suppliers', { params: { page, limit: 10, search: search || undefined } })
+        .get('/supply/suppliers', {
+          params: { page, limit: 10, search: search || undefined, sortBy, sortOrder },
+        })
         .then((res) => {
           setSupRows(res.data.items ?? []);
           setSupMeta(res.data.meta);
@@ -79,15 +92,25 @@ export function ProcurementPage() {
 
   useEffect(() => {
     loadData();
-  }, [tab, page, search, statusFilter, tenant?._id]);
+  }, [tab, page, search, statusFilter, sortBy, sortOrder, tenant?._id]);
 
   useEffect(() => {
-    apiClient.get('/supply/inventory', { params: { limit: 50 } }).then((res) => {
+    apiClient.get('/supply/inventory', { params: { limit: 100 } }).then((res) => {
       const items = res.data.items ?? [];
       setInvOptions(items);
       if (items[0]?._id) setSelectedInvId(items[0]._id);
     });
   }, [tenant?._id]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
+  };
 
   const receivePo = async (id: string) => {
     await apiClient.patch(`/supply/purchase-orders/${id}/receive`);
@@ -148,11 +171,11 @@ export function ProcurementPage() {
       />
 
       <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-        <button type="button" onClick={() => { setTab('pos'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'pos' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+        <button type="button" onClick={() => { setTab('pos'); setPage(1); setSortBy('createdAt'); setSortOrder('desc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'pos' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
           Purchase Orders
         </button>
-        <button type="button" onClick={() => { setTab('suppliers'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'suppliers' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
-          Vendors & Suppliers
+        <button type="button" onClick={() => { setTab('suppliers'); setPage(1); setSortBy('name'); setSortOrder('asc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'suppliers' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+          Vendors &amp; Suppliers
         </button>
       </div>
 
@@ -167,14 +190,17 @@ export function ProcurementPage() {
           filterOptions={['All', 'Ordered', 'Received']}
           activeFilter={statusFilter}
           onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={posMeta}
           onPageChange={setPage}
           columns={[
-            { key: 'poNumber', label: 'PO Number', render: (r) => <span className="font-mono font-semibold">{r.poNumber}</span> },
-            { key: 'supplierName', label: 'Vendor', render: (r) => <div><div className="font-medium">{r.supplierName}</div><div className="text-xs text-slate-500">{r.lines.map((l) => `${l.qty} × ${l.itemName}`).join(', ')}</div></div> },
-            { key: 'expectedDate', label: 'Expected', render: (r) => <span className="font-mono text-xs">{r.expectedDate}</span> },
-            { key: 'totalAmount', label: 'PO Total', align: 'right', render: (r) => <span className="font-mono font-medium">{formatMoney(r.totalAmount)}</span> },
-            { key: 'status', label: 'Status', render: (r) => <span className="text-xs font-medium">{r.status}</span> },
+            { key: 'poNumber', label: 'PO Number', sortable: true, render: (r) => <span className="font-mono font-semibold">{r.poNumber}</span> },
+            { key: 'supplierName', label: 'Vendor', sortable: true, render: (r) => <div><div className="font-medium">{r.supplierName}</div><div className="text-xs text-slate-500">{r.lines.map((l) => `${l.qty} × ${l.itemName}`).join(', ')}</div></div> },
+            { key: 'expectedDate', label: 'Expected', sortable: true, render: (r) => <span className="font-mono text-xs">{r.expectedDate}</span> },
+            { key: 'totalAmount', label: 'PO Total', align: 'right', sortable: true, render: (r) => <span className="font-mono font-medium">{formatMoney(r.totalAmount)}</span> },
+            { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },
             {
               key: 'actions',
               label: 'Receiving',
@@ -198,13 +224,16 @@ export function ProcurementPage() {
           search={search}
           onSearchChange={(v) => { setSearch(v); setPage(1); }}
           searchPlaceholder="Search supplier name or category..."
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={supMeta}
           onPageChange={setPage}
           columns={[
-            { key: 'name', label: 'Supplier', render: (r) => <span className="font-medium text-slate-900 dark:text-slate-100">{r.name}</span> },
-            { key: 'contactPerson', label: 'Contact', render: (r) => <div><div>{r.contactPerson}</div><div className="text-xs text-slate-500">{r.email}</div></div> },
-            { key: 'category', label: 'Category', render: (r) => <span className="text-xs">{r.category}</span> },
-            { key: 'paymentTerms', label: 'Terms', render: (r) => <span className="font-mono text-xs">{r.paymentTerms}</span> },
+            { key: 'name', label: 'Supplier', sortable: true, render: (r) => <span className="font-medium text-slate-900 dark:text-slate-100">{r.name}</span> },
+            { key: 'contactPerson', label: 'Contact', sortable: true, render: (r) => <div><div>{r.contactPerson}</div><div className="text-xs text-slate-500">{r.email}</div></div> },
+            { key: 'category', label: 'Category', sortable: true, render: (r) => <span className="text-xs">{r.category}</span> },
+            { key: 'paymentTerms', label: 'Terms', sortable: true, render: (r) => <span className="font-mono text-xs">{r.paymentTerms}</span> },
           ]}
         />
       )}

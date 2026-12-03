@@ -1,4 +1,22 @@
-import { BookOpen, CalendarClock, Check, Layers, ListChecks, Percent, Plus, Scale, SlidersHorizontal, Tag, Trash2, Utensils } from 'lucide-react';
+import type { PaginationMeta } from '@restro/shared';
+import {
+  ArrowDown,
+  ArrowUp,
+  BookOpen,
+  CalendarClock,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Percent,
+  Plus,
+  Scale,
+  Search,
+  SlidersHorizontal,
+  Tag,
+  Trash2,
+  Utensils,
+} from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { DataTable } from '../components/ui/DataTable';
 import { ImageUploadField } from '../components/ui/ImageUploadField';
@@ -135,9 +153,8 @@ export function MenuManagementPage() {
 
   const [tab, setTab] = useState<MenuTab>('catalog');
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [catFilter, setCatFilter] = useState('All');
 
+  // Full lookup lists (for modals, overrides, builder items)
   const [items, setItems] = useState<MenuItemRow[]>([]);
   const [categories, setCategories] = useState<MenuCategoryRow[]>([]);
   const [menus, setMenus] = useState<MenuDefRow[]>([]);
@@ -146,6 +163,78 @@ export function MenuManagementPage() {
   const [taxCategories, setTaxCategories] = useState<TaxCategoryRow[]>([]);
   const [uoms, setUoms] = useState<UomRow[]>([]);
   const [stations, setStations] = useState<Array<{ _id: string; name: string }>>([]);
+
+  // Catalog tab server pagination / search / sort
+  const [catalogRows, setCatalogRows] = useState<MenuItemRow[]>([]);
+  const [catalogMeta, setCatalogMeta] = useState<PaginationMeta>({ page: 1, limit: 12, total: 0, totalPages: 1 });
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('All');
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalogSortBy, setCatalogSortBy] = useState('createdAt');
+  const [catalogSortOrder, setCatalogSortOrder] = useState<'asc' | 'desc'>('desc');
+
+  // Availability tab server pagination / search / sort
+  const [availRows, setAvailRows] = useState<MenuItemRow[]>([]);
+  const [availMeta, setAvailMeta] = useState<PaginationMeta>({ page: 1, limit: 10, total: 0, totalPages: 1 });
+  const [availSearch, setAvailSearch] = useState('');
+  const [availStatusFilter, setAvailStatusFilter] = useState<'All' | 'available' | 'unavailable'>('All');
+  const [availPage, setAvailPage] = useState(1);
+  const [availSortBy, setAvailSortBy] = useState('name');
+  const [availSortOrder, setAvailSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  // Builder menus list server pagination / search / sort
+  const [pagedMenus, setPagedMenus] = useState<MenuDefRow[]>([]);
+  const [menusMeta, setMenusMeta] = useState<PaginationMeta>({ page: 1, limit: 8, total: 0, totalPages: 1 });
+  const [menuSearch, setMenuSearch] = useState('');
+  const [menuPage, setMenuPage] = useState(1);
+  const [menuSortBy, setMenuSortBy] = useState('createdAt');
+  const [menuSortOrder, setMenuSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [builderItemSearch, setBuilderItemSearch] = useState('');
+
+  // Categories tab
+  const [pagedCategories, setPagedCategories] = useState<MenuCategoryRow[]>([]);
+  const [categMeta, setCategMeta] = useState<PaginationMeta>({ page: 1, limit: 9, total: 0, totalPages: 1 });
+  const [categSearch, setCategSearch] = useState('');
+  const [categScopeFilter, setCategScopeFilter] = useState('All');
+  const [categPage, setCategPage] = useState(1);
+  const [categSortBy, setCategSortBy] = useState('displayOrder');
+  const [categSortOrder, setCategSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  // Modifiers tab
+  const [pagedMods, setPagedMods] = useState<ModifierGroupRow[]>([]);
+  const [modMeta, setModMeta] = useState<PaginationMeta>({ page: 1, limit: 8, total: 0, totalPages: 1 });
+  const [modSearch, setModSearch] = useState('');
+  const [modStatusFilter, setModStatusFilter] = useState('All');
+  const [modPage, setModPage] = useState(1);
+  const [modSortBy, setModSortBy] = useState('name');
+  const [modSortOrder, setModSortOrder] = useState<'asc' | 'desc'>('asc');
+
+  // Price Lists tab
+  const [pagedPriceLists, setPagedPriceLists] = useState<PriceListRow[]>([]);
+  const [plMeta, setPlMeta] = useState<PaginationMeta>({ page: 1, limit: 8, total: 0, totalPages: 1 });
+  const [plSearch, setPlSearch] = useState('');
+  const [plStatusFilter, setPlStatusFilter] = useState('All');
+  const [plPage, setPlPage] = useState(1);
+  const [plSortBy, setPlSortBy] = useState('createdAt');
+  const [plSortOrder, setPlSortOrder] = useState<'asc' | 'desc'>('desc');
+
+  // Tax Categories tab
+  const [pagedTaxes, setPagedTaxes] = useState<TaxCategoryRow[]>([]);
+  const [taxMeta, setTaxMeta] = useState<PaginationMeta>({ page: 1, limit: 9, total: 0, totalPages: 1 });
+  const [taxSearch, setTaxSearch] = useState('');
+  const [taxStatusFilter, setTaxStatusFilter] = useState('All');
+  const [taxPage, setTaxPage] = useState(1);
+  const [taxSortBy, setTaxSortBy] = useState('rate');
+  const [taxSortOrder, setTaxSortOrder] = useState<'asc' | 'desc'>('desc');
+
+  // UOMs tab
+  const [pagedUoms, setPagedUoms] = useState<UomRow[]>([]);
+  const [uomMeta, setUomMeta] = useState<PaginationMeta>({ page: 1, limit: 10, total: 0, totalPages: 1 });
+  const [uomSearch, setUomSearch] = useState('');
+  const [uomCatFilter, setUomCatFilter] = useState('All');
+  const [uomPage, setUomPage] = useState(1);
+  const [uomSortBy, setUomSortBy] = useState('name');
+  const [uomSortOrder, setUomSortOrder] = useState<'asc' | 'desc'>('asc');
 
   // Product modal
   const [productModalOpen, setProductModalOpen] = useState(false);
@@ -238,53 +327,205 @@ export function MenuManagementPage() {
   const [uBase, setUBase] = useState('unit');
   const [uFactor, setUFactor] = useState(1);
 
-  const loadAll = async () => {
+  const loadLookups = async () => {
+    const [itemRes, catRes, menuRes, modRes, plRes, taxRes, uomRes, stRes] = await Promise.all([
+      apiClient.get('/operations/menu', { params: { limit: 100 } }),
+      apiClient.get('/operations/menu-categories', { params: { limit: 100 } }),
+      apiClient.get('/operations/menus', { params: { limit: 100 } }),
+      apiClient.get('/operations/modifier-groups', { params: { limit: 100 } }),
+      apiClient.get('/operations/price-lists', { params: { limit: 100 } }),
+      apiClient.get('/operations/tax-categories', { params: { limit: 100 } }),
+      apiClient.get('/operations/uoms', { params: { limit: 100 } }),
+      apiClient.get('/operations/kitchen-stations', { params: { limit: 100 } }),
+    ]);
+    setItems(itemRes.data.items ?? []);
+    setCategories(catRes.data.items ?? []);
+    const fetchedMenus: MenuDefRow[] = menuRes.data.items ?? [];
+    setMenus(fetchedMenus);
+    if (!selectedMenuId && fetchedMenus[0]) setSelectedMenuId(fetchedMenus[0]._id);
+    setModifierGroups(modRes.data.items ?? []);
+    setPriceLists(plRes.data.items ?? []);
+    setTaxCategories(taxRes.data.items ?? []);
+    setUoms(uomRes.data.items ?? []);
+    setStations(stRes.data.items ?? []);
+  };
+
+  const fetchActiveTab = async () => {
     setLoading(true);
     try {
-      const [itemRes, catRes, menuRes, modRes, plRes, taxRes, uomRes, stRes] = await Promise.all([
-        apiClient.get('/operations/menu', { params: { limit: 100 } }),
-        apiClient.get('/operations/menu-categories'),
-        apiClient.get('/operations/menus'),
-        apiClient.get('/operations/modifier-groups'),
-        apiClient.get('/operations/price-lists'),
-        apiClient.get('/operations/tax-categories'),
-        apiClient.get('/operations/uoms'),
-        apiClient.get('/operations/kitchen-stations'),
-      ]);
-      setItems(itemRes.data.items ?? []);
-      setCategories(catRes.data.items ?? []);
-      const fetchedMenus: MenuDefRow[] = menuRes.data.items ?? [];
-      setMenus(fetchedMenus);
-      if (!selectedMenuId && fetchedMenus[0]) setSelectedMenuId(fetchedMenus[0]._id);
-      setModifierGroups(modRes.data.items ?? []);
-      setPriceLists(plRes.data.items ?? []);
-      setTaxCategories(taxRes.data.items ?? []);
-      setUoms(uomRes.data.items ?? []);
-      setStations(stRes.data.items ?? []);
+      if (tab === 'catalog') {
+        const res = await apiClient.get('/operations/menu', {
+          params: {
+            page: catalogPage,
+            limit: 12,
+            search: search || undefined,
+            category: catFilter !== 'All' ? catFilter : undefined,
+            sortBy: catalogSortBy,
+            sortOrder: catalogSortOrder,
+          },
+        });
+        setCatalogRows(res.data.items ?? []);
+        if (res.data.meta) setCatalogMeta(res.data.meta);
+      } else if (tab === 'availability') {
+        const res = await apiClient.get('/operations/menu', {
+          params: {
+            page: availPage,
+            limit: 10,
+            search: availSearch || undefined,
+            availability: availStatusFilter !== 'All' ? availStatusFilter : undefined,
+            sortBy: availSortBy,
+            sortOrder: availSortOrder,
+          },
+        });
+        setAvailRows(res.data.items ?? []);
+        if (res.data.meta) setAvailMeta(res.data.meta);
+      } else if (tab === 'builder') {
+        const res = await apiClient.get('/operations/menus', {
+          params: {
+            page: menuPage,
+            limit: 8,
+            search: menuSearch || undefined,
+            sortBy: menuSortBy,
+            sortOrder: menuSortOrder,
+          },
+        });
+        setPagedMenus(res.data.items ?? []);
+        if (res.data.meta) setMenusMeta(res.data.meta);
+      } else if (tab === 'categories') {
+        const res = await apiClient.get('/operations/menu-categories', {
+          params: {
+            page: categPage,
+            limit: 9,
+            search: categSearch || undefined,
+            category: categScopeFilter !== 'All' ? categScopeFilter : undefined,
+            sortBy: categSortBy,
+            sortOrder: categSortOrder,
+          },
+        });
+        setPagedCategories(res.data.items ?? []);
+        if (res.data.meta) setCategMeta(res.data.meta);
+      } else if (tab === 'modifiers') {
+        const res = await apiClient.get('/operations/modifier-groups', {
+          params: {
+            page: modPage,
+            limit: 8,
+            search: modSearch || undefined,
+            status: modStatusFilter !== 'All' ? modStatusFilter : undefined,
+            sortBy: modSortBy,
+            sortOrder: modSortOrder,
+          },
+        });
+        setPagedMods(res.data.items ?? []);
+        if (res.data.meta) setModMeta(res.data.meta);
+      } else if (tab === 'pricelists') {
+        const res = await apiClient.get('/operations/price-lists', {
+          params: {
+            page: plPage,
+            limit: 8,
+            search: plSearch || undefined,
+            status: plStatusFilter !== 'All' ? plStatusFilter : undefined,
+            sortBy: plSortBy,
+            sortOrder: plSortOrder,
+          },
+        });
+        setPagedPriceLists(res.data.items ?? []);
+        if (res.data.meta) setPlMeta(res.data.meta);
+      } else if (tab === 'taxes') {
+        const res = await apiClient.get('/operations/tax-categories', {
+          params: {
+            page: taxPage,
+            limit: 9,
+            search: taxSearch || undefined,
+            status: taxStatusFilter !== 'All' ? taxStatusFilter : undefined,
+            sortBy: taxSortBy,
+            sortOrder: taxSortOrder,
+          },
+        });
+        setPagedTaxes(res.data.items ?? []);
+        if (res.data.meta) setTaxMeta(res.data.meta);
+      } else if (tab === 'uoms') {
+        const res = await apiClient.get('/operations/uoms', {
+          params: {
+            page: uomPage,
+            limit: 10,
+            search: uomSearch || undefined,
+            category: uomCatFilter !== 'All' ? uomCatFilter : undefined,
+            sortBy: uomSortBy,
+            sortOrder: uomSortOrder,
+          },
+        });
+        setPagedUoms(res.data.items ?? []);
+        if (res.data.meta) setUomMeta(res.data.meta);
+      }
     } finally {
       setLoading(false);
     }
   };
 
+  const loadAll = async () => {
+    await Promise.all([loadLookups(), fetchActiveTab()]);
+  };
+
   useEffect(() => {
-    loadAll();
+    loadLookups();
   }, [tenant?._id]);
 
-  const filteredItems = useMemo(() => {
-    return items.filter((i) => {
-      if (catFilter !== 'All' && i.category !== catFilter) return false;
-      if (search.trim()) {
-        const q = search.toLowerCase();
-        return i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q) || i.category.toLowerCase().includes(q);
-      }
-      return true;
-    });
-  }, [items, catFilter, search]);
+  useEffect(() => {
+    fetchActiveTab();
+  }, [
+    tab,
+    tenant?._id,
+    catalogPage,
+    search,
+    catFilter,
+    catalogSortBy,
+    catalogSortOrder,
+    availPage,
+    availSearch,
+    availStatusFilter,
+    availSortBy,
+    availSortOrder,
+    menuPage,
+    menuSearch,
+    menuSortBy,
+    menuSortOrder,
+    categPage,
+    categSearch,
+    categScopeFilter,
+    categSortBy,
+    categSortOrder,
+    modPage,
+    modSearch,
+    modStatusFilter,
+    modSortBy,
+    modSortOrder,
+    plPage,
+    plSearch,
+    plStatusFilter,
+    plSortBy,
+    plSortOrder,
+    taxPage,
+    taxSearch,
+    taxStatusFilter,
+    taxSortBy,
+    taxSortOrder,
+    uomPage,
+    uomSearch,
+    uomCatFilter,
+    uomSortBy,
+    uomSortOrder,
+  ]);
 
   const activeMenu = useMemo(
     () => menus.find((m) => m._id === selectedMenuId) ?? menus[0] ?? null,
     [menus, selectedMenuId],
   );
+
+  const builderFilteredItems = useMemo(() => {
+    if (!builderItemSearch.trim()) return items;
+    const q = builderItemSearch.toLowerCase();
+    return items.filter((i) => i.name.toLowerCase().includes(q) || i.sku.toLowerCase().includes(q) || i.category.toLowerCase().includes(q));
+  }, [items, builderItemSearch]);
 
   const openCreateProduct = () => {
     setEditingItem(null);
@@ -659,20 +900,39 @@ export function MenuManagementPage() {
       {/* TAB 1: CATALOG & PRODUCT MANAGEMENT */}
       {tab === 'catalog' && (
         <DataTable
-          rows={filteredItems}
+          rows={catalogRows}
           rowKey={(r) => r._id}
           loading={loading}
           search={search}
-          onSearchChange={setSearch}
+          onSearchChange={(val) => {
+            setCatalogPage(1);
+            setSearch(val);
+          }}
           searchPlaceholder="Search product name, SKU, or category..."
-          filterOptions={['All', ...Array.from(new Set(items.map((i) => i.category)))]}
+          filterOptions={['All', ...Array.from(new Set([...categories.map((c) => c.name), ...items.map((i) => i.category)]))]}
           activeFilter={catFilter}
-          onFilterChange={setCatFilter}
+          onFilterChange={(val) => {
+            setCatalogPage(1);
+            setCatFilter(val);
+          }}
+          sortBy={catalogSortBy}
+          sortOrder={catalogSortOrder}
+          onSortChange={(field) => {
+            setCatalogPage(1);
+            if (catalogSortBy === field) setCatalogSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+            else {
+              setCatalogSortBy(field);
+              setCatalogSortOrder('asc');
+            }
+          }}
+          meta={catalogMeta}
+          onPageChange={setCatalogPage}
           columns={[
-            { key: 'sku', label: 'SKU', render: (r) => <span className="font-mono text-xs">{r.sku}</span> },
+            { key: 'sku', label: 'SKU', sortable: true, render: (r) => <span className="font-mono text-xs">{r.sku}</span> },
             {
               key: 'name',
               label: 'Product',
+              sortable: true,
               render: (r) => (
                 <div className="flex items-center gap-3">
                   <img
@@ -703,6 +963,7 @@ export function MenuManagementPage() {
             {
               key: 'price',
               label: 'Price / Cost',
+              sortable: true,
               align: 'right',
               render: (r) => {
                 const margin = r.price > 0 ? Math.round(((r.price - r.cost) / r.price) * 100) : 0;
@@ -717,6 +978,7 @@ export function MenuManagementPage() {
             {
               key: 'stockQty',
               label: 'Stock',
+              sortable: true,
               align: 'right',
               render: (r) => <span className="font-mono text-xs">{r.stockQty}</span>,
             },
@@ -742,14 +1004,63 @@ export function MenuManagementPage() {
       {/* TAB 2: AVAILABILITY & 86 CONTROLS */}
       {tab === 'availability' && (
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
-          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">
+          <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div>
               <h3 className="text-sm font-semibold">Live 86 Status, Service Windows &amp; Branch Availability</h3>
               <p className="text-xs text-slate-500">Toggle items out-of-stock (86) across all outlets or schedule daypart windows &amp; branch overrides.</p>
             </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-56">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={availSearch}
+                  onChange={(e) => { setAvailPage(1); setAvailSearch(e.target.value); }}
+                  placeholder="Search item or SKU..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs">
+                {[
+                  { id: 'All', label: 'All' },
+                  { id: 'available', label: 'Available' },
+                  { id: 'unavailable', label: '86\'d' },
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => { setAvailPage(1); setAvailStatusFilter(opt.id as 'All' | 'available' | 'unavailable'); }}
+                    className={`px-2.5 py-1 rounded-md font-medium ${availStatusFilter === opt.id ? 'bg-white dark:bg-slate-900 shadow-xs' : 'text-slate-500'}`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={availSortBy}
+                onChange={(e) => { setAvailPage(1); setAvailSortBy(e.target.value); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name">Sort: Name</option>
+                <option value="sku">Sort: SKU</option>
+                <option value="isAvailable">Sort: Status</option>
+                <option value="category">Sort: Category</option>
+                <option value="stockQty">Sort: Stock Qty</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => { setAvailPage(1); setAvailSortOrder((o) => (o === 'asc' ? 'desc' : 'asc')); }}
+                className="p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+                title="Toggle sort direction"
+              >
+                {availSortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {items.map((item) => (
+            {availRows.length === 0 ? (
+              <div className="p-10 text-center text-xs text-slate-500">No items match the current availability filter.</div>
+            ) : availRows.map((item) => (
               <div key={item._id} className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
@@ -787,6 +1098,13 @@ export function MenuManagementPage() {
               </div>
             ))}
           </div>
+          <div className="flex items-center justify-between px-4 py-3 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500">
+            <span className="tabular-nums">Page {availMeta.page} of {availMeta.totalPages} · {availMeta.total} items</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={availMeta.page <= 1} onClick={() => setAvailPage((p) => p - 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"><ChevronLeft className="w-3.5 h-3.5" />Prev</button>
+              <button type="button" disabled={availMeta.page >= availMeta.totalPages} onClick={() => setAvailPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40">Next<ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -794,8 +1112,38 @@ export function MenuManagementPage() {
       {tab === 'builder' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
           <div className="space-y-3">
-            <h3 className="text-sm font-semibold">Configured Menus</h3>
-            {menus.map((m) => {
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold">Configured Menus</h3>
+              <div className="flex items-center gap-1">
+                <select
+                  value={menuSortBy}
+                  onChange={(e) => { setMenuPage(1); setMenuSortBy(e.target.value); }}
+                  className="px-2 py-1 text-[11px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md"
+                >
+                  <option value="createdAt">Newest</option>
+                  <option value="name">Name</option>
+                  <option value="channel">Channel</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => { setMenuPage(1); setMenuSortOrder((o) => (o === 'asc' ? 'desc' : 'asc')); }}
+                  className="p-1 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-md"
+                >
+                  {menuSortOrder === 'asc' ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />}
+                </button>
+              </div>
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={menuSearch}
+                onChange={(e) => { setMenuPage(1); setMenuSearch(e.target.value); }}
+                placeholder="Search menus..."
+                className="w-full pl-8 pr-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            {pagedMenus.map((m) => {
               const selected = activeMenu?._id === m._id;
               return (
                 <button
@@ -818,6 +1166,13 @@ export function MenuManagementPage() {
                 </button>
               );
             })}
+            <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
+              <span>{menusMeta.page}/{menusMeta.totalPages} ({menusMeta.total})</span>
+              <div className="flex items-center gap-1.5">
+                <button type="button" disabled={menusMeta.page <= 1} onClick={() => setMenuPage((p) => p - 1)} className="px-2 py-1 border border-slate-200 dark:border-slate-800 rounded disabled:opacity-40">Prev</button>
+                <button type="button" disabled={menusMeta.page >= menusMeta.totalPages} onClick={() => setMenuPage((p) => p + 1)} className="px-2 py-1 border border-slate-200 dark:border-slate-800 rounded disabled:opacity-40">Next</button>
+              </div>
+            </div>
           </div>
 
           <div className="lg:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-5">
@@ -829,6 +1184,16 @@ export function MenuManagementPage() {
                     <p className="text-xs text-slate-500">
                       Channel: {activeMenu.channel} · Days: {(activeMenu.daysOfWeek ?? []).join(', ')}
                     </p>
+                  </div>
+                  <div className="relative w-52">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={builderItemSearch}
+                      onChange={(e) => setBuilderItemSearch(e.target.value)}
+                      placeholder="Filter items in sections..."
+                      className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                    />
                   </div>
                 </div>
 
@@ -870,7 +1235,7 @@ export function MenuManagementPage() {
                         </button>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto">
-                        {items.map((prod) => {
+                        {builderFilteredItems.map((prod) => {
                           const assigned = sec.itemIds.includes(prod._id);
                           return (
                             <button
@@ -883,7 +1248,7 @@ export function MenuManagementPage() {
                                   : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
                               }`}
                             >
-                              <span className="truncate pr-2">{prod.name} (${prod.price.toFixed(2)})</span>
+                              <span className="truncate pr-2">{prod.name} ({format(prod.price)})</span>
                               {assigned && <Check className="w-3.5 h-3.5 text-accent shrink-0" />}
                             </button>
                           );
@@ -902,53 +1267,274 @@ export function MenuManagementPage() {
 
       {/* TAB 4: CATEGORIES */}
       {tab === 'categories' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-          {categories.map((cat) => (
-            <div key={cat._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-semibold text-accent">{cat.code}</span>
-                <span className="text-xs text-slate-500">Order #{cat.displayOrder} · {cat.catalogScope}</span>
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-60">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={categSearch}
+                  onChange={(e) => { setCategPage(1); setCategSearch(e.target.value); }}
+                  placeholder="Search category, code, station..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
               </div>
-              <h3 className="text-base font-semibold">{cat.name}</h3>
-              <p className="text-xs text-slate-500">{cat.description || 'Active catalog classification'}</p>
-              <div className="pt-2 flex items-center justify-between border-t border-slate-100 dark:border-slate-800 text-xs">
-                <span className="text-slate-500">Default Station: <strong className="text-slate-800 dark:text-slate-200">{cat.kitchenStationDefault}</strong></span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiClient.delete(`/operations/menu-categories/${cat._id}`);
-                    loadAll();
-                  }}
-                  className="text-red-600 hover:underline"
-                >
-                  Delete
-                </button>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs">
+                {['All', 'menu', 'retail', 'both'].map((sc) => (
+                  <button
+                    key={sc}
+                    type="button"
+                    onClick={() => { setCategPage(1); setCategScopeFilter(sc); }}
+                    className={`px-2.5 py-1 rounded-md font-medium capitalize ${categScopeFilter === sc ? 'bg-white dark:bg-slate-900 shadow-xs' : 'text-slate-500'}`}
+                  >
+                    {sc}
+                  </button>
+                ))}
               </div>
             </div>
-          ))}
+            <div className="flex items-center gap-2">
+              <select
+                value={categSortBy}
+                onChange={(e) => { setCategPage(1); setCategSortBy(e.target.value); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="displayOrder">Sort: Display Order</option>
+                <option value="name">Sort: Name</option>
+                <option value="code">Sort: Code</option>
+                <option value="catalogScope">Sort: Scope</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => { setCategPage(1); setCategSortOrder((o) => (o === 'asc' ? 'desc' : 'asc')); }}
+                className="p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {categSortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {pagedCategories.map((cat) => (
+              <div key={cat._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-semibold text-accent">{cat.code}</span>
+                  <span className="text-xs text-slate-500">Order #{cat.displayOrder} · {cat.catalogScope}</span>
+                </div>
+                <h3 className="text-base font-semibold">{cat.name}</h3>
+                <p className="text-xs text-slate-500">{cat.description || 'Active catalog classification'}</p>
+                <div className="pt-2 flex items-center justify-between border-t border-slate-100 dark:border-slate-800 text-xs">
+                  <span className="text-slate-500">Default Station: <strong className="text-slate-800 dark:text-slate-200">{cat.kitchenStationDefault}</strong></span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiClient.delete(`/operations/menu-categories/${cat._id}`);
+                      loadAll();
+                    }}
+                    className="text-red-600 hover:underline"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-slate-500">
+            <span className="tabular-nums">Page {categMeta.page} of {categMeta.totalPages} · {categMeta.total} categories</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={categMeta.page <= 1} onClick={() => setCategPage((p) => p - 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"><ChevronLeft className="w-3.5 h-3.5" />Prev</button>
+              <button type="button" disabled={categMeta.page >= categMeta.totalPages} onClick={() => setCategPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40">Next<ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
         </div>
       )}
 
       {/* TAB 5: MODIFIER GROUPS */}
       {tab === 'modifiers' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {modifierGroups.map((mg) => (
-            <div key={mg._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="text-base font-semibold">{mg.name}</h3>
-                  <div className="text-xs text-slate-500">
-                    {mg.selectionType === 'single' ? 'Single Choice' : `Multi-select (Max ${mg.maxSelect})`} · {mg.required ? 'Required' : 'Optional'}
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-60">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={modSearch}
+                  onChange={(e) => { setModPage(1); setModSearch(e.target.value); }}
+                  placeholder="Search modifier group or option..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setModPage(1); setModStatusFilter(st); }}
+                    className={`px-2.5 py-1 rounded-md font-medium ${modStatusFilter === st ? 'bg-white dark:bg-slate-900 shadow-xs' : 'text-slate-500'}`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={modSortBy}
+                onChange={(e) => { setModPage(1); setModSortBy(e.target.value); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name">Sort: Name</option>
+                <option value="selectionType">Sort: Selection Type</option>
+                <option value="required">Sort: Required</option>
+                <option value="maxSelect">Sort: Max Choices</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => { setModPage(1); setModSortOrder((o) => (o === 'asc' ? 'desc' : 'asc')); }}
+                className="p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {modSortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {pagedMods.map((mg) => (
+              <div key={mg._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <h3 className="text-base font-semibold">{mg.name}</h3>
+                    <div className="text-xs text-slate-500">
+                      {mg.selectionType === 'single' ? 'Single Choice' : `Multi-select (Max ${mg.maxSelect})`} · {mg.required ? 'Required' : 'Optional'}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => openModModal(mg)} className="text-xs font-medium text-accent hover:underline">
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await apiClient.delete(`/operations/modifier-groups/${mg._id}`);
+                        loadAll();
+                      }}
+                      className="text-xs text-red-600 hover:underline"
+                    >
+                      Delete
+                    </button>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
-                  <button type="button" onClick={() => openModModal(mg)} className="text-xs font-medium text-accent hover:underline">
-                    Edit
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
+                  {mg.options.map((opt, i) => (
+                    <div key={i} className="py-1.5 flex items-center justify-between text-xs">
+                      <span>
+                        {opt.name} {opt.isDefault && <span className="text-[10px] text-accent">(Default)</span>}
+                      </span>
+                      <span className="font-mono text-slate-600 dark:text-slate-400">
+                        {formatSigned(opt.priceDelta)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-slate-500">
+            <span className="tabular-nums">Page {modMeta.page} of {modMeta.totalPages} · {modMeta.total} modifier groups</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={modMeta.page <= 1} onClick={() => setModPage((p) => p - 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"><ChevronLeft className="w-3.5 h-3.5" />Prev</button>
+              <button type="button" disabled={modMeta.page >= modMeta.totalPages} onClick={() => setModPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40">Next<ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: PRICE LISTS */}
+      {tab === 'pricelists' && (
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-60">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={plSearch}
+                  onChange={(e) => { setPlPage(1); setPlSearch(e.target.value); }}
+                  placeholder="Search price list, code, channel..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setPlPage(1); setPlStatusFilter(st); }}
+                    className={`px-2.5 py-1 rounded-md font-medium ${plStatusFilter === st ? 'bg-white dark:bg-slate-900 shadow-xs' : 'text-slate-500'}`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={plSortBy}
+                onChange={(e) => { setPlPage(1); setPlSortBy(e.target.value); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="createdAt">Sort: Created</option>
+                <option value="name">Sort: Name</option>
+                <option value="channel">Sort: Channel</option>
+                <option value="adjustmentValue">Sort: Adjustment</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => { setPlPage(1); setPlSortOrder((o) => (o === 'asc' ? 'desc' : 'asc')); }}
+                className="p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {plSortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {pagedPriceLists.map((pl) => (
+              <div key={pl._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <span className="font-mono text-xs text-accent">{pl.code} · {pl.channel}</span>
+                    <h3 className="text-base font-semibold mt-0.5">{pl.name}</h3>
+                  </div>
+                  <span className="text-xs font-mono font-semibold px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded">
+                    {pl.adjustmentType === 'percent_discount'
+                      ? `-${pl.adjustmentValue}%`
+                      : pl.adjustmentType === 'percent_markup'
+                        ? `+${pl.adjustmentValue}%`
+                        : 'Custom Overrides'}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-500">
+                  {pl.validFrom || 'Always'} → {pl.validTo || 'No Expiry'} · {pl.itemOverrides?.length ?? 0} SKU overrides
+                </div>
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverridePl(pl);
+                      setOverrideItemId(items[0]?._id || '');
+                      setOverrideCustomPrice(items[0]?.price || 10);
+                    }}
+                    className="text-xs font-medium text-accent hover:underline"
+                  >
+                    Manage SKU Price Overrides
                   </button>
                   <button
                     type="button"
                     onClick={async () => {
-                      await apiClient.delete(`/operations/modifier-groups/${mg._id}`);
+                      await apiClient.delete(`/operations/price-lists/${pl._id}`);
                       loadAll();
                     }}
                     className="text-xs text-red-600 hover:underline"
@@ -957,112 +1543,130 @@ export function MenuManagementPage() {
                   </button>
                 </div>
               </div>
-              <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
-                {mg.options.map((opt, i) => (
-                  <div key={i} className="py-1.5 flex items-center justify-between text-xs">
-                    <span>
-                      {opt.name} {opt.isDefault && <span className="text-[10px] text-accent">(Default)</span>}
-                    </span>
-                    <span className="font-mono text-slate-600 dark:text-slate-400">
-                      {formatSigned(opt.priceDelta)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+            ))}
+          </div>
 
-      {/* TAB 6: PRICE LISTS */}
-      {tab === 'pricelists' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {priceLists.map((pl) => (
-            <div key={pl._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
-              <div className="flex items-start justify-between">
-                <div>
-                  <span className="font-mono text-xs text-accent">{pl.code} · {pl.channel}</span>
-                  <h3 className="text-base font-semibold mt-0.5">{pl.name}</h3>
-                </div>
-                <span className="text-xs font-mono font-semibold px-2.5 py-1 bg-slate-100 dark:bg-slate-800 rounded">
-                  {pl.adjustmentType === 'percent_discount'
-                    ? `-${pl.adjustmentValue}%`
-                    : pl.adjustmentType === 'percent_markup'
-                      ? `+${pl.adjustmentValue}%`
-                      : 'Custom Overrides'}
-                </span>
-              </div>
-              <div className="text-xs text-slate-500">
-                {pl.validFrom || 'Always'} → {pl.validTo || 'No Expiry'} · {pl.itemOverrides?.length ?? 0} SKU overrides
-              </div>
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOverridePl(pl);
-                    setOverrideItemId(items[0]?._id || '');
-                    setOverrideCustomPrice(items[0]?.price || 10);
-                  }}
-                  className="text-xs font-medium text-accent hover:underline"
-                >
-                  Manage SKU Price Overrides
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiClient.delete(`/operations/price-lists/${pl._id}`);
-                    loadAll();
-                  }}
-                  className="text-xs text-red-600 hover:underline"
-                >
-                  Delete
-                </button>
-              </div>
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-slate-500">
+            <span className="tabular-nums">Page {plMeta.page} of {plMeta.totalPages} · {plMeta.total} price lists</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={plMeta.page <= 1} onClick={() => setPlPage((p) => p - 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"><ChevronLeft className="w-3.5 h-3.5" />Prev</button>
+              <button type="button" disabled={plMeta.page >= plMeta.totalPages} onClick={() => setPlPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40">Next<ChevronRight className="w-3.5 h-3.5" /></button>
             </div>
-          ))}
+          </div>
         </div>
       )}
 
       {/* TAB 7: TAX CATEGORIES */}
       {tab === 'taxes' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {taxCategories.map((tx) => (
-            <div key={tx._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2">
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-xs font-semibold text-accent">{tx.code}</span>
-                <span className="text-xs text-slate-500">{tx.taxType} · IRD {tx.irdTaxCode}</span>
+        <div className="space-y-4">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-60">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={taxSearch}
+                  onChange={(e) => { setTaxPage(1); setTaxSearch(e.target.value); }}
+                  placeholder="Search tax name, code, IRD code..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
               </div>
-              <h3 className="text-base font-semibold">{tx.name}</h3>
-              <div className="text-2xl font-mono font-semibold">{tx.rate}%</div>
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
-                <span className="text-slate-500">{tx.isInclusive ? 'Tax Inclusive' : 'Tax Exclusive'}{tx.isDefault ? ' · Default' : ''}</span>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await apiClient.delete(`/operations/tax-categories/${tx._id}`);
-                    loadAll();
-                  }}
-                  className="text-red-600 hover:underline"
-                >
-                  Delete
-                </button>
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg text-xs">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setTaxPage(1); setTaxStatusFilter(st); }}
+                    className={`px-2.5 py-1 rounded-md font-medium ${taxStatusFilter === st ? 'bg-white dark:bg-slate-900 shadow-xs' : 'text-slate-500'}`}
+                  >
+                    {st}
+                  </button>
+                ))}
               </div>
             </div>
-          ))}
+            <div className="flex items-center gap-2">
+              <select
+                value={taxSortBy}
+                onChange={(e) => { setTaxPage(1); setTaxSortBy(e.target.value); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="rate">Sort: Rate %</option>
+                <option value="name">Sort: Name</option>
+                <option value="code">Sort: Code</option>
+                <option value="taxType">Sort: Tax Type</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => { setTaxPage(1); setTaxSortOrder((o) => (o === 'asc' ? 'desc' : 'asc')); }}
+                className="p-1.5 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {taxSortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {pagedTaxes.map((tx) => (
+              <div key={tx._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono text-xs font-semibold text-accent">{tx.code}</span>
+                  <span className="text-xs text-slate-500">{tx.taxType} · IRD {tx.irdTaxCode}</span>
+                </div>
+                <h3 className="text-base font-semibold">{tx.name}</h3>
+                <div className="text-2xl font-mono font-semibold">{tx.rate}%</div>
+                <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+                  <span className="text-slate-500">{tx.isInclusive ? 'Tax Inclusive' : 'Tax Exclusive'}{tx.isDefault ? ' · Default' : ''}</span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await apiClient.delete(`/operations/tax-categories/${tx._id}`);
+                      loadAll();
+                    }}
+                    className="text-red-600 hover:underline"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-slate-500">
+            <span className="tabular-nums">Page {taxMeta.page} of {taxMeta.totalPages} · {taxMeta.total} tax categories</span>
+            <div className="flex items-center gap-2">
+              <button type="button" disabled={taxMeta.page <= 1} onClick={() => setTaxPage((p) => p - 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"><ChevronLeft className="w-3.5 h-3.5" />Prev</button>
+              <button type="button" disabled={taxMeta.page >= taxMeta.totalPages} onClick={() => setTaxPage((p) => p + 1)} className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40">Next<ChevronRight className="w-3.5 h-3.5" /></button>
+            </div>
+          </div>
         </div>
       )}
 
       {/* TAB 8: UNITS OF MEASUREMENT */}
       {tab === 'uoms' && (
         <DataTable
-          rows={uoms}
+          rows={pagedUoms}
           rowKey={(r) => r._id}
           loading={loading}
+          search={uomSearch}
+          onSearchChange={(val) => { setUomPage(1); setUomSearch(val); }}
+          searchPlaceholder="Search unit name, symbol, or dimension..."
+          filterOptions={['All', 'Weight', 'Volume', 'Count', 'Serving']}
+          activeFilter={uomCatFilter}
+          onFilterChange={(val) => { setUomPage(1); setUomCatFilter(val); }}
+          sortBy={uomSortBy}
+          sortOrder={uomSortOrder}
+          onSortChange={(field) => {
+            setUomPage(1);
+            if (uomSortBy === field) setUomSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+            else { setUomSortBy(field); setUomSortOrder('asc'); }
+          }}
+          meta={uomMeta}
+          onPageChange={setUomPage}
           columns={[
-            { key: 'name', label: 'Unit Name', render: (r) => <span className="font-medium">{r.name}</span> },
-            { key: 'symbol', label: 'Symbol', render: (r) => <span className="font-mono font-semibold text-accent">{r.symbol}</span> },
-            { key: 'category', label: 'Dimension', render: (r) => <span className="text-xs">{r.category}</span> },
-            { key: 'conversionFactor', label: 'Base Conversion', render: (r) => <span className="font-mono text-xs">1 {r.symbol} = {r.conversionFactor} {r.baseUnitSymbol}</span> },
+            { key: 'name', label: 'Unit Name', sortable: true, render: (r) => <span className="font-medium">{r.name}</span> },
+            { key: 'symbol', label: 'Symbol', sortable: true, render: (r) => <span className="font-mono font-semibold text-accent">{r.symbol}</span> },
+            { key: 'category', label: 'Dimension', sortable: true, render: (r) => <span className="text-xs">{r.category}</span> },
+            { key: 'conversionFactor', label: 'Base Conversion', sortable: true, render: (r) => <span className="font-mono text-xs">1 {r.symbol} = {r.conversionFactor} {r.baseUnitSymbol}</span> },
             {
               key: 'actions',
               label: 'Action',

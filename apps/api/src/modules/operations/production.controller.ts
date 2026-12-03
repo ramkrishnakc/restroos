@@ -99,8 +99,16 @@ export class ProductionController {
   // --- RECIPES (BILL OF MATERIALS) ---
   @Get('recipes')
   async listRecipes(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['name', 'recipeCode', 'department', 'createdAt'], 'name', 'asc');
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'recipeCode', 'outputItemName', 'department', 'yieldQty', 'prepTimeMinutes', 'isActive', 'createdAt'],
+      'name',
+      'asc',
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status === 'Active') filter.isActive = true;
+    else if (status === 'Inactive') filter.isActive = false;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [{ name: rx }, { recipeCode: rx }, { outputItemName: rx }, { department: rx }];
@@ -196,7 +204,10 @@ export class ProductionController {
   // --- PRODUCTION PLANS ---
   @Get('plans')
   async listPlans(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['planDate', 'planCode', 'title', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['planDate', 'planCode', 'title', 'shift', 'department', 'assignedLead', 'priority', 'status', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;

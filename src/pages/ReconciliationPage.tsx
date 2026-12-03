@@ -34,6 +34,8 @@ export function ReconciliationPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('shiftDate');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [modalOpen, setModalOpen] = useState(false);
 
   const [shiftDate, setShiftDate] = useState('2026-11-30');
@@ -46,7 +48,16 @@ export function ReconciliationPage() {
   const loadData = () => {
     setLoading(true);
     apiClient
-      .get('/finance/reconciliations', { params: { page, limit: 10, search: search || undefined, status: statusFilter !== 'All' ? statusFilter : undefined } })
+      .get('/finance/reconciliations', {
+        params: {
+          page,
+          limit: 10,
+          search: search || undefined,
+          status: statusFilter !== 'All' ? statusFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      })
       .then((res) => {
         setRows(res.data.items ?? []);
         setMeta(res.data.meta);
@@ -56,7 +67,17 @@ export function ReconciliationPage() {
 
   useEffect(() => {
     loadData();
-  }, [page, search, statusFilter, tenant?._id]);
+  }, [page, search, statusFilter, sortBy, sortOrder, tenant?._id]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
+  };
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -102,15 +123,18 @@ export function ReconciliationPage() {
         filterOptions={['All', 'Pending Review', 'Reconciled', 'Flagged']}
         activeFilter={statusFilter}
         onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortChange={handleSort}
         meta={meta}
         onPageChange={setPage}
         columns={[
-          { key: 'shiftDate', label: 'Shift Date', render: (r) => <span className="font-mono text-xs font-semibold">{r.shiftDate}</span> },
-          { key: 'branchName', label: 'Branch', render: (r) => <div><div className="font-medium">{r.branchName}</div><div className="text-xs text-slate-500">{r.notes || 'Standard shift closeout'}</div></div> },
-          { key: 'cash', label: 'Cash (Exp / Count)', align: 'right', render: (r) => <span className="font-mono text-xs">{format(r.expectedCash)} / {format(r.countedCash)}</span> },
-          { key: 'card', label: 'Card (Exp / Settled)', align: 'right', render: (r) => <span className="font-mono text-xs">{format(r.expectedCard)} / {format(r.settledCard)}</span> },
-          { key: 'variance', label: 'Variance', align: 'right', render: (r) => <span className={`font-mono font-semibold ${Math.abs(r.variance) > 25 ? 'text-red-600' : r.variance === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>{formatSigned(r.variance)}</span> },
-          { key: 'status', label: 'Status', render: (r) => <span className="text-xs font-medium">{r.status}</span> },
+          { key: 'shiftDate', label: 'Shift Date', sortable: true, render: (r) => <span className="font-mono text-xs font-semibold">{r.shiftDate}</span> },
+          { key: 'branchName', label: 'Branch', sortable: true, render: (r) => <div><div className="font-medium">{r.branchName}</div><div className="text-xs text-slate-500">{r.notes || 'Standard shift closeout'}</div></div> },
+          { key: 'expectedCash', label: 'Cash (Exp / Count)', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs">{format(r.expectedCash)} / {format(r.countedCash)}</span> },
+          { key: 'expectedCard', label: 'Card (Exp / Settled)', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs">{format(r.expectedCard)} / {format(r.settledCard)}</span> },
+          { key: 'variance', label: 'Variance', align: 'right', sortable: true, render: (r) => <span className={`font-mono font-semibold ${Math.abs(r.variance) > 25 ? 'text-red-600' : r.variance === 0 ? 'text-emerald-600' : 'text-amber-600'}`}>{formatSigned(r.variance)}</span> },
+          { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },
           {
             key: 'actions',
             label: 'Sign-off',

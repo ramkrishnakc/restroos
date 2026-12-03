@@ -27,6 +27,8 @@ export function FilesPage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [folderFilter, setFolderFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [folder, setFolder] = useState('Invoices & Menus');
@@ -37,7 +39,14 @@ export function FilesPage() {
     setLoading(true);
     apiClient
       .get('/supply/files', {
-        params: { page, limit: 10, search: search || undefined, category: folderFilter !== 'All' ? folderFilter : undefined },
+        params: {
+          page,
+          limit: 10,
+          search: search || undefined,
+          category: folderFilter !== 'All' ? folderFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
       })
       .then((res) => {
         setRows(res.data.items ?? []);
@@ -48,7 +57,17 @@ export function FilesPage() {
 
   useEffect(() => {
     loadFiles();
-  }, [page, search, folderFilter, tenant?._id]);
+  }, [page, search, folderFilter, sortBy, sortOrder, tenant?._id]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
+  };
 
   const handleUpload = async (e: FormEvent) => {
     e.preventDefault();
@@ -108,8 +127,8 @@ export function FilesPage() {
         <div>
           <label className="block text-xs font-medium mb-1.5">Folder</label>
           <select value={folder} onChange={(e) => setFolder(e.target.value)} className="px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-            <option value="Invoices & Menus">Invoices & Menus</option>
-            <option value="Compliance & Permits">Compliance & Permits</option>
+            <option value="Invoices & Menus">Invoices &amp; Menus</option>
+            <option value="Compliance & Permits">Compliance &amp; Permits</option>
             <option value="Product Media">Product Media</option>
           </select>
         </div>
@@ -139,16 +158,19 @@ export function FilesPage() {
         filterOptions={['All', 'Invoices & Menus', 'Compliance & Permits', 'Product Media']}
         activeFilter={folderFilter}
         onFilterChange={(v) => { setFolderFilter(v); setPage(1); }}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortChange={handleSort}
         meta={meta}
         onPageChange={setPage}
         emptyTitle="No uploaded documents yet"
         emptySubtitle="Choose a menu PDF, invoice, or photo above to store it on the server."
         columns={[
-          { key: 'originalName', label: 'File Name', render: (r) => <div><div className="font-medium">{r.originalName}</div><div className="text-xs text-slate-500">{r.mimeType}</div></div> },
-          { key: 'folder', label: 'Folder', render: (r) => <span className="text-xs">{r.folder}</span> },
-          { key: 'storageProvider', label: 'Storage', render: (r) => <span className="font-mono text-xs">{r.storageProvider}</span> },
-          { key: 'sizeBytes', label: 'Size', align: 'right', render: (r) => <span className="font-mono text-xs">{Math.max(1, Math.round(r.sizeBytes / 1024))} KB</span> },
-          { key: 'uploadedBy', label: 'Uploaded By', render: (r) => <span className="text-xs">{r.uploadedBy}</span> },
+          { key: 'originalName', label: 'File Name', sortable: true, render: (r) => <div><div className="font-medium">{r.originalName}</div><div className="text-xs text-slate-500">{r.mimeType}</div></div> },
+          { key: 'folder', label: 'Folder', sortable: true, render: (r) => <span className="text-xs">{r.folder}</span> },
+          { key: 'storageProvider', label: 'Storage', sortable: true, render: (r) => <span className="font-mono text-xs">{r.storageProvider}</span> },
+          { key: 'sizeBytes', label: 'Size', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs">{Math.max(1, Math.round(r.sizeBytes / 1024))} KB</span> },
+          { key: 'uploadedBy', label: 'Uploaded By', sortable: true, render: (r) => <span className="text-xs">{r.uploadedBy}</span> },
           {
             key: 'actions',
             label: 'Actions',

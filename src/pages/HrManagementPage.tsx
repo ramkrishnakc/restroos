@@ -4,12 +4,15 @@ import {
   BookMarked,
   Building2,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Edit3,
   Eye,
   FileCheck2,
   HeartHandshake,
   LayoutDashboard,
   Plus,
+  Search,
   Star,
   Target,
   Trash2,
@@ -17,7 +20,7 @@ import {
   UserCircle2,
   Users,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { DataTable } from '../components/ui/DataTable';
 import { ImageUploadField } from '../components/ui/ImageUploadField';
@@ -194,6 +197,8 @@ export function HrManagementPage() {
   const [employees, setEmployees] = useState<EmployeeRecord[]>([]);
   const [empSearch, setEmpSearch] = useState('');
   const [empStatusFilter, setEmpStatusFilter] = useState('All');
+  const [empSort, setEmpSort] = useState('fullName:asc');
+  const [empPage, setEmpPage] = useState(1);
   const [salaryStructures, setSalaryStructures] = useState<Array<{ _id: string; name: string }>>([]);
 
   // Employee 360 Profile
@@ -203,6 +208,13 @@ export function HrManagementPage() {
 
   // Benefits
   const [benefits, setBenefits] = useState<HrBenefitRow[]>([]);
+  const [benefitsMeta, setBenefitsMeta] = useState<PaginationMeta>();
+  const [benefitsLoading, setBenefitsLoading] = useState(false);
+  const [benefitsPage, setBenefitsPage] = useState(1);
+  const [benefitsSearch, setBenefitsSearch] = useState('');
+  const [benefitsCatFilter, setBenefitsCatFilter] = useState('All');
+  const [benefitsStatusFilter, setBenefitsStatusFilter] = useState('All');
+  const [benefitsSort, setBenefitsSort] = useState('name:asc');
   const [benefitModalOpen, setBenefitModalOpen] = useState(false);
   const [editingBenefit, setEditingBenefit] = useState<HrBenefitRow | null>(null);
   const [benName, setBenName] = useState('');
@@ -225,6 +237,8 @@ export function HrManagementPage() {
   const [goalsPage, setGoalsPage] = useState(1);
   const [goalsSearch, setGoalsSearch] = useState('');
   const [goalsStatus, setGoalsStatus] = useState('All');
+  const [goalsSortBy, setGoalsSortBy] = useState('dueDate');
+  const [goalsSortOrder, setGoalsSortOrder] = useState<'asc' | 'desc'>('asc');
   const [goalModalOpen, setGoalModalOpen] = useState(false);
   const [gEmpId, setGEmpId] = useState('');
   const [gTitle, setGTitle] = useState('');
@@ -244,6 +258,8 @@ export function HrManagementPage() {
   const [reviewsPage, setReviewsPage] = useState(1);
   const [reviewsSearch, setReviewsSearch] = useState('');
   const [reviewsStatus, setReviewsStatus] = useState('All');
+  const [reviewsSortBy, setReviewsSortBy] = useState('reviewedAt');
+  const [reviewsSortOrder, setReviewsSortOrder] = useState<'asc' | 'desc'>('desc');
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [reviewDetail, setReviewDetail] = useState<HrReviewRow | null>(null);
   const [rEmpId, setREmpId] = useState('');
@@ -258,6 +274,13 @@ export function HrManagementPage() {
 
   // Policies
   const [policies, setPolicies] = useState<HrPolicyRow[]>([]);
+  const [policiesMeta, setPoliciesMeta] = useState<PaginationMeta>();
+  const [policiesLoading, setPoliciesLoading] = useState(false);
+  const [policiesPage, setPoliciesPage] = useState(1);
+  const [policiesSearch, setPoliciesSearch] = useState('');
+  const [policiesCatFilter, setPoliciesCatFilter] = useState('All');
+  const [policiesStatusFilter, setPoliciesStatusFilter] = useState('All');
+  const [policiesSort, setPoliciesSort] = useState('createdAt:desc');
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
   const [editingPolicy, setEditingPolicy] = useState<HrPolicyRow | null>(null);
   const [viewPolicy, setViewPolicy] = useState<HrPolicyRow | null>(null);
@@ -301,7 +324,7 @@ export function HrManagementPage() {
     const [dRes, eRes, sRes] = await Promise.all([
       apiClient.get('/organization/hr/dashboard'),
       apiClient.get('/organization/employees', { params: { limit: 100, branchId: activeBranchId || undefined } }),
-      apiClient.get('/organization/payroll/salary-structures'),
+      apiClient.get('/organization/payroll/salary-structures', { params: { limit: 100 } }),
     ]);
     setDashboard(dRes.data);
     const empItems: EmployeeRecord[] = eRes.data?.items ?? [];
@@ -327,15 +350,39 @@ export function HrManagementPage() {
   };
 
   const loadBenefits = async () => {
-    const res = await apiClient.get('/organization/hr/benefits');
-    setBenefits(res.data?.items ?? []);
+    const [sortBy, sortOrder] = benefitsSort.split(':');
+    setBenefitsLoading(true);
+    try {
+      const res = await apiClient.get('/organization/hr/benefits', {
+        params: {
+          page: benefitsPage,
+          limit: 9,
+          search: benefitsSearch || undefined,
+          category: benefitsCatFilter !== 'All' ? benefitsCatFilter : undefined,
+          status: benefitsStatusFilter !== 'All' ? benefitsStatusFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      });
+      setBenefits(res.data?.items ?? []);
+      setBenefitsMeta(res.data?.meta);
+    } finally {
+      setBenefitsLoading(false);
+    }
   };
 
   const loadGoals = async () => {
     setGoalsLoading(true);
     try {
       const res = await apiClient.get('/organization/hr/goals', {
-        params: { page: goalsPage, limit: 10, status: goalsStatus !== 'All' ? goalsStatus : undefined, search: goalsSearch || undefined },
+        params: {
+          page: goalsPage,
+          limit: 10,
+          status: goalsStatus !== 'All' ? goalsStatus : undefined,
+          search: goalsSearch || undefined,
+          sortBy: goalsSortBy,
+          sortOrder: goalsSortOrder,
+        },
       });
       setGoals(res.data?.items ?? []);
       setGoalsMeta(res.data?.meta);
@@ -348,7 +395,14 @@ export function HrManagementPage() {
     setReviewsLoading(true);
     try {
       const res = await apiClient.get('/organization/hr/reviews', {
-        params: { page: reviewsPage, limit: 10, status: reviewsStatus !== 'All' ? reviewsStatus : undefined, search: reviewsSearch || undefined },
+        params: {
+          page: reviewsPage,
+          limit: 10,
+          status: reviewsStatus !== 'All' ? reviewsStatus : undefined,
+          search: reviewsSearch || undefined,
+          sortBy: reviewsSortBy,
+          sortOrder: reviewsSortOrder,
+        },
       });
       setReviews(res.data?.items ?? []);
       setReviewsMeta(res.data?.meta);
@@ -358,8 +412,25 @@ export function HrManagementPage() {
   };
 
   const loadPolicies = async () => {
-    const res = await apiClient.get('/organization/hr/policies');
-    setPolicies(res.data?.items ?? []);
+    const [sortBy, sortOrder] = policiesSort.split(':');
+    setPoliciesLoading(true);
+    try {
+      const res = await apiClient.get('/organization/hr/policies', {
+        params: {
+          page: policiesPage,
+          limit: 8,
+          search: policiesSearch || undefined,
+          category: policiesCatFilter !== 'All' ? policiesCatFilter : undefined,
+          status: policiesStatusFilter !== 'All' ? policiesStatusFilter : undefined,
+          sortBy,
+          sortOrder,
+        },
+      });
+      setPolicies(res.data?.items ?? []);
+      setPoliciesMeta(res.data?.meta);
+    } finally {
+      setPoliciesLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -368,17 +439,23 @@ export function HrManagementPage() {
 
   useEffect(() => {
     if (activeTab === 'profile' && selectedEmpId) void loadProfile360(selectedEmpId);
-    if (activeTab === 'benefits') void loadBenefits();
-    if (activeTab === 'policies') void loadPolicies();
   }, [activeTab, selectedEmpId, tenant?._id]);
 
   useEffect(() => {
+    if (activeTab === 'benefits') void loadBenefits();
+  }, [activeTab, benefitsPage, benefitsSearch, benefitsCatFilter, benefitsStatusFilter, benefitsSort, tenant?._id]);
+
+  useEffect(() => {
+    if (activeTab === 'policies') void loadPolicies();
+  }, [activeTab, policiesPage, policiesSearch, policiesCatFilter, policiesStatusFilter, policiesSort, tenant?._id]);
+
+  useEffect(() => {
     if (activeTab === 'goals') void loadGoals();
-  }, [activeTab, goalsPage, goalsStatus, goalsSearch, tenant?._id]);
+  }, [activeTab, goalsPage, goalsStatus, goalsSearch, goalsSortBy, goalsSortOrder, tenant?._id]);
 
   useEffect(() => {
     if (activeTab === 'performance') void loadReviews();
-  }, [activeTab, reviewsPage, reviewsStatus, reviewsSearch, tenant?._id]);
+  }, [activeTab, reviewsPage, reviewsStatus, reviewsSearch, reviewsSortBy, reviewsSortOrder, tenant?._id]);
 
   const switchTab = (tab: HrTab, empId?: string) => {
     setActiveTab(tab);
@@ -671,19 +748,54 @@ export function HrManagementPage() {
     }
   };
 
-  const filteredEmployees = employees.filter((emp) => {
-    if (empStatusFilter !== 'All' && emp.status !== empStatusFilter) return false;
-    if (empSearch) {
-      const q = empSearch.toLowerCase();
-      return (
-        emp.fullName.toLowerCase().includes(q) ||
-        emp.employeeCode.toLowerCase().includes(q) ||
-        emp.departmentName.toLowerCase().includes(q) ||
-        emp.designationTitle.toLowerCase().includes(q)
-      );
+  const filteredEmployees = useMemo(() => {
+    const filtered = employees.filter((emp) => {
+      if (empStatusFilter !== 'All' && emp.status !== empStatusFilter) return false;
+      if (empSearch) {
+        const q = empSearch.toLowerCase();
+        return (
+          emp.fullName.toLowerCase().includes(q) ||
+          emp.employeeCode.toLowerCase().includes(q) ||
+          emp.departmentName.toLowerCase().includes(q) ||
+          emp.designationTitle.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+    const [field, dir] = empSort.split(':');
+    const mul = dir === 'desc' ? -1 : 1;
+    return [...filtered].sort((a, b) => {
+      if (field === 'baseMonthlySalary') return (a.baseMonthlySalary - b.baseMonthlySalary) * mul;
+      const av = String((a as unknown as Record<string, unknown>)[field] ?? '').toLowerCase();
+      const bv = String((b as unknown as Record<string, unknown>)[field] ?? '').toLowerCase();
+      return av.localeCompare(bv) * mul;
+    });
+  }, [employees, empStatusFilter, empSearch, empSort]);
+
+  const EMP_PAGE_SIZE = 9;
+  const empTotalPages = Math.max(1, Math.ceil(filteredEmployees.length / EMP_PAGE_SIZE));
+  const safeEmpPage = Math.min(empPage, empTotalPages);
+  const pagedEmployees = filteredEmployees.slice((safeEmpPage - 1) * EMP_PAGE_SIZE, safeEmpPage * EMP_PAGE_SIZE);
+
+  const handleGoalsSort = (field: string) => {
+    if (goalsSortBy === field) {
+      setGoalsSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setGoalsSortBy(field);
+      setGoalsSortOrder(field === 'dueDate' ? 'asc' : 'desc');
     }
-    return true;
-  });
+    setGoalsPage(1);
+  };
+
+  const handleReviewsSort = (field: string) => {
+    if (reviewsSortBy === field) {
+      setReviewsSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setReviewsSortBy(field);
+      setReviewsSortOrder(field === 'employeeName' ? 'asc' : 'desc');
+    }
+    setReviewsPage(1);
+  };
 
   const statusPill = (status: string) => {
     const styles: Record<string, string> = {
@@ -862,34 +974,50 @@ export function HrManagementPage() {
       {/* TAB 2: EMPLOYEE PAGES */}
       {activeTab === 'employees' && (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <input
-              type="text"
-              value={empSearch}
-              onChange={(e) => setEmpSearch(e.target.value)}
-              placeholder="Search employee name, code, designation, or department..."
-              className="w-full sm:w-80 px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
-            />
-            <div className="flex gap-1.5">
-              {['All', 'Active', 'On Leave'].map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setEmpStatusFilter(st)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border ${
-                    empStatusFilter === st
-                      ? 'bg-accent-soft text-accent border-transparent'
-                      : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  {st}
-                </button>
-              ))}
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-72">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={empSearch}
+                  onChange={(e) => { setEmpSearch(e.target.value); setEmpPage(1); }}
+                  placeholder="Search name, code, designation, department..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {['All', 'Active', 'On Leave'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setEmpStatusFilter(st); setEmpPage(1); }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      empStatusFilter === st
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
             </div>
+            <select
+              value={empSort}
+              onChange={(e) => { setEmpSort(e.target.value); setEmpPage(1); }}
+              className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            >
+              <option value="fullName:asc">Sort: Name (A–Z)</option>
+              <option value="fullName:desc">Sort: Name (Z–A)</option>
+              <option value="employeeCode:asc">Sort: Employee Code</option>
+              <option value="departmentName:asc">Sort: Department</option>
+              <option value="baseMonthlySalary:desc">Sort: Highest Salary</option>
+            </select>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredEmployees.map((emp) => (
+            {pagedEmployees.map((emp) => (
               <div key={emp._id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
@@ -934,6 +1062,38 @@ export function HrManagementPage() {
                 </div>
               </div>
             ))}
+          </div>
+
+          {filteredEmployees.length === 0 && (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              No employees match your current search or filter.
+            </div>
+          )}
+
+          <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+            <span className="tabular-nums">
+              Showing page <strong className="text-slate-900 dark:text-slate-100">{safeEmpPage}</strong> of{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{empTotalPages}</strong> ·{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{filteredEmployees.length}</strong> staff
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={safeEmpPage <= 1}
+                onClick={() => setEmpPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+              </button>
+              <button
+                type="button"
+                disabled={safeEmpPage >= empTotalPages}
+                onClick={() => setEmpPage((p) => Math.min(empTotalPages, p + 1))}
+                className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -1096,8 +1256,58 @@ export function HrManagementPage() {
       {/* TAB 4: BENEFITS */}
       {activeTab === 'benefits' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="text-xs text-slate-500">Administer employer-sponsored health, meal, insurance, and retirement benefits.</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={benefitsSearch}
+                  onChange={(e) => { setBenefitsSearch(e.target.value); setBenefitsPage(1); }}
+                  placeholder="Search plan, code, or provider..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <select
+                value={benefitsCatFilter}
+                onChange={(e) => { setBenefitsCatFilter(e.target.value); setBenefitsPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="All">All Categories</option>
+                <option value="Health & Medical">Health & Medical</option>
+                <option value="Meal & Hospitality">Meal & Hospitality</option>
+                <option value="Retirement & PF">Retirement & PF</option>
+                <option value="Transport & Housing">Transport & Housing</option>
+                <option value="Insurance">Insurance</option>
+                <option value="Wellness">Wellness</option>
+              </select>
+              <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {['All', 'Active', 'Inactive'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setBenefitsStatusFilter(st); setBenefitsPage(1); }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      benefitsStatusFilter === st
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={benefitsSort}
+                onChange={(e) => { setBenefitsSort(e.target.value); setBenefitsPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="name:asc">Sort: Name (A–Z)</option>
+                <option value="name:desc">Sort: Name (Z–A)</option>
+                <option value="employerContribution:desc">Sort: Employer Share (High)</option>
+                <option value="createdAt:desc">Sort: Newest</option>
+              </select>
+            </div>
             {canWrite && (
               <button
                 type="button"
@@ -1109,61 +1319,85 @@ export function HrManagementPage() {
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {benefits.map((b) => (
-              <div key={b._id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="font-mono text-[11px] text-slate-400">{b.code} · {b.category}</div>
-                    <h3 className="text-sm font-semibold">{b.name}</h3>
-                    <div className="text-xs text-slate-500">{b.provider || 'Internal Plan'} · {b.eligibility}</div>
+          {benefitsLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              Loading benefit plans...
+            </div>
+          ) : benefits.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              No benefit plans match your filters.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {benefits.map((b) => (
+                <div key={b._id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-[11px] text-slate-400">{b.code} · {b.category}</div>
+                      <h3 className="text-sm font-semibold">{b.name}</h3>
+                      <div className="text-xs text-slate-500">{b.provider || 'Internal Plan'} · {b.eligibility}</div>
+                    </div>
+                    <span className="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 rounded">
+                      {b.enrolledEmployeeIds?.length ?? 0} enrolled
+                    </span>
                   </div>
-                  <span className="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 rounded">
-                    {b.enrolledEmployeeIds?.length ?? 0} enrolled
-                  </span>
-                </div>
-                {b.description && <p className="text-xs text-slate-500">{b.description}</p>}
-                <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
-                  <div><span className="text-slate-400 block text-[10px]">Employer Share</span><span className="font-mono font-semibold">{formatMoney(b.employerContribution)}/{b.frequency}</span></div>
-                  <div><span className="text-slate-400 block text-[10px]">Employee Share</span><span className="font-mono font-semibold">{formatMoney(b.employeeContribution)}/{b.frequency}</span></div>
-                </div>
-                {canWrite && (
-                  <div className="flex items-center justify-between pt-1">
-                    <button
-                      type="button"
-                      onClick={() => { setEnrollBenefit(b); setEnrollEmpIds(b.enrolledEmployeeIds || []); }}
-                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-accent-soft text-accent rounded-lg"
-                    >
-                      <UserCheck className="w-3.5 h-3.5" />
-                      <span>Manage Enrollment</span>
-                    </button>
-                    <button type="button" onClick={() => openBenefitModal(b)} className="text-xs text-slate-500 hover:underline">
-                      Edit
-                    </button>
+                  {b.description && <p className="text-xs text-slate-500">{b.description}</p>}
+                  <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
+                    <div><span className="text-slate-400 block text-[10px]">Employer Share</span><span className="font-mono font-semibold">{formatMoney(b.employerContribution)}/{b.frequency}</span></div>
+                    <div><span className="text-slate-400 block text-[10px]">Employee Share</span><span className="font-mono font-semibold">{formatMoney(b.employeeContribution)}/{b.frequency}</span></div>
                   </div>
-                )}
+                  {canWrite && (
+                    <div className="flex items-center justify-between pt-1">
+                      <button
+                        type="button"
+                        onClick={() => { setEnrollBenefit(b); setEnrollEmpIds(b.enrolledEmployeeIds || []); }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-accent-soft text-accent rounded-lg"
+                      >
+                        <UserCheck className="w-3.5 h-3.5" />
+                        <span>Manage Enrollment</span>
+                      </button>
+                      <button type="button" onClick={() => openBenefitModal(b)} className="text-xs text-slate-500 hover:underline">
+                        Edit
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+          {benefitsMeta && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{benefitsMeta.page}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{benefitsMeta.totalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{benefitsMeta.total}</strong> total plans
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={benefitsMeta.page <= 1}
+                  onClick={() => setBenefitsPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={benefitsMeta.page >= benefitsMeta.totalPages}
+                  onClick={() => setBenefitsPage((p) => p + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                </button>
               </div>
-            ))}
-          </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* TAB 5: GOALS */}
       {activeTab === 'goals' && (
         <div className="space-y-4">
-          <div className="flex justify-end">
-            {canWrite && (
-              <button
-                type="button"
-                onClick={() => setGoalModalOpen(true)}
-                className="btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Assign Goal / OKR</span>
-              </button>
-            )}
-          </div>
-
           <DataTable
             rows={goals}
             rowKey={(r) => r._id}
@@ -1174,12 +1408,28 @@ export function HrManagementPage() {
             filterOptions={['All', 'On Track', 'At Risk', 'Completed']}
             activeFilter={goalsStatus}
             onFilterChange={(v) => { setGoalsStatus(v); setGoalsPage(1); }}
+            sortBy={goalsSortBy}
+            sortOrder={goalsSortOrder}
+            onSortChange={handleGoalsSort}
             meta={goalsMeta}
             onPageChange={setGoalsPage}
+            toolbarExtra={
+              canWrite ? (
+                <button
+                  type="button"
+                  onClick={() => setGoalModalOpen(true)}
+                  className="btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Assign Goal / OKR</span>
+                </button>
+              ) : undefined
+            }
             columns={[
               {
                 key: 'title',
                 label: 'Objective / Key Result',
+                sortable: true,
                 render: (g) => (
                   <div>
                     <div className="text-xs font-semibold">{g.title}</div>
@@ -1190,6 +1440,7 @@ export function HrManagementPage() {
               {
                 key: 'employeeName',
                 label: 'Owner',
+                sortable: true,
                 render: (g) => (
                   <div>
                     <div className="text-xs font-medium">{g.employeeName}</div>
@@ -1200,6 +1451,7 @@ export function HrManagementPage() {
               {
                 key: 'progressPct',
                 label: 'Progress',
+                sortable: true,
                 render: (g) => (
                   <div className="w-36 space-y-1">
                     <div className="flex justify-between text-[11px] font-mono">
@@ -1212,8 +1464,8 @@ export function HrManagementPage() {
                   </div>
                 ),
               },
-              { key: 'dueDate', label: 'Due Date', render: (g) => <span className="font-mono text-xs">{g.dueDate}</span> },
-              { key: 'status', label: 'Status', render: (g) => statusPill(g.status) },
+              { key: 'dueDate', label: 'Due Date', sortable: true, render: (g) => <span className="font-mono text-xs">{g.dueDate}</span> },
+              { key: 'status', label: 'Status', sortable: true, render: (g) => statusPill(g.status) },
               {
                 key: 'actions',
                 label: 'Actions',
@@ -1245,19 +1497,6 @@ export function HrManagementPage() {
       {/* TAB 6: PERFORMANCE REVIEWS */}
       {activeTab === 'performance' && (
         <div className="space-y-4">
-          <div className="flex justify-end">
-            {canWrite && (
-              <button
-                type="button"
-                onClick={() => setReviewModalOpen(true)}
-                className="btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>Log Performance Review</span>
-              </button>
-            )}
-          </div>
-
           <DataTable
             rows={reviews}
             rowKey={(r) => r._id}
@@ -1268,12 +1507,28 @@ export function HrManagementPage() {
             filterOptions={['All', 'Draft', 'Submitted', 'Acknowledged']}
             activeFilter={reviewsStatus}
             onFilterChange={(v) => { setReviewsStatus(v); setReviewsPage(1); }}
+            sortBy={reviewsSortBy}
+            sortOrder={reviewsSortOrder}
+            onSortChange={handleReviewsSort}
             meta={reviewsMeta}
             onPageChange={setReviewsPage}
+            toolbarExtra={
+              canWrite ? (
+                <button
+                  type="button"
+                  onClick={() => setReviewModalOpen(true)}
+                  className="btn-accent inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Log Performance Review</span>
+                </button>
+              ) : undefined
+            }
             columns={[
               {
                 key: 'employeeName',
                 label: 'Employee',
+                sortable: true,
                 render: (r) => (
                   <div>
                     <div className="text-xs font-medium">{r.employeeName}</div>
@@ -1284,6 +1539,7 @@ export function HrManagementPage() {
               {
                 key: 'reviewPeriod',
                 label: 'Cycle',
+                sortable: true,
                 render: (r) => (
                   <div>
                     <div className="text-xs font-medium">{r.reviewPeriod}</div>
@@ -1294,6 +1550,7 @@ export function HrManagementPage() {
               {
                 key: 'rating',
                 label: 'Rating & KPI',
+                sortable: true,
                 render: (r) => (
                   <div className="flex items-center gap-2 text-xs">
                     <span className="inline-flex items-center gap-1 font-mono font-semibold text-amber-600">
@@ -1304,8 +1561,8 @@ export function HrManagementPage() {
                   </div>
                 ),
               },
-              { key: 'recommendation', label: 'Recommendation', render: (r) => <span className="text-xs font-medium">{r.recommendation}</span> },
-              { key: 'status', label: 'Status', render: (r) => statusPill(r.status) },
+              { key: 'recommendation', label: 'Recommendation', sortable: true, render: (r) => <span className="text-xs font-medium">{r.recommendation}</span> },
+              { key: 'status', label: 'Status', sortable: true, render: (r) => statusPill(r.status) },
               {
                 key: 'actions',
                 label: 'Actions',
@@ -1332,8 +1589,58 @@ export function HrManagementPage() {
       {/* TAB 7: POLICIES */}
       {activeTab === 'policies' && (
         <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="text-xs text-slate-500">Publish workplace SOPs, hygiene rules, and compliance handbooks with employee sign-off tracking.</div>
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div className="relative w-full sm:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={policiesSearch}
+                  onChange={(e) => { setPoliciesSearch(e.target.value); setPoliciesPage(1); }}
+                  placeholder="Search policy title, code, or summary..."
+                  className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <select
+                value={policiesCatFilter}
+                onChange={(e) => { setPoliciesCatFilter(e.target.value); setPoliciesPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="All">All Categories</option>
+                <option value="Code of Conduct">Code of Conduct</option>
+                <option value="Food Safety & Hygiene">Food Safety & Hygiene</option>
+                <option value="Attendance & Leave">Attendance & Leave</option>
+                <option value="Compensation & Tips">Compensation & Tips</option>
+                <option value="Uniform & Grooming">Uniform & Grooming</option>
+                <option value="Data Privacy">Data Privacy</option>
+              </select>
+              <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                {['All', 'Active', 'Draft', 'Archived'].map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => { setPoliciesStatusFilter(st); setPoliciesPage(1); }}
+                    className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
+                      policiesStatusFilter === st
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={policiesSort}
+                onChange={(e) => { setPoliciesSort(e.target.value); setPoliciesPage(1); }}
+                className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="createdAt:desc">Sort: Newest</option>
+                <option value="effectiveDate:desc">Sort: Effective Date</option>
+                <option value="title:asc">Sort: Title (A–Z)</option>
+                <option value="policyCode:asc">Sort: Code</option>
+              </select>
+            </div>
             {canWrite && (
               <button
                 type="button"
@@ -1345,49 +1652,86 @@ export function HrManagementPage() {
               </button>
             )}
           </div>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {policies.map((p) => {
-              const ackCount = p.acknowledgedByEmployeeIds?.length ?? 0;
-              const pct = employees.length > 0 ? Math.min(100, Math.round((ackCount / employees.length) * 100)) : 0;
-              return (
-                <div key={p._id} className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-mono text-[11px] text-slate-400">{p.policyCode} · v{p.version} · {p.category}</div>
-                      <h3 className="text-sm font-semibold">{p.title}</h3>
-                      <div className="text-[11px] text-slate-500">Effective {p.effectiveDate} {p.mandatoryAck ? '· Mandatory Sign-Off' : ''}</div>
+          {policiesLoading ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              Loading HR policies...
+            </div>
+          ) : policies.length === 0 ? (
+            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+              No HR policies match your filters.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {policies.map((p) => {
+                const ackCount = p.acknowledgedByEmployeeIds?.length ?? 0;
+                const pct = employees.length > 0 ? Math.min(100, Math.round((ackCount / employees.length) * 100)) : 0;
+                return (
+                  <div key={p._id} className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="font-mono text-[11px] text-slate-400">{p.policyCode} · v{p.version} · {p.category}</div>
+                        <h3 className="text-sm font-semibold">{p.title}</h3>
+                        <div className="text-[11px] text-slate-500">Effective {p.effectiveDate} {p.mandatoryAck ? '· Mandatory Sign-Off' : ''}</div>
+                      </div>
+                      {statusPill(p.status)}
                     </div>
-                    {statusPill(p.status)}
-                  </div>
-                  {p.summary && <p className="text-xs text-slate-500">{p.summary}</p>}
-                  <div className="space-y-1">
-                    <div className="flex justify-between text-[11px]">
-                      <span className="text-slate-500">Employee Acknowledgment</span>
-                      <span className="font-mono font-semibold">{ackCount} / {employees.length} ({pct}%)</span>
+                    {p.summary && <p className="text-xs text-slate-500">{p.summary}</p>}
+                    <div className="space-y-1">
+                      <div className="flex justify-between text-[11px]">
+                        <span className="text-slate-500">Employee Acknowledgment</span>
+                        <span className="font-mono font-semibold">{ackCount} / {employees.length} ({pct}%)</span>
+                      </div>
+                      <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                        <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${pct}%` }} />
+                      </div>
                     </div>
-                    <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${pct}%` }} />
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setViewPolicy(p)}
-                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-accent-soft text-accent rounded-lg"
-                    >
-                      <FileCheck2 className="w-3.5 h-3.5" />
-                      <span>Read & Acknowledge</span>
-                    </button>
-                    {canWrite && (
-                      <button type="button" onClick={() => openPolicyModal(p)} className="text-xs text-slate-500 hover:underline">
-                        Edit Policy
+                    <div className="flex items-center justify-between pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setViewPolicy(p)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-accent-soft text-accent rounded-lg"
+                      >
+                        <FileCheck2 className="w-3.5 h-3.5" />
+                        <span>Read & Acknowledge</span>
                       </button>
-                    )}
+                      {canWrite && (
+                        <button type="button" onClick={() => openPolicyModal(p)} className="text-xs text-slate-500 hover:underline">
+                          Edit Policy
+                        </button>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
+          {policiesMeta && (
+            <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
+              <span className="tabular-nums">
+                Showing page <strong className="text-slate-900 dark:text-slate-100">{policiesMeta.page}</strong> of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{policiesMeta.totalPages}</strong> ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{policiesMeta.total}</strong> total policies
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={policiesMeta.page <= 1}
+                  onClick={() => setPoliciesPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={policiesMeta.page >= policiesMeta.totalPages}
+                  onClick={() => setPoliciesPage((p) => p + 1)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
+                >
+                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

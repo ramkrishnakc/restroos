@@ -43,6 +43,8 @@ export function FinancePage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [printOrderId, setPrintOrderId] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -55,7 +57,16 @@ export function FinancePage() {
     setLoading(true);
     if (tab === 'payments') {
       apiClient
-        .get('/finance/payments', { params: { page, limit: 10, search: search || undefined, status: statusFilter !== 'All' ? statusFilter : undefined } })
+        .get('/finance/payments', {
+          params: {
+            page,
+            limit: 10,
+            search: search || undefined,
+            status: statusFilter !== 'All' ? statusFilter : undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
         .then((res) => {
           setPayments(res.data.items ?? []);
           setPayMeta(res.data.meta);
@@ -63,7 +74,16 @@ export function FinancePage() {
         .finally(() => setLoading(false));
     } else {
       apiClient
-        .get('/finance/accounts', { params: { page, limit: 15, search: search || undefined, category: statusFilter !== 'All' ? statusFilter : undefined } })
+        .get('/finance/accounts', {
+          params: {
+            page,
+            limit: 15,
+            search: search || undefined,
+            category: statusFilter !== 'All' ? statusFilter : undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
         .then((res) => {
           setAccounts(res.data.items ?? []);
           setAccMeta(res.data.meta);
@@ -74,7 +94,17 @@ export function FinancePage() {
 
   useEffect(() => {
     loadData();
-  }, [tab, page, search, statusFilter, tenant?._id]);
+  }, [tab, page, search, statusFilter, sortBy, sortOrder, tenant?._id]);
+
+  const handleSort = (field: string) => {
+    if (sortBy === field) {
+      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortBy(field);
+      setSortOrder('asc');
+    }
+    setPage(1);
+  };
 
   const handleRefund = async (id: string) => {
     await apiClient.patch(`/finance/payments/${id}/refund`);
@@ -114,10 +144,10 @@ export function FinancePage() {
       />
 
       <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-        <button type="button" onClick={() => { setTab('payments'); setStatusFilter('All'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'payments' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+        <button type="button" onClick={() => { setTab('payments'); setStatusFilter('All'); setPage(1); setSortBy('createdAt'); setSortOrder('desc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'payments' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
           Payment Transactions
         </button>
-        <button type="button" onClick={() => { setTab('accounts'); setStatusFilter('All'); setPage(1); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'accounts' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+        <button type="button" onClick={() => { setTab('accounts'); setStatusFilter('All'); setPage(1); setSortBy('code'); setSortOrder('asc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'accounts' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
           Chart of Accounts
         </button>
       </div>
@@ -133,15 +163,18 @@ export function FinancePage() {
           filterOptions={['All', 'Captured', 'Pending', 'Refunded']}
           activeFilter={statusFilter}
           onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={payMeta}
           onPageChange={setPage}
           columns={[
-            { key: 'referenceNumber', label: 'Reference', render: (r) => <span className="font-mono font-medium">{r.referenceNumber}</span> },
-            { key: 'orderNumber', label: 'Order', render: (r) => <span className="font-mono text-xs">{r.orderNumber || '—'}</span> },
-            { key: 'method', label: 'Method & Gateway', render: (r) => <div><div>{r.method}</div><div className="text-xs text-slate-500">{r.gateway}</div></div> },
-            { key: 'tipAmount', label: 'Tip', align: 'right', render: (r) => <span className="font-mono text-xs">{format(r.tipAmount)}</span> },
-            { key: 'amount', label: 'Amount', align: 'right', render: (r) => <span className="font-mono font-semibold">{format(r.amount)}</span> },
-            { key: 'status', label: 'Status', render: (r) => <span className={`text-xs font-medium ${r.status === 'Refunded' ? 'text-red-600' : 'text-emerald-600'}`}>{r.status}</span> },
+            { key: 'referenceNumber', label: 'Reference', sortable: true, render: (r) => <span className="font-mono font-medium">{r.referenceNumber}</span> },
+            { key: 'orderNumber', label: 'Order', sortable: true, render: (r) => <span className="font-mono text-xs">{r.orderNumber || '—'}</span> },
+            { key: 'method', label: 'Method & Gateway', sortable: true, render: (r) => <div><div>{r.method}</div><div className="text-xs text-slate-500">{r.gateway}</div></div> },
+            { key: 'tipAmount', label: 'Tip', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs">{format(r.tipAmount)}</span> },
+            { key: 'amount', label: 'Amount', align: 'right', sortable: true, render: (r) => <span className="font-mono font-semibold">{format(r.amount)}</span> },
+            { key: 'status', label: 'Status', sortable: true, render: (r) => <span className={`text-xs font-medium ${r.status === 'Refunded' ? 'text-red-600' : 'text-emerald-600'}`}>{r.status}</span> },
             {
               key: 'actions',
               label: 'Action',
@@ -181,13 +214,16 @@ export function FinancePage() {
           filterOptions={['All', 'Asset', 'Liability', 'Revenue', 'Expense', 'Equity']}
           activeFilter={statusFilter}
           onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
           meta={accMeta}
           onPageChange={setPage}
           columns={[
-            { key: 'code', label: 'Code', render: (r) => <span className="font-mono font-semibold">{r.code}</span> },
-            { key: 'name', label: 'Account Name', render: (r) => <span className="font-medium">{r.name}</span> },
-            { key: 'accountType', label: 'Classification', render: (r) => <span className="text-xs">{r.accountType}</span> },
-            { key: 'balance', label: 'Ledger Balance', align: 'right', render: (r) => <span className="font-mono font-semibold">{format(r.balance)}</span> },
+            { key: 'code', label: 'Code', sortable: true, render: (r) => <span className="font-mono font-semibold">{r.code}</span> },
+            { key: 'name', label: 'Account Name', sortable: true, render: (r) => <span className="font-medium">{r.name}</span> },
+            { key: 'accountType', label: 'Classification', sortable: true, render: (r) => <span className="text-xs">{r.accountType}</span> },
+            { key: 'balance', label: 'Ledger Balance', align: 'right', sortable: true, render: (r) => <span className="font-mono font-semibold">{format(r.balance)}</span> },
           ]}
         />
       )}

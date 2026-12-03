@@ -1,4 +1,5 @@
-import { Plus, Users } from 'lucide-react';
+import type { PaginationMeta } from '@restro/shared';
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Plus, Search, Users } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -36,8 +37,14 @@ export function FloorTablesPage() {
   const { format } = useCurrency();
 
   const [tables, setTables] = useState<TableRow[]>([]);
+  const [meta, setMeta] = useState<PaginationMeta>();
   const [loading, setLoading] = useState(true);
+  const [page, setPage] = useState(1);
+  const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('tableNumber');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+
   const [modalOpen, setModalOpen] = useState(false);
   const [tableNumber, setTableNumber] = useState('');
   const [zone, setZone] = useState('Main Dining');
@@ -49,18 +56,25 @@ export function FloorTablesPage() {
     apiClient
       .get('/operations/tables', {
         params: {
-          limit: 60,
+          page,
+          limit: 20,
           branchId: activeBranchId || undefined,
           status: statusFilter !== 'All' ? statusFilter : undefined,
+          search: search || undefined,
+          sortBy,
+          sortOrder,
         },
       })
-      .then((res) => setTables(res.data.items ?? []))
+      .then((res) => {
+        setTables(res.data.items ?? []);
+        setMeta(res.data.meta);
+      })
       .finally(() => setLoading(false));
   };
 
   useEffect(() => {
     fetchTables();
-  }, [activeBranchId, statusFilter, tenant?._id]);
+  }, [activeBranchId, statusFilter, search, sortBy, sortOrder, page, tenant?._id]);
 
   const cycleStatus = async (table: TableRow) => {
     const next = NEXT_STATUS[table.status];
@@ -115,21 +129,56 @@ export function FloorTablesPage() {
         }
       />
 
-      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-        {['All', 'Available', 'Occupied', 'Reserved', 'Cleaning'].map((s) => (
-          <button
-            key={s}
-            type="button"
-            onClick={() => setStatusFilter(s)}
-            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-              statusFilter === s
-                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                : 'text-slate-600 dark:text-slate-400'
-            }`}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="relative w-60">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => { setSearch(e.target.value); setPage(1); }}
+              placeholder="Search table # or zone..."
+              className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
+          </div>
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
+            {['All', 'Available', 'Occupied', 'Reserved', 'Cleaning'].map((s) => (
+              <button
+                key={s}
+                type="button"
+                onClick={() => { setStatusFilter(s); setPage(1); }}
+                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
+                  statusFilter === s
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <select
+            value={sortBy}
+            onChange={(e) => { setSortBy(e.target.value); setPage(1); }}
+            className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
           >
-            {s}
+            <option value="tableNumber">Sort: Table #</option>
+            <option value="zone">Sort: Zone</option>
+            <option value="seats">Sort: Seats</option>
+            <option value="status">Sort: Status</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'))}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs border border-slate-200 dark:border-slate-800 rounded-lg"
+          >
+            {sortOrder === 'asc' ? <ArrowUp className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+            <span>{sortOrder.toUpperCase()}</span>
           </button>
-        ))}
+        </div>
       </div>
 
       {loading ? (
@@ -189,6 +238,34 @@ export function FloorTablesPage() {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {meta && (
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl px-4 py-3 flex items-center justify-between text-xs text-slate-500">
+          <span className="tabular-nums">
+            Showing page <strong className="text-slate-900 dark:text-slate-100">{meta.page}</strong> of{' '}
+            <strong className="text-slate-900 dark:text-slate-100">{meta.totalPages}</strong> ·{' '}
+            <strong className="text-slate-900 dark:text-slate-100">{meta.total}</strong> total tables
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={meta.page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"
+            >
+              <ChevronLeft className="w-3.5 h-3.5" /> Previous
+            </button>
+            <button
+              type="button"
+              disabled={meta.page >= meta.totalPages}
+              onClick={() => setPage((p) => p + 1)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40"
+            >
+              Next <ChevronRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 

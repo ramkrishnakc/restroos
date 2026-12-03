@@ -3,12 +3,15 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Inject,
   Module,
+  NotFoundException,
   Param,
   Patch,
   Post,
+  Put,
   Query,
   UploadedFile,
   UseGuards,
@@ -16,7 +19,7 @@ import {
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ALL_PERMISSIONS } from '@restro/shared';
+import { ALL_PERMISSIONS, PERMISSION_CATALOG } from '@restro/shared';
 import { Model, Types } from 'mongoose';
 import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
 import { imageMulterOptions } from '../../common/media.ts';
@@ -38,6 +41,8 @@ import {
   PayrollRun,
   Role,
   SalaryStructure,
+  SubscriptionRecord,
+  Tenant,
   User,
 } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
@@ -49,6 +54,8 @@ import { PayrollController } from './payroll.controller.ts';
 @UseGuards(AuthGuard)
 export class OrganizationController {
   constructor(
+    @Inject(getModelToken(Tenant.name)) private readonly tenantModel: Model<Tenant>,
+    @Inject(getModelToken(SubscriptionRecord.name)) private readonly subModel: Model<SubscriptionRecord>,
     @Inject(getModelToken(Department.name)) private readonly deptModel: Model<Department>,
     @Inject(getModelToken(Designation.name)) private readonly desigModel: Model<Designation>,
     @Inject(getModelToken(Role.name)) private readonly roleModel: Model<Role>,
@@ -69,6 +76,90 @@ export class OrganizationController {
       return val;
     }
     return undefined;
+  }
+
+  private sanitizePermissions(rawPermissions: unknown, callerPermissions: string[]): string[] {
+    const allowedSet = new Set<string>(ALL_PERMISSIONS);
+    const canAssignPlatform = callerPermissions.includes('platform:manage');
+    const list = Array.isArray(rawPermissions) ? rawPermissions : [];
+    const deduped = Array.from(
+      new Set(
+        list
+          .map((p) => String(p).trim())
+          .filter((p) => allowedSet.has(p) && (canAssignPlatform || p !== 'platform:manage')),
+      ),
+    );
+    return deduped;
+  }
+
+  @Get('overview')
+  async getOrganizationOverview(@CurrentUser() auth: AuthenticatedContext) {
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const [tenant, sub, departments, designations, branches, users, roles, employees] = await Promise.all([
+      this.tenantModel.findById(tenantObj).lean().exec(),
+      this.subModel.findOne({ tenantId: tenantObj }).lean().exec(),
+      this.deptModel.find({ tenantId: tenantObj }).sort({ name: 1 }).lean().exec(),
+      this.desigModel.find({ tenantId: tenantObj }).sort({ level: -1, title: 1 }).lean().exec(),
+      this.branchModel.find({ tenantId: tenantObj }).sort({ isFlagship: -1, name: 1 }).lean().exec(),
+      this.userModel.find({ tenantId: tenantObj }).select('-passwordHash').lean().exec(),
+      this.roleModel.find({ tenantId: tenantObj }).lean().exec(),
+      this.empModel.find({ tenantId: tenantObj }).lean().exec(),
+    ]);
+
+    const empCountByDept = new Map<string, number>();
+    for (const e of employees) {
+      const key = (e.departmentName || '').toLowerCase();
+      empCountByDept.set(key, (empCountByDept.get(key) ?? 0) + 1);
+    }
+
+    const departmentHierarchy = departments.map((d) => ({
+      _id: d._id,
+      name: d.name,
+      code: d.code,
+      costCenter: d.costCenter,
+      headName: d.headName,
+      status: d.status || 'Active',
+      employeeCount: empCountByDept.get(d.name.toLowerCase()) ?? 0,
+      designations: designations
+        .filter((des) => String(des.departmentId) === String(d._id) || des.departmentName.toLowerCase() === d.name.toLowerCase())
+        .map((des) => ({ _id: des._id, title: des.title, level: des.level, status: des.status || 'Active' })),
+    }));
+
+    return {
+      tenant: tenant
+        ? {
+            _id: tenant._id,
+            name: tenant.name,
+            slug: tenant.slug,
+            venueType: tenant.venueType,
+            status: tenant.status,
+            currency: tenant.currency,
+            timezone: tenant.timezone,
+            subscriptionPlan: tenant.subscriptionPlan,
+            legalName: tenant.legalName,
+          }
+        : null,
+      counts: {
+        departments: departments.length,
+        activeDepartments: departments.filter((d) => (d.status || 'Active') === 'Active').length,
+        designations: designations.length,
+        branches: branches.length,
+        openBranches: branches.filter((b) => b.status === 'Open').length,
+        users: users.length,
+        activeUsers: users.filter((u) => u.isActive).length,
+        roles: roles.length,
+        customRoles: roles.filter((r) => !r.isSystem).length,
+        employees: employees.length,
+        permissionsCount: ALL_PERMISSIONS.length,
+      },
+      quotas: {
+        maxBranches: sub?.maxBranches ?? 10,
+        maxUsers: sub?.maxUsers ?? 150,
+        planName: sub?.planName ?? tenant?.subscriptionPlan ?? 'Growth Multi-Branch',
+        subscriptionStatus: sub?.status ?? 'Active',
+      },
+      departmentHierarchy,
+    };
   }
 
   @Post('upload-image')
@@ -94,24 +185,47 @@ export class OrganizationController {
 
   @Get('departments')
   async listDepartments(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['name', 'code', 'createdAt']);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'costCenter', 'headName', 'status', 'createdAt'],
+      'name',
+      'asc',
+    );
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const filter: Record<string, unknown> = { tenantId: tenantObj };
+    const status = asCleanString(query.status, 30);
+    if (status && status !== 'All') filter.status = status;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ name: rx }, { code: rx }, { headName: rx }];
+      filter.$or = [{ name: rx }, { code: rx }, { headName: rx }, { costCenter: rx }];
     }
-    const [items, total] = await Promise.all([
+    const [items, total, employees, designations] = await Promise.all([
       this.deptModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.deptModel.countDocuments(filter).exec(),
+      this.empModel.find({ tenantId: tenantObj }).select('departmentName').lean().exec(),
+      this.desigModel.find({ tenantId: tenantObj }).select('departmentId departmentName').lean().exec(),
     ]);
-    return { items, meta: buildPaginationMeta(page, limit, total) };
+    const empByDept = new Map<string, number>();
+    for (const e of employees) {
+      const k = (e.departmentName || '').toLowerCase();
+      empByDept.set(k, (empByDept.get(k) ?? 0) + 1);
+    }
+    const enriched = items.map((d) => ({
+      ...d,
+      status: d.status || 'Active',
+      employeeCount: empByDept.get(d.name.toLowerCase()) ?? 0,
+      designationCount: designations.filter(
+        (des) => String(des.departmentId) === String(d._id) || des.departmentName.toLowerCase() === d.name.toLowerCase(),
+      ).length,
+    }));
+    return { items: enriched, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('departments')
   @RequirePermissions('hr:write')
   async createDepartment(
     @CurrentUser() auth: AuthenticatedContext,
-    @Body() body: { name?: string; code?: string; costCenter?: string; headName?: string },
+    @Body() body: { name?: string; code?: string; costCenter?: string; headName?: string; status?: string },
   ) {
     const name = asCleanString(body?.name, 80);
     if (!name) throw new BadRequestException('Department name is required.');
@@ -121,6 +235,7 @@ export class OrganizationController {
       code: asCleanString(body?.code, 20) || `DEP-${Date.now().toString().slice(-3)}`,
       costCenter: asCleanString(body?.costCenter, 20),
       headName: asCleanString(body?.headName, 80),
+      status: body?.status === 'Inactive' ? 'Inactive' : 'Active',
     });
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -134,43 +249,177 @@ export class OrganizationController {
     return created;
   }
 
+  @Patch('departments/:id')
+  @RequirePermissions('hr:write')
+  async updateDepartment(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { name?: string; code?: string; costCenter?: string; headName?: string; status?: string },
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid department id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const update: Record<string, unknown> = {};
+    if (body.name !== undefined) {
+      const cleanName = asCleanString(body.name, 80);
+      if (!cleanName) throw new BadRequestException('Department name cannot be empty.');
+      update.name = cleanName;
+    }
+    if (body.code !== undefined) update.code = asCleanString(body.code, 20);
+    if (body.costCenter !== undefined) update.costCenter = asCleanString(body.costCenter, 20);
+    if (body.headName !== undefined) update.headName = asCleanString(body.headName, 80);
+    if (body.status === 'Active' || body.status === 'Inactive') update.status = body.status;
+
+    const updated = await this.deptModel
+      .findOneAndUpdate({ _id: new Types.ObjectId(id), tenantId: tenantObj }, { $set: update }, { new: true })
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Department not found.');
+
+    if (update.name) {
+      await this.desigModel
+        .updateMany({ tenantId: tenantObj, departmentId: new Types.ObjectId(id) }, { $set: { departmentName: update.name } })
+        .exec();
+    }
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'Department',
+      resourceId: id,
+      summary: `Updated department ${updated.name}`,
+    });
+    return updated;
+  }
+
   @Delete('departments/:id')
   @RequirePermissions('hr:write')
   async deleteDepartment(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid department id');
     await this.deptModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'Department',
+      resourceId: id,
+      summary: `Deleted department ${id}`,
+    });
     return { ok: true };
   }
 
   @Get('designations')
   async listDesignations(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['title', 'departmentName', 'level', 'createdAt']);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['title', 'departmentName', 'level', 'status', 'createdAt'],
+      'level',
+      'desc',
+    );
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const filter: Record<string, unknown> = { tenantId: tenantObj };
+    const status = asCleanString(query.status, 30);
+    if (status && status !== 'All') filter.status = status;
+    const deptFilter = asCleanString(query.departmentName, 80);
+    if (deptFilter && deptFilter !== 'All') filter.departmentName = deptFilter;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [{ title: rx }, { departmentName: rx }];
     }
-    const [items, total] = await Promise.all([
+    const [items, total, employees] = await Promise.all([
       this.desigModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.desigModel.countDocuments(filter).exec(),
+      this.empModel.find({ tenantId: tenantObj }).select('designationTitle').lean().exec(),
     ]);
-    return { items, meta: buildPaginationMeta(page, limit, total) };
+    const empByDesig = new Map<string, number>();
+    for (const e of employees) {
+      const k = (e.designationTitle || '').toLowerCase();
+      empByDesig.set(k, (empByDesig.get(k) ?? 0) + 1);
+    }
+    const enriched = items.map((d) => ({
+      ...d,
+      status: d.status || 'Active',
+      employeeCount: empByDesig.get(d.title.toLowerCase()) ?? 0,
+    }));
+    return { items: enriched, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('designations')
   @RequirePermissions('hr:write')
   async createDesignation(
     @CurrentUser() auth: AuthenticatedContext,
-    @Body() body: { title?: string; departmentName?: string; level?: number },
+    @Body() body: { title?: string; departmentId?: string; departmentName?: string; level?: number; status?: string },
   ) {
     const title = asCleanString(body?.title, 80);
     if (!title) throw new BadRequestException('Designation title is required.');
-    return this.desigModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+
+    let departmentId: Types.ObjectId | undefined;
+    let departmentName = asCleanString(body?.departmentName, 80) || 'Operations';
+    if (body?.departmentId && Types.ObjectId.isValid(body.departmentId)) {
+      const dept = await this.deptModel.findOne({ _id: new Types.ObjectId(body.departmentId), tenantId: tenantObj }).lean().exec();
+      if (dept) {
+        departmentId = dept._id as Types.ObjectId;
+        departmentName = dept.name;
+      }
+    }
+
+    const created = await this.desigModel.create({
+      tenantId: tenantObj,
       title,
-      departmentName: asCleanString(body?.departmentName, 80) || 'Operations',
+      departmentId,
+      departmentName,
       level: Math.min(10, Math.max(1, asPositiveNumber(body?.level, 2))),
+      status: body?.status === 'Inactive' ? 'Inactive' : 'Active',
     });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'Designation',
+      resourceId: String(created._id),
+      summary: `Created designation ${created.title} (Level ${created.level})`,
+    });
+    return created;
+  }
+
+  @Patch('designations/:id')
+  @RequirePermissions('hr:write')
+  async updateDesignation(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { title?: string; departmentId?: string; departmentName?: string; level?: number; status?: string },
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid designation id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const update: Record<string, unknown> = {};
+    if (body.title !== undefined) {
+      const cleanTitle = asCleanString(body.title, 80);
+      if (!cleanTitle) throw new BadRequestException('Designation title cannot be empty.');
+      update.title = cleanTitle;
+    }
+    if (body.departmentId && Types.ObjectId.isValid(body.departmentId)) {
+      const dept = await this.deptModel.findOne({ _id: new Types.ObjectId(body.departmentId), tenantId: tenantObj }).lean().exec();
+      if (dept) {
+        update.departmentId = dept._id;
+        update.departmentName = dept.name;
+      }
+    } else if (body.departmentName !== undefined) {
+      update.departmentName = asCleanString(body.departmentName, 80) || 'Operations';
+    }
+    if (body.level !== undefined) update.level = Math.min(10, Math.max(1, asPositiveNumber(body.level, 2)));
+    if (body.status === 'Active' || body.status === 'Inactive') update.status = body.status;
+
+    const updated = await this.desigModel
+      .findOneAndUpdate({ _id: new Types.ObjectId(id), tenantId: tenantObj }, { $set: update }, { new: true })
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Designation not found.');
+    return updated;
   }
 
   @Delete('designations/:id')
@@ -182,9 +431,61 @@ export class OrganizationController {
   }
 
   @Get('roles')
-  async listRoles(@CurrentUser() auth: AuthenticatedContext) {
-    const items = await this.roleModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ isSystem: -1, name: 1 }).lean().exec();
-    return { items, availablePermissions: [...ALL_PERMISSIONS] };
+  async listRoles(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search } = parsePaginationAndSort(
+      query,
+      ['name', 'key', 'isSystem', 'permissionsCount', 'userCount', 'createdAt'],
+      'isSystem',
+      'desc',
+    );
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const filter: Record<string, unknown> = { tenantId: tenantObj };
+    const statusFilter = asCleanString(query.status, 30);
+    if (statusFilter === 'System') filter.isSystem = true;
+    if (statusFilter === 'Custom') filter.isSystem = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { key: rx }, { description: rx }];
+    }
+
+    const [allMatched, users] = await Promise.all([
+      this.roleModel.find(filter).sort({ isSystem: -1, name: 1 }).lean().exec(),
+      this.userModel.find({ tenantId: tenantObj }).select('roleKey').lean().exec(),
+    ]);
+
+    const userCountByRole = new Map<string, number>();
+    for (const u of users) {
+      userCountByRole.set(u.roleKey, (userCountByRole.get(u.roleKey) ?? 0) + 1);
+    }
+
+    const enriched = allMatched.map((r) => ({
+      ...r,
+      userCount: userCountByRole.get(r.key) ?? 0,
+      permissionsCount: (r.permissions || []).length,
+    }));
+
+    const sortBy = asCleanString(query.sortBy, 40);
+    const sortDir = query.sortOrder === 'asc' ? 1 : -1;
+    if (sortBy) {
+      enriched.sort((a, b) => {
+        if (sortBy === 'userCount') return (a.userCount - b.userCount) * sortDir;
+        if (sortBy === 'permissionsCount') return (a.permissionsCount - b.permissionsCount) * sortDir;
+        if (sortBy === 'isSystem') return (Number(a.isSystem) - Number(b.isSystem)) * sortDir;
+        if (sortBy === 'key') return a.key.localeCompare(b.key) * sortDir;
+        if (sortBy === 'name') return a.name.localeCompare(b.name) * sortDir;
+        return 0;
+      });
+    }
+
+    const total = enriched.length;
+    const paged = enriched.slice(skip, skip + limit);
+
+    return {
+      items: paged,
+      meta: buildPaginationMeta(page, limit, total),
+      availablePermissions: [...ALL_PERMISSIONS],
+      permissionCatalog: PERMISSION_CATALOG,
+    };
   }
 
   @Post('roles')
@@ -195,12 +496,17 @@ export class OrganizationController {
   ) {
     const name = asCleanString(body?.name, 80);
     if (!name) throw new BadRequestException('Role name is required.');
-    const key = asCleanString(body?.key, 40).toUpperCase() || name.toUpperCase().replace(/[^A-Z0-9]+/g, '_');
-    const allowedSet = new Set<string>(ALL_PERMISSIONS);
-    const permissions = Array.isArray(body?.permissions) ? body.permissions.filter((p) => allowedSet.has(p)) : [];
+    const key = (asCleanString(body?.key, 40).toUpperCase() || name.toUpperCase().replace(/[^A-Z0-9]+/g, '_')).replace(/^_|_$/g, '');
+    if (!key) throw new BadRequestException('Valid role key is required.');
+
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const duplicate = await this.roleModel.findOne({ tenantId: tenantObj, key }).lean().exec();
+    if (duplicate) throw new BadRequestException(`Role key "${key}" already exists in this workspace.`);
+
+    const permissions = this.sanitizePermissions(body?.permissions, auth.permissions);
 
     const role = await this.roleModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
+      tenantId: tenantObj,
       key,
       name,
       description: asCleanString(body?.description, 200),
@@ -215,9 +521,47 @@ export class OrganizationController {
       action: 'CREATE',
       resource: 'Role',
       resourceId: String(role._id),
-      summary: `Created RBAC role ${role.name} with ${permissions.length} permissions`,
+      summary: `Created RBAC role ${role.name} (${role.key}) with ${permissions.length} permissions`,
     });
     return role;
+  }
+
+  @Post('roles/:id/clone')
+  @RequirePermissions('roles:manage')
+  async cloneRole(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { name?: string; key?: string },
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid role id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const source = await this.roleModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec();
+    if (!source) throw new NotFoundException('Source role not found.');
+
+    const name = asCleanString(body?.name, 80) || `${source.name} (Copy)`;
+    const baseKey = asCleanString(body?.key, 40).toUpperCase() || `${source.key}_COPY`;
+    const uniqueKey = `${baseKey.replace(/[^A-Z0-9_]/g, '_')}_${Date.now().toString().slice(-3)}`;
+    const permissions = this.sanitizePermissions(source.permissions, auth.permissions);
+
+    const cloned = await this.roleModel.create({
+      tenantId: tenantObj,
+      key: uniqueKey,
+      name,
+      description: source.description || `Cloned from ${source.name}`,
+      permissions,
+      isSystem: false,
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'Role',
+      resourceId: String(cloned._id),
+      summary: `Cloned role ${source.name} into ${cloned.name}`,
+    });
+    return cloned;
   }
 
   @Patch('roles/:id')
@@ -228,11 +572,24 @@ export class OrganizationController {
     @Body() body: { name?: string; description?: string; permissions?: string[] },
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid role id');
-    const allowedSet = new Set<string>(ALL_PERMISSIONS);
-    const permissions = Array.isArray(body?.permissions) ? body.permissions.filter((p) => allowedSet.has(p)) : undefined;
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const existing = await this.roleModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec();
+    if (!existing) throw new NotFoundException('Role not found.');
+
+    if (existing.key === 'SUPER_ADMIN' && !auth.permissions.includes('platform:manage')) {
+      throw new ForbiddenException('Only a Platform Super Admin can modify the Platform Super Admin role.');
+    }
+
+    let permissions = Array.isArray(body?.permissions)
+      ? this.sanitizePermissions(body.permissions, auth.permissions)
+      : undefined;
+
+    if (permissions && existing.key === 'SUPER_ADMIN') {
+      permissions = Array.from(new Set([...permissions, 'platform:manage', 'roles:manage', 'users:write', 'users:read']));
+    }
 
     const updated = await this.roleModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+      { _id: new Types.ObjectId(id), tenantId: tenantObj },
       {
         $set: {
           ...(body.name ? { name: asCleanString(body.name, 80) } : {}),
@@ -255,47 +612,233 @@ export class OrganizationController {
     return updated;
   }
 
+  @Delete('roles/:id')
+  @RequirePermissions('roles:manage')
+  async deleteRole(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid role id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const role = await this.roleModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec();
+    if (!role) throw new NotFoundException('Role not found.');
+    if (role.isSystem) throw new BadRequestException('System default roles cannot be deleted.');
+
+    const assignedUsers = await this.userModel.countDocuments({ tenantId: tenantObj, roleKey: role.key }).exec();
+    if (assignedUsers > 0) {
+      throw new BadRequestException(`Cannot delete role "${role.name}" while ${assignedUsers} user(s) are still assigned to it.`);
+    }
+
+    await this.roleModel.deleteOne({ _id: role._id, tenantId: tenantObj }).exec();
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'Role',
+      resourceId: id,
+      summary: `Deleted custom role ${role.name} (${role.key})`,
+    });
+    return { ok: true };
+  }
+
+  @Get('permissions')
+  @RequirePermissions('roles:manage')
+  async listPermissionsCatalog(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search } = parsePaginationAndSort(
+      query,
+      ['key', 'module', 'label', 'scope', 'assignedRolesCount'],
+      'module',
+      'asc',
+    );
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const roles = await this.roleModel.find({ tenantId: tenantObj }).sort({ isSystem: -1, name: 1 }).lean().exec();
+
+    const moduleFilter = asCleanString(query.category, 60) || asCleanString(query.module, 60);
+    const scopeFilter = asCleanString(query.status, 20) || asCleanString(query.scope, 20);
+
+    let rows = PERMISSION_CATALOG.map((item) => {
+      const assignedRoles = roles
+        .filter((r) => (r.permissions || []).includes(item.key))
+        .map((r) => ({ _id: String(r._id), key: r.key, name: r.name, isSystem: r.isSystem }));
+      return {
+        ...item,
+        assignedRoles,
+        assignedRolesCount: assignedRoles.length,
+      };
+    });
+
+    if (moduleFilter && moduleFilter !== 'All') {
+      rows = rows.filter((r) => r.module === moduleFilter);
+    }
+    if (scopeFilter && scopeFilter !== 'All') {
+      rows = rows.filter((r) => r.scope === scopeFilter);
+    }
+    if (search) {
+      const q = search.toLowerCase();
+      rows = rows.filter(
+        (r) =>
+          r.key.toLowerCase().includes(q) ||
+          r.label.toLowerCase().includes(q) ||
+          r.module.toLowerCase().includes(q) ||
+          r.description.toLowerCase().includes(q),
+      );
+    }
+
+    const sortBy = asCleanString(query.sortBy, 40) || 'module';
+    const sortDir = query.sortOrder === 'desc' ? -1 : 1;
+    rows.sort((a, b) => {
+      if (sortBy === 'assignedRolesCount') return (a.assignedRolesCount - b.assignedRolesCount) * sortDir;
+      if (sortBy === 'key') return a.key.localeCompare(b.key) * sortDir;
+      if (sortBy === 'label') return a.label.localeCompare(b.label) * sortDir;
+      if (sortBy === 'scope') return a.scope.localeCompare(b.scope) * sortDir;
+      const modCmp = a.module.localeCompare(b.module);
+      return modCmp !== 0 ? modCmp * sortDir : a.key.localeCompare(b.key);
+    });
+
+    const total = rows.length;
+    const items = rows.slice(skip, skip + limit);
+    const modules = Array.from(new Set(PERMISSION_CATALOG.map((p) => p.module)));
+
+    return {
+      items,
+      meta: buildPaginationMeta(page, limit, total),
+      modules,
+      summary: {
+        totalPermissions: PERMISSION_CATALOG.length,
+        readCount: PERMISSION_CATALOG.filter((p) => p.scope === 'read').length,
+        writeCount: PERMISSION_CATALOG.filter((p) => p.scope === 'write').length,
+        adminCount: PERMISSION_CATALOG.filter((p) => p.scope === 'admin').length,
+      },
+    };
+  }
+
+  @Put('permissions/matrix')
+  @RequirePermissions('roles:manage')
+  async updatePermissionMatrix(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: { updates?: Array<{ roleId?: string; permissions?: string[] }> },
+  ) {
+    const updates = Array.isArray(body?.updates) ? body.updates : [];
+    if (updates.length === 0) throw new BadRequestException('No role permission updates provided.');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    let updatedCount = 0;
+
+    for (const entry of updates) {
+      const roleId = asCleanString(entry.roleId, 64);
+      if (!Types.ObjectId.isValid(roleId) || !Array.isArray(entry.permissions)) continue;
+      const role = await this.roleModel.findOne({ _id: new Types.ObjectId(roleId), tenantId: tenantObj }).exec();
+      if (!role) continue;
+      if (role.key === 'SUPER_ADMIN' && !auth.permissions.includes('platform:manage')) continue;
+
+      let nextPerms = this.sanitizePermissions(entry.permissions, auth.permissions);
+      if (role.key === 'SUPER_ADMIN') {
+        nextPerms = Array.from(new Set([...nextPerms, 'platform:manage', 'roles:manage', 'users:write', 'users:read']));
+      }
+      role.permissions = nextPerms;
+      await role.save();
+      updatedCount += 1;
+    }
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'PermissionMatrix',
+      summary: `Bulk-updated RBAC permission matrix across ${updatedCount} role(s)`,
+    });
+
+    return { ok: true, updatedCount };
+  }
+
   @Get('users')
   @RequirePermissions('users:read')
   async listUsers(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['name', 'email', 'roleKey', 'isActive', 'createdAt']);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'email', 'roleKey', 'isActive', 'lastLoginAt', 'createdAt'],
+      'createdAt',
+      'desc',
+    );
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const filter: Record<string, unknown> = { tenantId: tenantObj };
+    const statusFilter = asCleanString(query.status, 30);
+    if (statusFilter === 'Active') filter.isActive = true;
+    if (statusFilter === 'Inactive') filter.isActive = false;
+    const roleFilter = asCleanString(query.roleKey, 40) || asCleanString(query.category, 40);
+    if (roleFilter && roleFilter !== 'All') filter.roleKey = roleFilter;
+    const branchId = asCleanString(query.branchId, 64);
+    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ name: rx }, { email: rx }, { roleKey: rx }];
+      filter.$or = [{ name: rx }, { email: rx }, { roleKey: rx }, { phone: rx }];
     }
-    const [users, total] = await Promise.all([
+    const [users, total, branches, roles] = await Promise.all([
       this.userModel.find(filter).select('-passwordHash').sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.userModel.countDocuments(filter).exec(),
+      this.branchModel.find({ tenantId: tenantObj }).select('name code').lean().exec(),
+      this.roleModel.find({ tenantId: tenantObj }).select('key name').lean().exec(),
     ]);
-    return { items: users, meta: buildPaginationMeta(page, limit, total) };
+
+    const branchMap = new Map(branches.map((b) => [String(b._id), b.name]));
+    const roleMap = new Map(roles.map((r) => [r.key, r.name]));
+    const enriched = users.map((u) => ({
+      ...u,
+      branchName: u.branchId ? branchMap.get(String(u.branchId)) ?? 'Assigned Branch' : 'All Branches',
+      roleName: roleMap.get(u.roleKey) ?? u.roleKey,
+    }));
+
+    return { items: enriched, meta: buildPaginationMeta(page, limit, total) };
   }
 
   @Post('users')
   @RequirePermissions('users:write')
   async createUser(
     @CurrentUser() auth: AuthenticatedContext,
-    @Body() body: { name?: string; email?: string; password?: string; roleKey?: string; branchId?: string; phone?: string },
+    @Body() body: { name?: string; email?: string; password?: string; roleKey?: string; branchId?: string; phone?: string; isActive?: boolean },
   ) {
     const name = asCleanString(body?.name, 80);
     const email = asCleanString(body?.email, 120).toLowerCase();
     const password = typeof body?.password === 'string' ? body.password : '';
-    if (!name || !email || password.length < 6) {
-      throw new BadRequestException('Name, email, and password (min 6 chars) are required.');
+    if (!name || !email || !email.includes('@') || password.length < 6) {
+      throw new BadRequestException('Valid name, email, and password (min 6 chars) are required.');
     }
 
-    const exists = await this.userModel.findOne({ email }).lean().exec();
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const [exists, sub, currentUsersCount] = await Promise.all([
+      this.userModel.findOne({ email }).lean().exec(),
+      this.subModel.findOne({ tenantId: tenantObj }).lean().exec(),
+      this.userModel.countDocuments({ tenantId: tenantObj }).exec(),
+    ]);
     if (exists) throw new BadRequestException('A user with this email already exists.');
+    if (sub && currentUsersCount >= (sub.maxUsers || 150)) {
+      throw new BadRequestException(`Subscription user limit reached (${sub.maxUsers} max users). Upgrade plan to add more users.`);
+    }
+
+    const requestedRoleKey = asCleanString(body?.roleKey, 40) || 'CASHIER_POS';
+    const targetRole = await this.roleModel.findOne({ tenantId: tenantObj, key: requestedRoleKey }).lean().exec();
+    if (!targetRole) throw new BadRequestException(`Role "${requestedRoleKey}" does not exist in this organization.`);
+    if (
+      (targetRole.permissions.includes('platform:manage') || targetRole.key === 'SUPER_ADMIN') &&
+      !auth.permissions.includes('platform:manage')
+    ) {
+      throw new ForbiddenException('Only a Platform Super Admin can assign the Platform Super Admin role.');
+    }
+
+    let validBranchId: Types.ObjectId | undefined;
+    if (body.branchId && Types.ObjectId.isValid(body.branchId)) {
+      const br = await this.branchModel.findOne({ _id: new Types.ObjectId(body.branchId), tenantId: tenantObj }).lean().exec();
+      if (br) validBranchId = br._id as Types.ObjectId;
+    }
 
     const created = await this.userModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId: body.branchId && Types.ObjectId.isValid(body.branchId) ? new Types.ObjectId(body.branchId) : undefined,
+      tenantId: tenantObj,
+      branchId: validBranchId,
       name,
       email,
       passwordHash: hashPassword(password),
-      roleKey: asCleanString(body?.roleKey, 40) || 'CASHIER_POS',
+      roleKey: targetRole.key,
       phone: asCleanString(body?.phone, 40),
-      isActive: true,
+      isActive: body?.isActive !== false,
     });
 
     await this.governanceService.recordAudit({
@@ -313,6 +856,8 @@ export class OrganizationController {
       name: created.name,
       email: created.email,
       roleKey: created.roleKey,
+      phone: created.phone,
+      branchId: created.branchId,
       isActive: created.isActive,
     };
   }
@@ -322,30 +867,124 @@ export class OrganizationController {
   async updateUser(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { roleKey?: string; isActive?: boolean; branchId?: string },
+    @Body() body: {
+      name?: string;
+      email?: string;
+      phone?: string;
+      roleKey?: string;
+      isActive?: boolean;
+      branchId?: string;
+      password?: string;
+    },
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid user id');
-    return this.userModel
-      .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-        {
-          $set: {
-            ...(body.roleKey ? { roleKey: asCleanString(body.roleKey, 40) } : {}),
-            ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
-            ...(body.branchId && Types.ObjectId.isValid(body.branchId) ? { branchId: new Types.ObjectId(body.branchId) } : {}),
-          },
-        },
-        { new: true },
-      )
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const existing = await this.userModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    if (!existing) throw new NotFoundException('User not found.');
+
+    const update: Record<string, unknown> = {};
+    if (body.name !== undefined) {
+      const cleanName = asCleanString(body.name, 80);
+      if (!cleanName) throw new BadRequestException('User name cannot be empty.');
+      update.name = cleanName;
+    }
+    if (body.email !== undefined) {
+      const nextEmail = asCleanString(body.email, 120).toLowerCase();
+      if (!nextEmail || !nextEmail.includes('@')) throw new BadRequestException('Valid email is required.');
+      if (nextEmail !== existing.email) {
+        const dup = await this.userModel.findOne({ email: nextEmail, _id: { $ne: existing._id } }).lean().exec();
+        if (dup) throw new BadRequestException('Another account already uses that email address.');
+        update.email = nextEmail;
+      }
+    }
+    if (body.phone !== undefined) update.phone = asCleanString(body.phone, 40);
+
+    if (body.roleKey !== undefined) {
+      const nextRoleKey = asCleanString(body.roleKey, 40);
+      const roleDoc = await this.roleModel.findOne({ tenantId: tenantObj, key: nextRoleKey }).lean().exec();
+      if (!roleDoc) throw new BadRequestException(`Role "${nextRoleKey}" not found.`);
+      if (
+        (roleDoc.permissions.includes('platform:manage') || roleDoc.key === 'SUPER_ADMIN') &&
+        !auth.permissions.includes('platform:manage')
+      ) {
+        throw new ForbiddenException('Only a Platform Super Admin can assign a platform-admin role.');
+      }
+      if (existing.isOwner && nextRoleKey !== existing.roleKey && !auth.permissions.includes('platform:manage')) {
+        throw new ForbiddenException('Cannot downgrade the workspace owner role.');
+      }
+      update.roleKey = roleDoc.key;
+    }
+
+    if (body.isActive !== undefined) {
+      if (!body.isActive && (existing.isOwner || String(existing._id) === auth.userId)) {
+        throw new BadRequestException('Cannot deactivate the primary owner or your own active session.');
+      }
+      update.isActive = Boolean(body.isActive);
+    }
+
+    if (body.branchId !== undefined) {
+      if (body.branchId === '' || body.branchId === null) {
+        update.branchId = undefined;
+      } else if (Types.ObjectId.isValid(body.branchId)) {
+        const br = await this.branchModel.findOne({ _id: new Types.ObjectId(body.branchId), tenantId: tenantObj }).lean().exec();
+        if (br) update.branchId = br._id;
+      }
+    }
+
+    if (typeof body.password === 'string' && body.password.trim().length > 0) {
+      if (body.password.length < 6) throw new BadRequestException('New password must be at least 6 characters.');
+      update.passwordHash = hashPassword(body.password);
+    }
+
+    const updated = await this.userModel
+      .findOneAndUpdate({ _id: existing._id, tenantId: tenantObj }, { $set: update }, { new: true })
       .select('-passwordHash')
       .lean()
       .exec();
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'User',
+      resourceId: id,
+      summary: `Updated user account ${updated?.email ?? existing.email}`,
+    });
+
+    return updated;
+  }
+
+  @Delete('users/:id')
+  @RequirePermissions('users:write')
+  async deleteUser(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid user id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const existing = await this.userModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec();
+    if (!existing) throw new NotFoundException('User not found.');
+    if (existing.isOwner) throw new BadRequestException('Workspace owner account cannot be deleted.');
+    if (String(existing._id) === auth.userId) throw new BadRequestException('You cannot delete your own active account.');
+
+    await this.userModel.deleteOne({ _id: existing._id, tenantId: tenantObj }).exec();
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'User',
+      resourceId: id,
+      summary: `Removed user account ${existing.email}`,
+    });
+    return { ok: true };
   }
 
   @Get('employees')
   @RequirePermissions('hr:read')
   async listEmployees(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['fullName', 'employeeCode', 'departmentName', 'baseMonthlySalary', 'status', 'createdAt']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['fullName', 'employeeCode', 'email', 'departmentName', 'designationTitle', 'employmentType', 'branchName', 'baseMonthlySalary', 'shiftPattern', 'status', 'createdAt'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
@@ -484,7 +1123,10 @@ export class OrganizationController {
   @Get('payroll')
   @RequirePermissions('payroll:read')
   async listPayroll(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'employeeName', 'netPay', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'periodLabel', 'employeeName', 'employeeCode', 'departmentName', 'basePay', 'overtimeAndTips', 'deductions', 'netPay', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -565,7 +1207,10 @@ export class OrganizationController {
   @Get('leaves')
   @RequirePermissions('hr:read')
   async listLeaves(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'employeeName', 'status']);
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['createdAt', 'employeeName', 'leaveType', 'startDate', 'endDate', 'daysCount', 'status'],
+    );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
