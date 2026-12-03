@@ -6,6 +6,7 @@ import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
 import { enqueueOfflineMutationAction } from '../store/actions';
 import { selectActiveBranchId, selectActiveTenant, selectBranches, selectIsOnline } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface TableRow {
   _id: string;
@@ -32,6 +33,7 @@ export function FloorTablesPage() {
   const activeBranchId = useAppSelector(selectActiveBranchId);
   const effectiveBranchId = activeBranchId || branches[0]?._id || '';
   const isOnline = useAppSelector(selectIsOnline);
+  const { format } = useCurrency();
 
   const [tables, setTables] = useState<TableRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -178,7 +180,7 @@ export function FloorTablesPage() {
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
                           {table.currentOrderNumber
-                            ? `${table.currentOrderNumber} · $${(table.currentBillTotal ?? 0).toFixed(2)}`
+                            ? `${table.currentOrderNumber} · ${format(table.currentBillTotal ?? 0)}`
                             : `Shape: ${table.shape} · Click to cycle`}
                         </div>
                       </button>

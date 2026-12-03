@@ -7,6 +7,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import { selectActiveTenant } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface PayrollRow {
   _id: string;
@@ -35,6 +36,7 @@ interface LeaveRow {
 
 export function PayrollLeavePage() {
   const tenant = useAppSelector(selectActiveTenant);
+  const { format: formatMoney } = useCurrency();
   const [tab, setTab] = useState<'payroll' | 'leave'>('payroll');
   const [payrollRows, setPayrollRows] = useState<PayrollRow[]>([]);
   const [payrollMeta, setPayrollMeta] = useState<PaginationMeta>();
@@ -154,9 +156,9 @@ export function PayrollLeavePage() {
           columns={[
             { key: 'periodLabel', label: 'Cycle', render: (r) => <span className="text-xs font-medium">{r.periodLabel}</span> },
             { key: 'employeeName', label: 'Employee', render: (r) => <div><div className="font-medium">{r.employeeName}</div><div className="text-xs text-slate-500">{r.employeeCode} · {r.departmentName}</div></div> },
-            { key: 'basePay', label: 'Base Pay', align: 'right', render: (r) => <span className="font-mono">${r.basePay.toFixed(2)}</span> },
-            { key: 'overtime', label: 'Tips/OT', align: 'right', render: (r) => <span className="font-mono">+${r.overtimeAndTips.toFixed(2)}</span> },
-            { key: 'netPay', label: 'Net Pay', align: 'right', render: (r) => <span className="font-mono font-semibold">${r.netPay.toFixed(2)}</span> },
+            { key: 'basePay', label: 'Base Pay', align: 'right', render: (r) => <span className="font-mono">{formatMoney(r.basePay)}</span> },
+            { key: 'overtime', label: 'Tips/OT', align: 'right', render: (r) => <span className="font-mono">+{formatMoney(r.overtimeAndTips)}</span> },
+            { key: 'netPay', label: 'Net Pay', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(r.netPay)}</span> },
             { key: 'status', label: 'Status', render: (r) => <span className={`text-xs font-medium ${r.status === 'Paid' ? 'text-emerald-600' : 'text-amber-600'}`}>{r.status}</span> },
             {
               key: 'actions',

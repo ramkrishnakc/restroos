@@ -1,4 +1,4 @@
-import type { AuthUserDTO, OfflineSyncMutation, TenantThemeConfig } from '@restro/shared';
+import type { AuthUserDTO, OfflineSyncMutation, SelectedModifierDTO, TenantThemeConfig } from '@restro/shared';
 import type { Dispatch } from 'redux';
 import { apiClient } from '../services/api';
 
@@ -8,11 +8,20 @@ export interface TenantRecord {
   slug: string;
   venueType: string;
   currency: string;
+  currencySymbol?: string;
   timezone: string;
   taxRate: number;
   status: string;
   subscriptionPlan: string;
   themeConfig: TenantThemeConfig;
+  legalName?: string;
+  panNumber?: string;
+  vatNumber?: string;
+  fiscalYear?: string;
+  vatRate?: number;
+  serviceChargeRate?: number;
+  irdInvoicePrefix?: string;
+  irdCbmsEnabled?: boolean;
 }
 
 export interface BranchRecord {
@@ -29,6 +38,7 @@ export interface BranchRecord {
 }
 
 export interface CartItem {
+  cartLineKey?: string;
   menuItemId: string;
   name: string;
   sku: string;
@@ -36,6 +46,9 @@ export interface CartItem {
   unitPrice: number;
   kitchenStation: string;
   notes?: string;
+  modifiers?: SelectedModifierDTO[];
+  isTaxExempt?: boolean;
+  taxRate?: number;
 }
 
 export const AUTH_LOGIN_SUCCESS = 'auth/LOGIN_SUCCESS' as const;

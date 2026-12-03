@@ -8,11 +8,15 @@ import {
   Patch,
   Post,
   UnauthorizedException,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { Model, Types } from 'mongoose';
 import { AuthGuard, type AuthenticatedContext, CurrentUser } from '../../common/auth.guard.ts';
+import { imageMulterOptions, MediaController } from '../../common/media.ts';
 import { asCleanString, hashPassword, signAuthToken, verifyPassword } from '../../common/security.ts';
 import { Branch, Department, Designation, Role, Tenant, User } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
@@ -249,9 +253,46 @@ export class AuthController {
       avatarUrl: user.avatarUrl,
     };
   }
+
+  @Post('avatar')
+  @UseGuards(AuthGuard)
+  @UseInterceptors(FileInterceptor('file', imageMulterOptions))
+  async uploadAvatar(
+    @CurrentUser() auth: AuthenticatedContext,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    if (!file) throw new BadRequestException('Please choose a valid image file (PNG, JPG, WebP, or GIF).');
+    const user = await this.userModel.findById(auth.userId).exec();
+    if (!user) throw new UnauthorizedException('Account not found.');
+
+    const avatarUrl = `/api/media/${file.filename}`;
+    user.avatarUrl = avatarUrl;
+    await user.save();
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: user.name,
+      actorRole: auth.roleName,
+      action: 'UPLOAD',
+      resource: 'UserAvatar',
+      resourceId: String(user._id),
+      summary: `Uploaded new profile avatar (${file.filename})`,
+    });
+
+    return {
+      avatarUrl,
+      user: {
+        id: String(user._id),
+        name: user.name,
+        email: user.email,
+        phone: user.phone,
+        avatarUrl,
+      },
+    };
+  }
 }
 
 @Module({
-  controllers: [AuthController],
+  controllers: [AuthController, MediaController],
 })
 export class AuthModule {}

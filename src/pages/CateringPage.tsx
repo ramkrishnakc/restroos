@@ -7,6 +7,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import { selectActiveBranchId, selectActiveTenant } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface CateringRow {
   _id: string;
@@ -25,6 +26,7 @@ interface CateringRow {
 export function CateringPage() {
   const tenant = useAppSelector(selectActiveTenant);
   const branchId = useAppSelector(selectActiveBranchId);
+  const { format: formatMoney, symbol: currencySymbol } = useCurrency();
   const [rows, setRows] = useState<CateringRow[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>();
   const [loading, setLoading] = useState(true);
@@ -124,8 +126,8 @@ export function CateringPage() {
           { key: 'eventName', label: 'Event', sortable: true, render: (r) => <div><div className="font-medium text-slate-900 dark:text-slate-100">{r.eventName}</div><div className="text-xs text-slate-500">{r.clientName} · {r.packageName}</div></div> },
           { key: 'eventDate', label: 'Event Date', sortable: true, render: (r) => <span className="font-mono text-xs">{r.eventDate}</span> },
           { key: 'guestCount', label: 'Guests', align: 'right', render: (r) => <span className="font-mono">{r.guestCount}</span> },
-          { key: 'totalValue', label: 'Contract Value', sortable: true, align: 'right', render: (r) => <span className="font-mono font-medium">${r.totalValue.toLocaleString()}</span> },
-          { key: 'balance', label: 'Balance Due', align: 'right', render: (r) => <span className="font-mono text-xs">${Math.max(0, r.totalValue - r.depositPaid).toLocaleString()}</span> },
+          { key: 'totalValue', label: 'Contract Value', sortable: true, align: 'right', render: (r) => <span className="font-mono font-medium">{formatMoney(r.totalValue)}</span> },
+          { key: 'balance', label: 'Balance Due', align: 'right', render: (r) => <span className="font-mono text-xs">{formatMoney(Math.max(0, r.totalValue - r.depositPaid))}</span> },
           { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },
           {
             key: 'actions',
@@ -171,11 +173,11 @@ export function CateringPage() {
           </div>
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium mb-1">Contract Value ($)</label>
+              <label className="block text-xs font-medium mb-1">Contract Value ({currencySymbol})</label>
               <input type="number" min={100} value={totalValue} onChange={(e) => setTotalValue(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Deposit Paid ($)</label>
+              <label className="block text-xs font-medium mb-1">Deposit Paid ({currencySymbol})</label>
               <input type="number" min={0} value={depositPaid} onChange={(e) => setDepositPaid(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
             </div>
           </div>

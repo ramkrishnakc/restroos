@@ -7,6 +7,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import { selectActiveTenant } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface CustomerRow {
   _id: string;
@@ -35,6 +36,7 @@ interface CampaignRow {
 
 export function CustomersMarketingPage() {
   const tenant = useAppSelector(selectActiveTenant);
+  const { format: formatMoney } = useCurrency();
   const [tab, setTab] = useState<'customers' | 'marketing'>('customers');
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [custMeta, setCustMeta] = useState<PaginationMeta>();
@@ -148,7 +150,7 @@ export function CustomersMarketingPage() {
             { key: 'tier', label: 'Loyalty Tier', render: (r) => <span className="text-xs font-medium">{r.tier}</span> },
             { key: 'loyaltyPoints', label: 'Points', align: 'right', render: (r) => <span className="font-mono">{r.loyaltyPoints.toLocaleString()} pts</span> },
             { key: 'visitsCount', label: 'Visits', align: 'right', render: (r) => <span className="font-mono">{r.visitsCount}</span> },
-            { key: 'lifetimeSpend', label: 'Lifetime Spend', align: 'right', render: (r) => <span className="font-mono font-semibold">${r.lifetimeSpend.toLocaleString()}</span> },
+            { key: 'lifetimeSpend', label: 'Lifetime Spend', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(r.lifetimeSpend)}</span> },
             { key: 'dietaryPreferences', label: 'Dietary Notes', render: (r) => <span className="text-xs text-slate-500">{r.dietaryPreferences || '—'}</span> },
           ]}
         />
@@ -167,9 +169,9 @@ export function CustomersMarketingPage() {
           columns={[
             { key: 'name', label: 'Campaign', render: (r) => <div><div className="font-medium">{r.name}</div><div className="text-xs text-slate-500">{r.targetSegment} · {r.channel}</div></div> },
             { key: 'promoCode', label: 'POS Promo Code', render: (r) => <span className="font-mono font-semibold">{r.promoCode}</span> },
-            { key: 'discount', label: 'Offer', render: (r) => <span className="font-mono text-xs">{r.discountType === 'Percentage' ? `${r.discountValue}% Off` : `$${r.discountValue} Off`}</span> },
+            { key: 'discount', label: 'Offer', render: (r) => <span className="font-mono text-xs">{r.discountType === 'Percentage' ? `${r.discountValue}% Off` : `${formatMoney(r.discountValue)} Off`}</span> },
             { key: 'redemptions', label: 'Uses', align: 'right', render: (r) => <span className="font-mono">{r.redemptions}</span> },
-            { key: 'revenueAttributed', label: 'Attributed Revenue', align: 'right', render: (r) => <span className="font-mono font-semibold">${r.revenueAttributed.toLocaleString()}</span> },
+            { key: 'revenueAttributed', label: 'Attributed Revenue', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatMoney(r.revenueAttributed)}</span> },
             { key: 'status', label: 'Status', render: (r) => <span className="text-xs font-medium">{r.status}</span> },
             {
               key: 'actions',

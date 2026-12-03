@@ -1,4 +1,4 @@
-import { TENANT_THEME_PRESETS, VenueType, type TenantThemeConfig } from '@restro/shared';
+import { CURRENCY_PRESETS, resolveCurrencySymbol, TENANT_THEME_PRESETS, VenueType, type TenantThemeConfig } from '@restro/shared';
 import { Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Modal } from '../components/ui/Modal';
@@ -7,6 +7,7 @@ import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
 import { fetchWorkspaceContext, setThemeAction, switchTenantThunk } from '../store/actions';
 import { selectActiveTenant, selectBranches, selectTenants, selectThemeConfig } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface SubscriptionRow {
   _id: string;
@@ -37,8 +38,9 @@ export function PlatformTenantsPage() {
   const tenants = useAppSelector(selectTenants);
   const branches = useAppSelector(selectBranches);
   const theme = useAppSelector(selectThemeConfig);
+  const { format: formatMoney } = useCurrency();
 
-  const [tab, setTab] = useState<'tenants' | 'branches' | 'theme' | 'subscriptions' | 'health'>('tenants');
+  const [tab, setTab] = useState<'tenants' | 'branches' | 'theme' | 'ird' | 'subscriptions' | 'health'>('tenants');
   const [subs, setSubs] = useState<SubscriptionRow[]>([]);
   const [health, setHealth] = useState<HealthData | null>(null);
   const [usage, setUsage] = useState<{ branchesUsed: number; usersUsed: number }>({ branchesUsed: 0, usersUsed: 0 });
@@ -47,6 +49,8 @@ export function PlatformTenantsPage() {
   const [tName, setTName] = useState('');
   const [tVenueType, setTVenueType] = useState<string>(VenueType.CAFE);
   const [tPlan, setTPlan] = useState('Growth Multi-Branch');
+  const [tCurrency, setTCurrency] = useState('NPR');
+  const [tCurrencySymbol, setTCurrencySymbol] = useState('Rs.');
 
   const [branchModal, setBranchModal] = useState(false);
   const [bName, setBName] = useState('');
@@ -56,6 +60,19 @@ export function PlatformTenantsPage() {
   const [bSeats, setBSeats] = useState(50);
 
   const [themeSaving, setThemeSaving] = useState(false);
+
+  const [irdLegalName, setIrdLegalName] = useState('');
+  const [irdPan, setIrdPan] = useState('');
+  const [irdVatNo, setIrdVatNo] = useState('');
+  const [irdFiscalYear, setIrdFiscalYear] = useState('2083/84');
+  const [irdVatRate, setIrdVatRate] = useState(13);
+  const [irdServiceCharge, setIrdServiceCharge] = useState(10);
+  const [irdPrefix, setIrdPrefix] = useState('IRD-INV');
+  const [irdCbms, setIrdCbms] = useState(true);
+  const [currencyCode, setCurrencyCode] = useState('NPR');
+  const [currencySymbol, setCurrencySymbol] = useState('Rs.');
+  const [irdSaving, setIrdSaving] = useState(false);
+  const [irdSavedMsg, setIrdSavedMsg] = useState('');
 
   const loadExtras = () => {
     apiClient.get('/platform/subscriptions').then((res) => {
@@ -67,11 +84,31 @@ export function PlatformTenantsPage() {
 
   useEffect(() => {
     loadExtras();
+    if (activeTenant) {
+      setIrdLegalName(activeTenant.legalName || activeTenant.name || '');
+      setIrdPan(activeTenant.panNumber || '604829135');
+      setIrdVatNo(activeTenant.vatNumber || activeTenant.panNumber || '604829135');
+      setIrdFiscalYear(activeTenant.fiscalYear || '2083/84');
+      setIrdVatRate(activeTenant.vatRate ?? activeTenant.taxRate ?? 13);
+      setIrdServiceCharge(activeTenant.serviceChargeRate ?? 10);
+      setIrdPrefix(activeTenant.irdInvoicePrefix || 'IRD-INV');
+      setIrdCbms(activeTenant.irdCbmsEnabled !== false);
+      const code = activeTenant.currency || 'NPR';
+      setCurrencyCode(code);
+      setCurrencySymbol(resolveCurrencySymbol(code, activeTenant.currencySymbol));
+      setIrdSavedMsg('');
+    }
   }, [activeTenant?._id]);
 
   const createTenant = async (e: FormEvent) => {
     e.preventDefault();
-    const res = await apiClient.post('/platform/tenants', { name: tName, venueType: tVenueType, subscriptionPlan: tPlan });
+    const res = await apiClient.post('/platform/tenants', {
+      name: tName,
+      venueType: tVenueType,
+      subscriptionPlan: tPlan,
+      currency: tCurrency,
+      currencySymbol: tCurrencySymbol,
+    });
     setTenantModal(false);
     setTName('');
     await dispatch(switchTenantThunk(res.data._id) as never);
@@ -108,6 +145,30 @@ export function PlatformTenantsPage() {
     }
   };
 
+  const saveIrdConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    setIrdSaving(true);
+    setIrdSavedMsg('');
+    try {
+      await apiClient.patch('/platform/ird-config', {
+        legalName: irdLegalName,
+        panNumber: irdPan,
+        vatNumber: irdVatNo,
+        fiscalYear: irdFiscalYear,
+        vatRate: irdVatRate,
+        serviceChargeRate: irdServiceCharge,
+        irdInvoicePrefix: irdPrefix,
+        irdCbmsEnabled: irdCbms,
+        currency: currencyCode,
+        currencySymbol,
+      });
+      await dispatch(fetchWorkspaceContext() as never);
+      setIrdSavedMsg(`Saved Currency (${currencyCode} / ${currencySymbol}) & IRD Tax settings.`);
+    } finally {
+      setIrdSaving(false);
+    }
+  };
+
   const upgradeSub = async (sub: SubscriptionRow, planName: string, price: number, maxBranches: number) => {
     await apiClient.patch(`/platform/subscriptions/${sub._id}`, { planName, monthlyPrice: price, maxBranches });
     loadExtras();
@@ -117,7 +178,7 @@ export function PlatformTenantsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Platform, Tenants, Theme & App Health"
-        subtitle="Manage multi-tenant hospitality groups, branches, tenant-wise branding themes, billing plans, and runtime health."
+        subtitle="Manage multi-tenant hospitality groups, branches, tenant-wise branding themes, IRD tax & VAT setup, billing plans, and runtime health."
         actions={
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => setBranchModal(true)} className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">
@@ -136,6 +197,7 @@ export function PlatformTenantsPage() {
           { id: 'tenants', label: 'Tenants' },
           { id: 'branches', label: 'Branches' },
           { id: 'theme', label: 'Tenant Theme' },
+          { id: 'ird', label: 'Currency & IRD Tax' },
           { id: 'subscriptions', label: 'Subscriptions' },
           { id: 'health', label: 'App Health' },
         ].map((t) => (
@@ -154,13 +216,14 @@ export function PlatformTenantsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {tenants.map((t) => {
             const isActive = t._id === activeTenant?._id;
+            const sym = resolveCurrencySymbol(t.currency, t.currencySymbol);
             return (
               <div key={t._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 flex flex-col justify-between gap-4">
                 <div>
                   <div className="text-xs text-slate-500">{t.venueType} · {t.subscriptionPlan}</div>
                   <h3 className="text-lg font-semibold text-slate-900 dark:text-slate-100 mt-0.5">{t.name}</h3>
                   <div className="mt-2 text-xs text-slate-500 font-mono">
-                    {t.currency} · Tax {t.taxRate}% · {t.timezone}
+                    {t.currency} ({sym}) · Tax {t.taxRate}% · {t.timezone}
                   </div>
                 </div>
                 <div className="flex items-center justify-between pt-3 border-t border-slate-100 dark:border-slate-800">
@@ -271,6 +334,111 @@ export function PlatformTenantsPage() {
         </div>
       )}
 
+      {tab === 'ird' && (
+        <form onSubmit={saveIrdConfig} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5 max-w-2xl">
+          <div>
+            <h3 className="text-base font-semibold">Customizable Currency &amp; IRD Tax Billing ({activeTenant?.name})</h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Customize workspace currency &amp; display symbol (defaults to <span className="font-mono font-semibold">Rs.</span> for Nepalese Currency NPR) alongside Seller Legal Name, PAN/VAT registration, and CBMS invoice rules.
+            </p>
+          </div>
+
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">Workspace Currency &amp; Symbol</div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400">Currency Preset</label>
+                <select
+                  value={CURRENCY_PRESETS.some((p) => p.code === currencyCode) ? currencyCode : 'CUSTOM'}
+                  onChange={(e) => {
+                    const nextCode = e.target.value;
+                    if (nextCode === 'CUSTOM') return;
+                    setCurrencyCode(nextCode);
+                    setCurrencySymbol(resolveCurrencySymbol(nextCode));
+                  }}
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  {CURRENCY_PRESETS.map((p) => (
+                    <option key={p.code} value={p.code}>{p.code} — {p.name} ({p.symbol})</option>
+                  ))}
+                  <option value="CUSTOM">Custom Currency...</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400">Currency Code</label>
+                <input
+                  type="text"
+                  required
+                  value={currencyCode}
+                  onChange={(e) => {
+                    const code = e.target.value.toUpperCase();
+                    setCurrencyCode(code);
+                    if (code === 'NPR') setCurrencySymbol('Rs.');
+                  }}
+                  placeholder="NPR"
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400">Currency Symbol</label>
+                <input
+                  type="text"
+                  required
+                  value={currencySymbol}
+                  onChange={(e) => setCurrencySymbol(e.target.value)}
+                  placeholder="Rs."
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="text-[11px] text-slate-500">
+              Live Preview: <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{currencySymbol.length > 1 && !currencySymbol.endsWith(' ') ? `${currencySymbol} ` : currencySymbol}1,450.00</span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium mb-1">Registered Legal Entity Name</label>
+              <input type="text" required value={irdLegalName} onChange={(e) => setIrdLegalName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">IRD PAN Number</label>
+              <input type="text" required value={irdPan} onChange={(e) => setIrdPan(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">VAT Registration No.</label>
+              <input type="text" value={irdVatNo} onChange={(e) => setIrdVatNo(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Active Fiscal Year</label>
+              <input type="text" required value={irdFiscalYear} onChange={(e) => setIrdFiscalYear(e.target.value)} placeholder="2083/84" className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Invoice Number Prefix</label>
+              <input type="text" required value={irdPrefix} onChange={(e) => setIrdPrefix(e.target.value)} placeholder="IRD-INV" className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Standard VAT Rate (%)</label>
+              <input type="number" step="0.1" min={0} max={50} value={irdVatRate} onChange={(e) => setIrdVatRate(Number(e.target.value))} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Service Charge (%)</label>
+              <input type="number" step="0.1" min={0} max={25} value={irdServiceCharge} onChange={(e) => setIrdServiceCharge(Number(e.target.value))} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            </div>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+            <input type="checkbox" checked={irdCbms} onChange={(e) => setIrdCbms(e.target.checked)} className="rounded" />
+            <span>Enable real-time IRD CBMS invoice verification &amp; reprint tracking</span>
+          </label>
+          <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
+            <span className="text-xs text-emerald-600">{irdSavedMsg}</span>
+            <button type="submit" disabled={irdSaving} className="btn-accent px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-50">
+              {irdSaving ? 'Saving...' : 'Save Currency & IRD Settings'}
+            </button>
+          </div>
+        </form>
+      )}
+
       {tab === 'subscriptions' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -289,17 +457,17 @@ export function PlatformTenantsPage() {
               <div key={sub._id} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
                 <div className="flex items-center justify-between">
                   <h3 className="text-base font-semibold">{sub.planName}</h3>
-                  <span className="font-mono text-sm font-semibold">${sub.monthlyPrice}/mo</span>
+                  <span className="font-mono text-sm font-semibold">{formatMoney(sub.monthlyPrice)}/mo</span>
                 </div>
                 <div className="text-xs text-slate-500 font-mono">
                   {sub.billingCycle} · Up to {sub.maxBranches} branches · {sub.maxUsers} users · Renews {sub.renewalDate}
                 </div>
                 <div className="flex gap-2 pt-2">
                   <button type="button" onClick={() => upgradeSub(sub, 'Enterprise Hospitality', 349, 15)} className="px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">
-                    Set Enterprise ($349)
+                    Set Enterprise ({formatMoney(349, 0)})
                   </button>
                   <button type="button" onClick={() => upgradeSub(sub, 'Growth Multi-Branch', 179, 5)} className="px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">
-                    Set Growth ($179)
+                    Set Growth ({formatMoney(179, 0)})
                   </button>
                 </div>
               </div>
@@ -351,6 +519,28 @@ export function PlatformTenantsPage() {
                 <option value="Growth Multi-Branch">Growth Multi-Branch</option>
                 <option value="Enterprise Hospitality">Enterprise Hospitality</option>
               </select>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Default Currency</label>
+              <select
+                value={tCurrency}
+                onChange={(e) => {
+                  const code = e.target.value;
+                  setTCurrency(code);
+                  setTCurrencySymbol(resolveCurrencySymbol(code));
+                }}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {CURRENCY_PRESETS.map((p) => (
+                  <option key={p.code} value={p.code}>{p.code} ({p.symbol})</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Currency Symbol</label>
+              <input type="text" required value={tCurrencySymbol} onChange={(e) => setTCurrencySymbol(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">

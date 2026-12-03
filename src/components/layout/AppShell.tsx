@@ -2,10 +2,14 @@ import {
   Activity,
   BarChart3,
   Bell,
+  BookOpen,
+  Briefcase,
   Building2,
+  CalendarCheck,
   CalendarClock,
   ChefHat,
   ClipboardCheck,
+  ClipboardList,
   CreditCard,
   FileText,
   FolderOpen,
@@ -65,6 +69,7 @@ const NAV_SECTIONS: NavSection[] = [
     title: 'Front of House',
     items: [
       { to: '/pos', label: 'POS Terminal', icon: <ShoppingCart className="w-4 h-4" /> },
+      { to: '/orders', label: 'Orders Management', icon: <ClipboardList className="w-4 h-4" /> },
       { to: '/tables', label: 'Floor & Tables', icon: <UtensilsCrossed className="w-4 h-4" /> },
       { to: '/reservations', label: 'Reservations', icon: <CalendarClock className="w-4 h-4" /> },
       { to: '/online-orders', label: 'Online Orders', icon: <Globe className="w-4 h-4" /> },
@@ -74,7 +79,8 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Culinary & Ops',
     items: [
-      { to: '/kitchen', label: 'Kitchen Display', icon: <ChefHat className="w-4 h-4" /> },
+      { to: '/menu-management', label: 'Menu Management', icon: <BookOpen className="w-4 h-4" /> },
+      { to: '/kitchen', label: 'Kitchen Management', icon: <ChefHat className="w-4 h-4" /> },
       { to: '/production', label: 'Production & Prep', icon: <Activity className="w-4 h-4" /> },
       { to: '/retail', label: 'Retail Catalog', icon: <ShoppingBag className="w-4 h-4" /> },
       { to: '/catering', label: 'Catering Events', icon: <Store className="w-4 h-4" /> },
@@ -83,10 +89,12 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Supply & Workforce',
     items: [
-      { to: '/inventory', label: 'Inventory Stock', icon: <Package className="w-4 h-4" /> },
+      { to: '/inventory', label: 'Inventory Management', icon: <Package className="w-4 h-4" /> },
       { to: '/procurement', label: 'Procurement & POs', icon: <ClipboardCheck className="w-4 h-4" /> },
+      { to: '/hr', label: 'HR Management', icon: <Briefcase className="w-4 h-4" /> },
       { to: '/employees', label: 'Employees', icon: <Users className="w-4 h-4" /> },
-      { to: '/payroll', label: 'Payroll & Leave', icon: <Wallet className="w-4 h-4" /> },
+      { to: '/leave', label: 'Leave Management', icon: <CalendarCheck className="w-4 h-4" /> },
+      { to: '/payroll', label: 'Payroll Management', icon: <Wallet className="w-4 h-4" /> },
       { to: '/org', label: 'Org, Users & RBAC', icon: <UserCog className="w-4 h-4" /> },
     ],
   },

@@ -10,12 +10,16 @@ import {
   Patch,
   Post,
   Query,
+  UploadedFile,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { ALL_PERMISSIONS } from '@restro/shared';
 import { Model, Types } from 'mongoose';
 import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
+import { imageMulterOptions } from '../../common/media.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -33,9 +37,13 @@ import {
   LeaveRequest,
   PayrollRun,
   Role,
+  SalaryStructure,
   User,
 } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
+import { HrController } from './hr.controller.ts';
+import { LeaveController } from './leave.controller.ts';
+import { PayrollController } from './payroll.controller.ts';
 
 @Controller('api/organization')
 @UseGuards(AuthGuard)
@@ -50,8 +58,39 @@ export class OrganizationController {
     @Inject(getModelToken(LeaveRequest.name)) private readonly leaveModel: Model<LeaveRequest>,
     @Inject(getModelToken(Branch.name)) private readonly branchModel: Model<Branch>,
     @Inject(getModelToken(FinancialAccount.name)) private readonly accountModel: Model<FinancialAccount>,
+    @Inject(getModelToken(SalaryStructure.name)) private readonly salaryStructModel: Model<SalaryStructure>,
     @Inject(GovernanceService) private readonly governanceService: GovernanceService,
   ) {}
+
+  private sanitizeAvatarUrl(rawUrl: unknown): string | undefined {
+    const val = asCleanString(rawUrl, 300);
+    if (!val) return undefined;
+    if (val.startsWith('/api/media/') || val.startsWith('/src/assets/') || val.startsWith('https://')) {
+      return val;
+    }
+    return undefined;
+  }
+
+  @Post('upload-image')
+  @RequirePermissions('hr:write')
+  @UseInterceptors(FileInterceptor('file', imageMulterOptions))
+  async uploadEmployeeImage(
+    @CurrentUser() auth: AuthenticatedContext,
+    @UploadedFile() file: Express.Multer.File | undefined,
+  ) {
+    if (!file) throw new BadRequestException('Please select a valid PNG, JPG, WebP, or GIF image.');
+    const imageUrl = `/api/media/${file.filename}`;
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPLOAD',
+      resource: 'EmployeeAvatar',
+      resourceId: file.filename,
+      summary: `Uploaded employee profile photo ${file.originalname}`,
+    });
+    return { imageUrl };
+  }
 
   @Get('departments')
   async listDepartments(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
@@ -334,7 +373,12 @@ export class OrganizationController {
     if (!fullName || !email) throw new BadRequestException('Full name and email are required.');
     const branchIdStr = asCleanString(body?.branchId, 64);
     const branch = branchIdStr && Types.ObjectId.isValid(branchIdStr)
-      ? await this.branchModel.findById(branchIdStr).lean().exec()
+      ? await this.branchModel.findOne({ _id: new Types.ObjectId(branchIdStr), tenantId: new Types.ObjectId(auth.activeTenantId) }).lean().exec()
+      : null;
+
+    const structId = asCleanString(body?.salaryStructureId, 64);
+    const struct = structId && Types.ObjectId.isValid(structId)
+      ? await this.salaryStructModel.findOne({ _id: new Types.ObjectId(structId), tenantId: new Types.ObjectId(auth.activeTenantId) }).lean().exec()
       : null;
 
     const created = await this.empModel.create({
@@ -351,6 +395,19 @@ export class OrganizationController {
       baseMonthlySalary: asPositiveNumber(body?.baseMonthlySalary, 3200),
       shiftPattern: asCleanString(body?.shiftPattern, 80) || 'Day (09:00 - 17:00)',
       status: 'Active',
+      avatarUrl: this.sanitizeAvatarUrl(body?.avatarUrl) || '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg',
+      dateOfBirth: asCleanString(body?.dateOfBirth, 20),
+      gender: asCleanString(body?.gender, 30),
+      address: asCleanString(body?.address, 200),
+      emergencyContactName: asCleanString(body?.emergencyContactName, 80),
+      emergencyContactPhone: asCleanString(body?.emergencyContactPhone, 40),
+      bankName: asCleanString(body?.bankName, 80),
+      bankAccountLast4: asCleanString(body?.bankAccountLast4, 10),
+      taxIdPan: asCleanString(body?.taxIdPan, 30),
+      managerName: asCleanString(body?.managerName, 80),
+      salaryStructureId: struct ? String(struct._id) : '',
+      salaryStructureName: struct?.name ?? '',
+      bioNotes: asCleanString(body?.bioNotes, 400),
     });
 
     await this.governanceService.recordAudit({
@@ -369,15 +426,57 @@ export class OrganizationController {
   @RequirePermissions('hr:write')
   async updateEmployee(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid employee id');
+    const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const updates: Record<string, unknown> = {};
+
+    if (body.fullName) updates.fullName = asCleanString(body.fullName, 100);
+    if (body.email) updates.email = asCleanString(body.email, 120).toLowerCase();
+    if (body.phone !== undefined) updates.phone = asCleanString(body.phone, 40);
+    if (body.departmentName) updates.departmentName = asCleanString(body.departmentName, 80);
+    if (body.designationTitle) updates.designationTitle = asCleanString(body.designationTitle, 80);
+    if (body.employmentType) updates.employmentType = asCleanString(body.employmentType, 30);
+    if (body.status) updates.status = asCleanString(body.status, 30);
+    if (body.baseMonthlySalary !== undefined) updates.baseMonthlySalary = asPositiveNumber(body.baseMonthlySalary, 3200);
+    if (body.shiftPattern) updates.shiftPattern = asCleanString(body.shiftPattern, 80);
+    if (body.dateOfBirth !== undefined) updates.dateOfBirth = asCleanString(body.dateOfBirth, 20);
+    if (body.gender !== undefined) updates.gender = asCleanString(body.gender, 30);
+    if (body.address !== undefined) updates.address = asCleanString(body.address, 200);
+    if (body.emergencyContactName !== undefined) updates.emergencyContactName = asCleanString(body.emergencyContactName, 80);
+    if (body.emergencyContactPhone !== undefined) updates.emergencyContactPhone = asCleanString(body.emergencyContactPhone, 40);
+    if (body.bankName !== undefined) updates.bankName = asCleanString(body.bankName, 80);
+    if (body.bankAccountLast4 !== undefined) updates.bankAccountLast4 = asCleanString(body.bankAccountLast4, 10);
+    if (body.taxIdPan !== undefined) updates.taxIdPan = asCleanString(body.taxIdPan, 30);
+    if (body.managerName !== undefined) updates.managerName = asCleanString(body.managerName, 80);
+    if (body.bioNotes !== undefined) updates.bioNotes = asCleanString(body.bioNotes, 400);
+
+    const safeAvatar = this.sanitizeAvatarUrl(body.avatarUrl);
+    if (safeAvatar) updates.avatarUrl = safeAvatar;
+
+    if (body.branchId && Types.ObjectId.isValid(String(body.branchId))) {
+      const br = await this.branchModel.findOne({ _id: new Types.ObjectId(String(body.branchId)), tenantId }).lean().exec();
+      if (br) {
+        updates.branchId = br._id;
+        updates.branchName = br.name;
+      }
+    }
+
+    if (body.salaryStructureId !== undefined) {
+      const sId = asCleanString(body.salaryStructureId, 64);
+      if (sId && Types.ObjectId.isValid(sId)) {
+        const struct = await this.salaryStructModel.findOne({ _id: new Types.ObjectId(sId), tenantId }).lean().exec();
+        if (struct) {
+          updates.salaryStructureId = String(struct._id);
+          updates.salaryStructureName = struct.name;
+        }
+      } else {
+        updates.salaryStructureId = '';
+        updates.salaryStructureName = '';
+      }
+    }
+
     return this.empModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      {
-        $set: {
-          ...(body.status ? { status: asCleanString(body.status, 30) } : {}),
-          ...(body.baseMonthlySalary !== undefined ? { baseMonthlySalary: asPositiveNumber(body.baseMonthlySalary, 3200) } : {}),
-          ...(body.shiftPattern ? { shiftPattern: asCleanString(body.shiftPattern, 80) } : {}),
-        },
-      },
+      { _id: new Types.ObjectId(id), tenantId },
+      { $set: updates },
       { new: true },
     ).lean().exec();
   }
@@ -529,6 +628,6 @@ export class OrganizationController {
 }
 
 @Module({
-  controllers: [OrganizationController],
+  controllers: [OrganizationController, LeaveController, PayrollController, HrController],
 })
 export class OrganizationModule {}

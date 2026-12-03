@@ -4,6 +4,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import { selectActiveBranchId, selectActiveTenant, selectAuthToken } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface ReportResponse {
   reportType: string;
@@ -16,6 +17,7 @@ export function ReportsPage() {
   const tenant = useAppSelector(selectActiveTenant);
   const branchId = useAppSelector(selectActiveBranchId);
   const token = useAppSelector(selectAuthToken);
+  const { format: formatMoney } = useCurrency();
   const [reportType, setReportType] = useState<'sales_summary' | 'inventory_valuation' | 'payments_settlement'>('sales_summary');
   const [report, setReport] = useState<ReportResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -88,7 +90,7 @@ export function ReportsPage() {
             <div key={key} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
               <div className="text-xs text-slate-500 capitalize">{key.replace(/([A-Z])/g, ' $1')}</div>
               <div className="mt-1.5 text-xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                {typeof val === 'number' && !key.toLowerCase().includes('count') ? `$${val.toLocaleString()}` : String(val)}
+                {typeof val === 'number' && !key.toLowerCase().includes('count') ? formatMoney(val) : String(val)}
               </div>
             </div>
           ))}

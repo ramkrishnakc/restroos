@@ -52,3 +52,37 @@ h1, h2, h3, h4, .font-display {
 .border-accent {
   border-color: var(--accent-primary);
 }
+
+@media print {
+  body * {
+    visibility: hidden !important;
+  }
+  .ird-print-root,
+  .ird-print-root * {
+    visibility: visible !important;
+  }
+  .ird-print-root {
+    position: fixed !important;
+    inset: 0 !important;
+    margin: 0 auto !important;
+    padding: 12px !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: none !important;
+    overflow: visible !important;
+  }
+  .ird-print-root.thermal-80mm {
+    width: 80mm !important;
+    max-width: 80mm !important;
+    font-size: 11px !important;
+  }
+  .ird-print-root.a4-invoice {
+    width: 100% !important;
+    max-width: 190mm !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+}
+

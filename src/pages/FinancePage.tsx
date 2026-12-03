@@ -1,12 +1,14 @@
 import type { PaginationMeta } from '@restro/shared';
-import { Plus } from 'lucide-react';
+import { Plus, Printer } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { IrdBillModal } from '../components/billing/IrdBillModal';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import { selectActiveTenant } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface PaymentRow {
   _id: string;
@@ -31,6 +33,7 @@ interface AccountRow {
 
 export function FinancePage() {
   const tenant = useAppSelector(selectActiveTenant);
+  const { format, symbol } = useCurrency();
   const [tab, setTab] = useState<'payments' | 'accounts'>('payments');
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [payMeta, setPayMeta] = useState<PaginationMeta>();
@@ -40,6 +43,7 @@ export function FinancePage() {
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [printOrderId, setPrintOrderId] = useState<string | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -77,6 +81,13 @@ export function FinancePage() {
     loadData();
   };
 
+  const openIrdBillForOrder = async (orderNumber: string) => {
+    if (!orderNumber) return;
+    const res = await apiClient.get('/operations/orders', { params: { search: orderNumber, limit: 1 } });
+    const match = res.data.items?.[0];
+    if (match?._id) setPrintOrderId(match._id);
+  };
+
   const handleCreateAccount = async (e: FormEvent) => {
     e.preventDefault();
     await apiClient.post('/finance/accounts', { code, name, accountType, balance });
@@ -91,7 +102,7 @@ export function FinancePage() {
     <div className="space-y-6">
       <PageHeader
         title="Payments & Financial Accounts"
-        subtitle="Audit captured terminal settlements, issue refunds, and inspect your multi-branch Chart of Accounts."
+        subtitle="Audit captured terminal settlements, print IRD VAT bills, issue refunds, and inspect your Chart of Accounts."
         actions={
           tab === 'accounts' ? (
             <button type="button" onClick={() => setModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg">
@@ -128,21 +139,34 @@ export function FinancePage() {
             { key: 'referenceNumber', label: 'Reference', render: (r) => <span className="font-mono font-medium">{r.referenceNumber}</span> },
             { key: 'orderNumber', label: 'Order', render: (r) => <span className="font-mono text-xs">{r.orderNumber || '—'}</span> },
             { key: 'method', label: 'Method & Gateway', render: (r) => <div><div>{r.method}</div><div className="text-xs text-slate-500">{r.gateway}</div></div> },
-            { key: 'tipAmount', label: 'Tip', align: 'right', render: (r) => <span className="font-mono text-xs">${r.tipAmount.toFixed(2)}</span> },
-            { key: 'amount', label: 'Amount', align: 'right', render: (r) => <span className="font-mono font-semibold">${r.amount.toFixed(2)}</span> },
+            { key: 'tipAmount', label: 'Tip', align: 'right', render: (r) => <span className="font-mono text-xs">{format(r.tipAmount)}</span> },
+            { key: 'amount', label: 'Amount', align: 'right', render: (r) => <span className="font-mono font-semibold">{format(r.amount)}</span> },
             { key: 'status', label: 'Status', render: (r) => <span className={`text-xs font-medium ${r.status === 'Refunded' ? 'text-red-600' : 'text-emerald-600'}`}>{r.status}</span> },
             {
               key: 'actions',
               label: 'Action',
               align: 'right',
-              render: (r) =>
-                r.status === 'Captured' ? (
-                  <button type="button" onClick={() => handleRefund(r._id)} className="text-xs text-red-600 hover:underline">
-                    Issue Refund
-                  </button>
-                ) : (
-                  <span className="text-xs text-slate-400">—</span>
-                ),
+              render: (r) => (
+                <div className="inline-flex items-center gap-3">
+                  {r.orderNumber && (
+                    <button
+                      type="button"
+                      onClick={() => openIrdBillForOrder(r.orderNumber)}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-accent"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>IRD Bill</span>
+                    </button>
+                  )}
+                  {r.status === 'Captured' ? (
+                    <button type="button" onClick={() => handleRefund(r._id)} className="text-xs text-red-600 hover:underline">
+                      Issue Refund
+                    </button>
+                  ) : (
+                    <span className="text-xs text-slate-400">—</span>
+                  )}
+                </div>
+              ),
             },
           ]}
         />
@@ -163,10 +187,17 @@ export function FinancePage() {
             { key: 'code', label: 'Code', render: (r) => <span className="font-mono font-semibold">{r.code}</span> },
             { key: 'name', label: 'Account Name', render: (r) => <span className="font-medium">{r.name}</span> },
             { key: 'accountType', label: 'Classification', render: (r) => <span className="text-xs">{r.accountType}</span> },
-            { key: 'balance', label: 'Ledger Balance', align: 'right', render: (r) => <span className="font-mono font-semibold">${r.balance.toLocaleString('en-US', { minimumFractionDigits: 2 })}</span> },
+            { key: 'balance', label: 'Ledger Balance', align: 'right', render: (r) => <span className="font-mono font-semibold">{format(r.balance)}</span> },
           ]}
         />
       )}
+
+      <IrdBillModal
+        isOpen={Boolean(printOrderId)}
+        onClose={() => setPrintOrderId(null)}
+        orderId={printOrderId}
+        sellerFallback={tenant}
+      />
 
       <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Create Financial Account">
         <form onSubmit={handleCreateAccount} className="space-y-4">
@@ -184,7 +215,7 @@ export function FinancePage() {
             </div>
           </div>
           <div><label className="block text-xs font-medium mb-1">Account Name</label><input type="text" required value={name} onChange={(e) => setName(e.target.value)} placeholder="Private Dining & Events Revenue" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-          <div><label className="block text-xs font-medium mb-1">Opening Balance ($)</label><input type="number" step="0.01" value={balance} onChange={(e) => setBalance(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
+          <div><label className="block text-xs font-medium mb-1">Opening Balance ({symbol})</label><input type="number" step="0.01" value={balance} onChange={(e) => setBalance(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
             <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Create Account</button>

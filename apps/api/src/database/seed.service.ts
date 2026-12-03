@@ -1,7 +1,7 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { ALL_PERMISSIONS, RoleKey, VenueType } from '@restro/shared';
-import { Model } from 'mongoose';
+import { Model, Types } from 'mongoose';
 import { hashPassword } from '../common/security.ts';
 import {
   AppNotification,
@@ -15,25 +15,64 @@ import {
   DiningTable,
   Employee,
   FinancialAccount,
+  HrBenefit,
+  HrGoal,
+  HrPerformanceReview,
+  HrPolicy,
   IntegrationConfig,
+  InventoryBatch,
   InventoryItem,
+  InventoryLedgerEntry,
+  KitchenRoutingRule,
+  KitchenStation,
   KitchenTicket,
+  LeaveBalance,
+  LeaveHoliday,
+  LeavePolicy,
   LeaveRequest,
+  LeaveType,
   MarketingCampaign,
+  MenuCategory,
+  MenuDefinition,
   MenuItem,
+  ModifierGroup,
   PaymentRecord,
+  PayrollBatchRun,
+  PayrollPayment,
+  PayrollPeriod,
   PayrollRun,
   PosOrder,
+  PriceList,
   ProductionBatch,
+  ProductionPlan,
+  ProductionRecipe,
   PurchaseOrder,
   ReconciliationRecord,
   Reservation,
+  RetailBrand,
+  RetailBundle,
+  RetailLayoutZone,
+  RetailReturn,
+  RetailSerial,
+  RetailServiceTicket,
+  RetailSetting,
+  RetailWarranty,
   Role,
+  SalaryStructure,
+  StockAdjustment,
+  StockCount,
+  StockIssue,
+  StockReceipt,
+  StockReservation,
+  StockTransfer,
   SubscriptionRecord,
   Supplier,
   SystemLog,
+  TaxCategory,
   Tenant,
+  UnitOfMeasurement,
   User,
+  Warehouse,
 } from './schemas.ts';
 
 @Injectable()
@@ -69,11 +108,56 @@ export class SeedService implements OnModuleInit {
     @Inject(getModelToken(AppNotification.name)) private readonly notifModel: Model<AppNotification>,
     @Inject(getModelToken(SystemLog.name)) private readonly logModel: Model<SystemLog>,
     @Inject(getModelToken(AuditLog.name)) private readonly auditModel: Model<AuditLog>,
+    @Inject(getModelToken(MenuCategory.name)) private readonly menuCategoryModel: Model<MenuCategory>,
+    @Inject(getModelToken(MenuDefinition.name)) private readonly menuDefModel: Model<MenuDefinition>,
+    @Inject(getModelToken(ModifierGroup.name)) private readonly modifierGroupModel: Model<ModifierGroup>,
+    @Inject(getModelToken(PriceList.name)) private readonly priceListModel: Model<PriceList>,
+    @Inject(getModelToken(TaxCategory.name)) private readonly taxCategoryModel: Model<TaxCategory>,
+    @Inject(getModelToken(UnitOfMeasurement.name)) private readonly uomModel: Model<UnitOfMeasurement>,
+    @Inject(getModelToken(KitchenStation.name)) private readonly kitchenStationModel: Model<KitchenStation>,
+    @Inject(getModelToken(KitchenRoutingRule.name)) private readonly routingRuleModel: Model<KitchenRoutingRule>,
+    @Inject(getModelToken(Warehouse.name)) private readonly warehouseModel: Model<Warehouse>,
+    @Inject(getModelToken(InventoryBatch.name)) private readonly invBatchModel: Model<InventoryBatch>,
+    @Inject(getModelToken(InventoryLedgerEntry.name)) private readonly ledgerModel: Model<InventoryLedgerEntry>,
+    @Inject(getModelToken(StockAdjustment.name)) private readonly stockAdjModel: Model<StockAdjustment>,
+    @Inject(getModelToken(StockCount.name)) private readonly stockCountModel: Model<StockCount>,
+    @Inject(getModelToken(StockIssue.name)) private readonly stockIssueModel: Model<StockIssue>,
+    @Inject(getModelToken(StockReceipt.name)) private readonly stockReceiptModel: Model<StockReceipt>,
+    @Inject(getModelToken(StockReservation.name)) private readonly stockResModel: Model<StockReservation>,
+    @Inject(getModelToken(StockTransfer.name)) private readonly stockTransferModel: Model<StockTransfer>,
+    @Inject(getModelToken(RetailBrand.name)) private readonly retailBrandModel: Model<RetailBrand>,
+    @Inject(getModelToken(RetailBundle.name)) private readonly retailBundleModel: Model<RetailBundle>,
+    @Inject(getModelToken(RetailLayoutZone.name)) private readonly retailLayoutModel: Model<RetailLayoutZone>,
+    @Inject(getModelToken(RetailSerial.name)) private readonly retailSerialModel: Model<RetailSerial>,
+    @Inject(getModelToken(RetailReturn.name)) private readonly retailReturnModel: Model<RetailReturn>,
+    @Inject(getModelToken(RetailServiceTicket.name)) private readonly retailServiceModel: Model<RetailServiceTicket>,
+    @Inject(getModelToken(RetailWarranty.name)) private readonly retailWarrantyModel: Model<RetailWarranty>,
+    @Inject(getModelToken(RetailSetting.name)) private readonly retailSettingModel: Model<RetailSetting>,
+    @Inject(getModelToken(ProductionRecipe.name)) private readonly recipeModel: Model<ProductionRecipe>,
+    @Inject(getModelToken(ProductionPlan.name)) private readonly planModel: Model<ProductionPlan>,
+    @Inject(getModelToken(LeaveType.name)) private readonly leaveTypeModel: Model<LeaveType>,
+    @Inject(getModelToken(LeavePolicy.name)) private readonly leavePolicyModel: Model<LeavePolicy>,
+    @Inject(getModelToken(LeaveBalance.name)) private readonly leaveBalanceModel: Model<LeaveBalance>,
+    @Inject(getModelToken(LeaveHoliday.name)) private readonly leaveHolidayModel: Model<LeaveHoliday>,
+    @Inject(getModelToken(SalaryStructure.name)) private readonly salaryStructureModel: Model<SalaryStructure>,
+    @Inject(getModelToken(PayrollPeriod.name)) private readonly payrollPeriodModel: Model<PayrollPeriod>,
+    @Inject(getModelToken(PayrollBatchRun.name)) private readonly payrollBatchRunModel: Model<PayrollBatchRun>,
+    @Inject(getModelToken(PayrollPayment.name)) private readonly payrollPaymentModel: Model<PayrollPayment>,
+    @Inject(getModelToken(HrBenefit.name)) private readonly hrBenefitModel: Model<HrBenefit>,
+    @Inject(getModelToken(HrGoal.name)) private readonly hrGoalModel: Model<HrGoal>,
+    @Inject(getModelToken(HrPerformanceReview.name)) private readonly hrReviewModel: Model<HrPerformanceReview>,
+    @Inject(getModelToken(HrPolicy.name)) private readonly hrPolicyModel: Model<HrPolicy>,
   ) {}
 
   async onModuleInit(): Promise<void> {
     const existing = await this.tenantModel.countDocuments().exec();
-    if (existing > 0) return;
+    if (existing === 0) {
+      await this.seedCoreData();
+    }
+    await this.seedExtendedModulesIfEmpty();
+  }
+
+  private async seedCoreData(): Promise<void> {
 
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
     const isClaimedInitially = Boolean(envPasscode);
@@ -82,9 +166,10 @@ export class SeedService implements OnModuleInit {
       name: 'Saffron & Hearth Hospitality',
       slug: 'saffron-hearth',
       venueType: VenueType.RESTAURANT,
-      currency: 'USD',
-      timezone: 'America/Los_Angeles',
-      taxRate: 8.5,
+      currency: 'NPR',
+      currencySymbol: 'Rs.',
+      timezone: 'Asia/Kathmandu',
+      taxRate: 13,
       status: 'Active',
       subscriptionPlan: 'Enterprise Hospitality',
       isClaimed: isClaimedInitially,
@@ -718,4 +803,1301 @@ export class SeedService implements OnModuleInit {
       { tenantId: tenant1._id, level: 'INFO', module: 'Integrations', message: 'Stripe Terminal webhook heartbeat verified', latencyMs: 42, route: '/api/platform/integrations' },
     ]);
   }
+
+  private async seedExtendedModulesIfEmpty(): Promise<void> {
+    const tenants = await this.tenantModel.find().exec();
+    if (tenants.length === 0) return;
+    const tenant1 = tenants.find((t) => t.slug === 'saffron-hearth') ?? tenants[0]!;
+    const tenant2 = tenants.find((t) => t.slug === 'noir-bean-kitchens');
+
+    // Backfill IRD fields & customizable currency symbol on tenants if missing
+    for (const t of tenants) {
+      let dirty = false;
+      if (!t.currencySymbol) {
+        if (t.slug === 'saffron-hearth') {
+          t.currency = 'NPR';
+          t.currencySymbol = 'Rs.';
+        } else {
+          t.currencySymbol = t.currency === 'NPR' ? 'Rs.' : '$';
+        }
+        dirty = true;
+      }
+      if (!t.legalName) { t.legalName = `${t.name} Pvt. Ltd.`; dirty = true; }
+      if (!t.panNumber) { t.panNumber = t.slug === 'saffron-hearth' ? '604829135' : '609412780'; dirty = true; }
+      if (!t.vatNumber) { t.vatNumber = t.panNumber; dirty = true; }
+      if (!t.fiscalYear) { t.fiscalYear = '2083/84'; dirty = true; }
+      if (t.vatRate === undefined) { t.vatRate = 13; dirty = true; }
+      if (!t.irdInvoicePrefix) { t.irdInvoicePrefix = 'IRD-INV'; dirty = true; }
+      if (dirty) await t.save();
+    }
+
+    // Backfill orderStatus & paymentStatus on existing PosOrders
+    const allOrders = await this.orderModel.find().exec();
+    for (const ord of allOrders) {
+      if (!ord.orderStatus || !ord.paymentStatus) {
+        if (!ord.orderStatus) ord.orderStatus = 'Completed';
+        if (!ord.paymentStatus) ord.paymentStatus = 'Paid';
+        await ord.save();
+      }
+    }
+
+    // Backfill IRD invoice metadata on existing PosOrders
+    const ordersMissingIrd = await this.orderModel.find({ $or: [{ irdInvoiceNumber: { $exists: false } }, { irdInvoiceNumber: '' }] }).exec();
+    for (let idx = 0; idx < ordersMissingIrd.length; idx++) {
+      const ord = ordersMissingIrd[idx]!;
+      const taxable = Math.max(0, Number((ord.subtotal - ord.discountAmount).toFixed(2)));
+      ord.irdInvoiceNumber = `IRD-2083-${String(101 + idx).padStart(5, '0')}`;
+      ord.fiscalYear = '2083/84';
+      ord.invoiceType = 'TAX INVOICE';
+      ord.irdSyncStatus = 'Synced';
+      ord.taxableAmount = taxable;
+      ord.nonTaxableAmount = 0;
+      ord.vatRate = 13;
+      ord.irdVerificationCode = `CBMS-${ord.orderNumber.replace('ORD-', '')}-9A4F`;
+      await ord.save();
+    }
+
+    const menuItemsT1 = await this.menuModel.find({ tenantId: tenant1._id }).exec();
+    const branchesT1 = await this.branchModel.find({ tenantId: tenant1._id }).exec();
+
+    // 1. Units of Measurement
+    if ((await this.uomModel.countDocuments().exec()) === 0) {
+      await this.uomModel.create([
+        { tenantId: tenant1._id, name: 'Kilogram', symbol: 'kg', category: 'Weight', baseUnitSymbol: 'g', conversionFactor: 1000 },
+        { tenantId: tenant1._id, name: 'Gram', symbol: 'g', category: 'Weight', baseUnitSymbol: 'g', conversionFactor: 1 },
+        { tenantId: tenant1._id, name: 'Liter', symbol: 'L', category: 'Volume', baseUnitSymbol: 'ml', conversionFactor: 1000 },
+        { tenantId: tenant1._id, name: 'Milliliter', symbol: 'ml', category: 'Volume', baseUnitSymbol: 'ml', conversionFactor: 1 },
+        { tenantId: tenant1._id, name: 'Serving Portion', symbol: 'portion', category: 'Serving', baseUnitSymbol: 'portion', conversionFactor: 1 },
+        { tenantId: tenant1._id, name: 'Barista Cup', symbol: 'cup', category: 'Serving', baseUnitSymbol: 'cup', conversionFactor: 1 },
+        { tenantId: tenant1._id, name: 'Piece / Pastry', symbol: 'pcs', category: 'Count', baseUnitSymbol: 'pcs', conversionFactor: 1 },
+        { tenantId: tenant1._id, name: 'Bottle', symbol: 'btl', category: 'Count', baseUnitSymbol: 'btl', conversionFactor: 1 },
+      ]);
+      if (tenant2) {
+        await this.uomModel.create([
+          { tenantId: tenant2._id, name: 'Barista Cup', symbol: 'cup', category: 'Serving', baseUnitSymbol: 'cup', conversionFactor: 1 },
+          { tenantId: tenant2._id, name: 'Kilogram', symbol: 'kg', category: 'Weight', baseUnitSymbol: 'g', conversionFactor: 1000 },
+        ]);
+      }
+    }
+
+    // 2. Tax Categories (IRD compliant)
+    if ((await this.taxCategoryModel.countDocuments().exec()) === 0) {
+      const taxes = await this.taxCategoryModel.create([
+        { tenantId: tenant1._id, name: 'Standard VAT (13%)', code: 'VAT-13', rate: 13, taxType: 'VAT', isInclusive: false, isDefault: true, irdTaxCode: 'VAT13' },
+        { tenantId: tenant1._id, name: 'Zero-Rated Essential (0%)', code: 'ZERO-0', rate: 0, taxType: 'Exempt', isInclusive: false, isDefault: false, irdTaxCode: 'EXEMPT' },
+        { tenantId: tenant1._id, name: 'Bar & Spirits VAT (13%)', code: 'BAR-VAT13', rate: 13, taxType: 'VAT', isInclusive: false, isDefault: false, irdTaxCode: 'VAT13-ALC' },
+        { tenantId: tenant1._id, name: 'Banquet Service Charge (10%)', code: 'SVC-10', rate: 10, taxType: 'Service Charge', isInclusive: false, isDefault: false, irdTaxCode: 'SVC10' },
+      ]);
+      for (const item of menuItemsT1) {
+        if (!item.taxCategoryId) {
+          item.taxCategoryId = String(taxes[0]!._id);
+          item.taxCategoryName = taxes[0]!.name;
+          item.taxRateOverride = 13;
+          await item.save();
+        }
+      }
+    }
+
+    // 3. Menu Categories
+    if ((await this.menuCategoryModel.countDocuments().exec()) === 0) {
+      await this.menuCategoryModel.create([
+        { tenantId: tenant1._id, name: 'Bistro Grill', code: 'CAT-GRL', description: 'Wood-fired steaks, mains, and seasonal plates', displayOrder: 1, kitchenStationDefault: 'Grill', catalogScope: 'menu' },
+        { tenantId: tenant1._id, name: 'Barista & Espresso', code: 'CAT-ESP', description: 'Single-origin espresso and signature milk beverages', displayOrder: 2, kitchenStationDefault: 'Barista', catalogScope: 'menu' },
+        { tenantId: tenant1._id, name: 'Artisan Bakery', code: 'CAT-BAK', description: 'Laminated pastries, tarts, and hearth sourdough', displayOrder: 3, kitchenStationDefault: 'Bakery', catalogScope: 'menu' },
+        { tenantId: tenant1._id, name: 'Craft Cocktails', code: 'CAT-BAR', description: 'Smoked classics, infusions, and zero-proof tonics', displayOrder: 4, kitchenStationDefault: 'Bar', catalogScope: 'menu' },
+        { tenantId: tenant1._id, name: 'Retail Coffee', code: 'CAT-RTC', description: 'Whole bean bags and brewing equipment', displayOrder: 5, kitchenStationDefault: 'Barista', catalogScope: 'retail' },
+        { tenantId: tenant1._id, name: 'Retail Bakery', code: 'CAT-RTB', description: 'Packaged loaves and pastry gift boxes', displayOrder: 6, kitchenStationDefault: 'Bakery', catalogScope: 'retail' },
+        { tenantId: tenant1._id, name: 'Retail Bar', code: 'CAT-RTR', description: 'Bottled cocktail mixers and bitters', displayOrder: 7, kitchenStationDefault: 'Bar', catalogScope: 'retail' },
+      ]);
+    }
+
+    // 4. Modifier Groups
+    if ((await this.modifierGroupModel.countDocuments().exec()) === 0) {
+      const mods = await this.modifierGroupModel.create([
+        {
+          tenantId: tenant1._id, name: 'Steak Doneness & Crust', selectionType: 'single', required: true, minSelect: 1, maxSelect: 1,
+          options: [
+            { name: 'Rare', priceDelta: 0, isDefault: false, isAvailable: true },
+            { name: 'Medium-Rare', priceDelta: 0, isDefault: true, isAvailable: true },
+            { name: 'Medium', priceDelta: 0, isDefault: false, isAvailable: true },
+            { name: 'Medium-Well', priceDelta: 0, isDefault: false, isAvailable: true },
+            { name: 'Add Black Garlic Butter', priceDelta: 3.5, isDefault: false, isAvailable: true },
+          ],
+        },
+        {
+          tenantId: tenant1._id, name: 'Milk & Espresso Upgrade', selectionType: 'multiple', required: false, minSelect: 0, maxSelect: 3,
+          options: [
+            { name: 'Oat Milk (Barista Edition)', priceDelta: 1.0, isDefault: false, isAvailable: true },
+            { name: 'Almond Milk', priceDelta: 1.0, isDefault: false, isAvailable: true },
+            { name: 'Extra Ristretto Shot', priceDelta: 1.5, isDefault: false, isAvailable: true },
+            { name: 'Madagascar Vanilla Syrup', priceDelta: 0.75, isDefault: false, isAvailable: true },
+          ],
+        },
+        {
+          tenantId: tenant1._id, name: 'Sides & Dietary Add-Ons', selectionType: 'multiple', required: false, minSelect: 0, maxSelect: 4,
+          options: [
+            { name: 'Shaved Black Truffle', priceDelta: 6.0, isDefault: false, isAvailable: true },
+            { name: 'Gluten-Free Sourdough Swap', priceDelta: 2.0, isDefault: false, isAvailable: true },
+            { name: 'Extra Rosemary Jus', priceDelta: 1.5, isDefault: false, isAvailable: true },
+          ],
+        },
+      ]);
+
+      // Attach modifiers to menu items
+      for (const item of menuItemsT1) {
+        if (item.category === 'Bistro Grill' && item.modifierGroupIds.length === 0) {
+          item.modifierGroupIds = [String(mods[0]!._id), String(mods[2]!._id)];
+          await item.save();
+        } else if (item.category === 'Barista & Espresso' && item.modifierGroupIds.length === 0) {
+          item.modifierGroupIds = [String(mods[1]!._id)];
+          await item.save();
+        }
+      }
+    }
+
+    // 5. Price Lists
+    if ((await this.priceListModel.countDocuments().exec()) === 0) {
+      await this.priceListModel.create([
+        {
+          tenantId: tenant1._id, name: 'Standard Dine-In Rate', code: 'PL-STD', channel: 'POS', currency: 'USD',
+          adjustmentType: 'percent_discount', adjustmentValue: 0, itemOverrides: [],
+          validFrom: '2026-01-01', validTo: '2027-12-31', isActive: true,
+        },
+        {
+          tenantId: tenant1._id, name: 'Happy Hour Lounge (-20%)', code: 'PL-HH20', channel: 'Dine-In', currency: 'USD',
+          adjustmentType: 'percent_discount', adjustmentValue: 20,
+          itemOverrides: menuItemsT1[3] ? [{ menuItemId: String(menuItemsT1[3]._id), itemName: menuItemsT1[3].name, customPrice: 13.5 }] : [],
+          validFrom: '2026-11-01', validTo: '2027-03-31', isActive: true,
+        },
+        {
+          tenantId: tenant1._id, name: 'Aggregator Delivery (+12%)', code: 'PL-AGG12', channel: 'UberEats', currency: 'USD',
+          adjustmentType: 'percent_markup', adjustmentValue: 12, itemOverrides: [],
+          validFrom: '2026-01-01', validTo: '2027-12-31', isActive: true,
+        },
+      ]);
+    }
+
+    // 6. Menu Definitions (Menus & Menu Builder)
+    if ((await this.menuDefModel.countDocuments().exec()) === 0) {
+      const grillIds = menuItemsT1.filter((m) => m.category === 'Bistro Grill').map((m) => String(m._id));
+      const cafeIds = menuItemsT1.filter((m) => m.category === 'Barista & Espresso' || m.category === 'Artisan Bakery').map((m) => String(m._id));
+      const barIds = menuItemsT1.filter((m) => m.category === 'Craft Cocktails').map((m) => String(m._id));
+      await this.menuDefModel.create([
+        {
+          tenantId: tenant1._id, name: 'All-Day Flagship Dining Menu', code: 'MNU-ALLDAY',
+          description: 'Full bistro grill, tartines, barista espresso, and craft bar menu.',
+          channel: 'POS', branchIds: branchesT1.map((b) => String(b._id)),
+          activeFrom: '11:00', activeTo: '23:00', daysOfWeek: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+          sections: [
+            { title: 'Wood-Fired Grill & Mains', categoryName: 'Bistro Grill', itemIds: grillIds, displayOrder: 1 },
+            { title: 'Signature Cocktails', categoryName: 'Craft Cocktails', itemIds: barIds, displayOrder: 2 },
+            { title: 'Espresso & Pastry Finish', categoryName: 'Barista & Espresso', itemIds: cafeIds, displayOrder: 3 },
+          ],
+        },
+        {
+          tenantId: tenant1._id, name: 'Morning Bakery & Roastery Menu', code: 'MNU-AM',
+          description: 'Early morning laminated pastries and single-origin espresso bar.',
+          channel: 'All', branchIds: branchesT1.slice(0, 2).map((b) => String(b._id)),
+          activeFrom: '06:00', activeTo: '12:00', daysOfWeek: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
+          sections: [
+            { title: 'Morning Bakehouse', categoryName: 'Artisan Bakery', itemIds: cafeIds, displayOrder: 1 },
+          ],
+        },
+      ]);
+    }
+
+    // 7. Kitchen Stations
+    if ((await this.kitchenStationModel.countDocuments().exec()) === 0) {
+      await this.kitchenStationModel.create([
+        { tenantId: tenant1._id, branchId: branchesT1[0]?._id, name: 'Grill', code: 'KDS-GRL', printerName: 'Epson-TM88-Grill', displayColor: '#DC2626', slaMinutes: 14, maxConcurrentTickets: 12, assignedStaff: ['Marcus Chen'], autoPrintTicket: true },
+        { tenantId: tenant1._id, branchId: branchesT1[0]?._id, name: 'Hot Line', code: 'KDS-HOT', printerName: 'Epson-TM88-HotLine', displayColor: '#D97706', slaMinutes: 12, maxConcurrentTickets: 16, assignedStaff: ['Marcus Chen'], autoPrintTicket: true },
+        { tenantId: tenant1._id, branchId: branchesT1[1]?._id, name: 'Barista', code: 'KDS-ESP', printerName: 'Star-TSP100-Espresso', displayColor: '#059669', slaMinutes: 4, maxConcurrentTickets: 20, assignedStaff: ['Julian Ross'], autoPrintTicket: false },
+        { tenantId: tenant1._id, branchId: branchesT1[1]?._id, name: 'Bakery', code: 'KDS-BAK', printerName: 'Star-TSP100-Bake', displayColor: '#B45309', slaMinutes: 8, maxConcurrentTickets: 15, assignedStaff: ['Claire Moreau'], autoPrintTicket: false },
+        { tenantId: tenant1._id, branchId: branchesT1[2]?._id, name: 'Bar', code: 'KDS-BAR', printerName: 'Epson-TM88-Bar', displayColor: '#1D4ED8', slaMinutes: 5, maxConcurrentTickets: 18, assignedStaff: ['Julian Ross'], autoPrintTicket: true },
+      ]);
+    }
+
+    // 8. Kitchen Routing Rules
+    if ((await this.routingRuleModel.countDocuments().exec()) === 0) {
+      await this.routingRuleModel.create([
+        { tenantId: tenant1._id, name: 'Bistro Grill to Wood-Fired Grill', priority: 10, matchType: 'category', matchValue: 'Bistro Grill', targetStation: 'Grill', course: 'Main', autoRush: false },
+        { tenantId: tenant1._id, name: 'Espresso & Drinks to Barista', priority: 20, matchType: 'category', matchValue: 'Barista & Espresso', targetStation: 'Barista', course: 'Beverage', autoRush: false },
+        { tenantId: tenant1._id, name: 'Pastries to Bakery Station', priority: 30, matchType: 'category', matchValue: 'Artisan Bakery', targetStation: 'Bakery', course: 'Starter', autoRush: false },
+        { tenantId: tenant1._id, name: 'Cocktails to Craft Bar', priority: 40, matchType: 'category', matchValue: 'Craft Cocktails', targetStation: 'Bar', course: 'Beverage', autoRush: false },
+        { tenantId: tenant1._id, name: 'UberEats Priority Rush Escalation', priority: 5, matchType: 'channel', matchValue: 'UberEats', targetStation: 'Hot Line', course: 'Main', autoRush: true },
+      ]);
+    }
+
+    // 9. Warehouses
+    let warehouses = await this.warehouseModel.find({ tenantId: tenant1._id }).exec();
+    if (warehouses.length === 0) {
+      warehouses = await this.warehouseModel.create([
+        { tenantId: tenant1._id, branchId: branchesT1[0]?._id, branchName: branchesT1[0]?.name || 'Downtown Flagship', code: 'WH-CLD-01', name: 'Main Walk-In Cooler', warehouseType: 'Cold Storage', temperatureRange: '1°C – 4°C', managerName: 'Marcus Chen', capacityUnits: 4500, isDefault: true },
+        { tenantId: tenant1._id, branchId: branchesT1[1]?._id, branchName: branchesT1[1]?.name || 'Harbor Bakery', code: 'WH-DRY-02', name: 'Bakery Dry Pantry', warehouseType: 'Dry Store', temperatureRange: '16°C – 20°C', managerName: 'Claire Moreau', capacityUnits: 6000, isDefault: false },
+        { tenantId: tenant1._id, branchId: branchesT1[2]?._id, branchName: branchesT1[2]?.name || 'Skyline Craft Bar', code: 'WH-BAR-03', name: 'Bar Spirits Vault', warehouseType: 'Bar Cellar', temperatureRange: '14°C – 18°C', managerName: 'Julian Ross', capacityUnits: 2000, isDefault: false },
+      ]);
+    }
+
+    const invItems = await this.invModel.find({ tenantId: tenant1._id }).exec();
+    for (const inv of invItems) {
+      if (!inv.warehouseId && warehouses[0]) {
+        const wh = inv.category === 'Dry Goods' || inv.category === 'Coffee & Tea'
+          ? (warehouses[1] ?? warehouses[0])
+          : inv.category === 'Spirits & Wine'
+            ? (warehouses[2] ?? warehouses[0])
+            : warehouses[0];
+        inv.warehouseId = wh._id as Types.ObjectId;
+        inv.warehouseName = wh.name;
+        await inv.save();
+      }
+    }
+
+    // 10. Inventory Batches (Batch Expiry)
+    if ((await this.invBatchModel.countDocuments().exec()) === 0 && invItems.length > 0) {
+      const today = new Date();
+      const addDays = (days: number) => new Date(today.getTime() + days * 86400000).toISOString().slice(0, 10);
+      await this.invBatchModel.create([
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          inventoryItemId: String(invItems[0]!._id), itemName: invItems[0]!.name, sku: invItems[0]!.sku,
+          batchNumber: 'LOT-RIB-1128', quantity: 18, remainingQty: 14, unit: invItems[0]!.unit, unitCost: invItems[0]!.unitCost,
+          manufacturedDate: addDays(-4), expiryDate: addDays(4), supplierName: 'Golden Gate Meats', status: 'Expiring Soon',
+        },
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          inventoryItemId: String(invItems[4]?._id ?? invItems[0]!._id), itemName: invItems[4]?.name ?? invItems[0]!.name, sku: invItems[4]?.sku ?? invItems[0]!.sku,
+          batchNumber: 'LOT-BUT-1110', quantity: 12, remainingQty: 5, unit: 'kg', unitCost: 12.4,
+          manufacturedDate: addDays(-25), expiryDate: addDays(-2), supplierName: 'Marin Creamery', status: 'Expired',
+        },
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[1]?._id, warehouseName: warehouses[1]?.name || 'Bakery Dry Pantry',
+          inventoryItemId: String(invItems[1]?._id ?? invItems[0]!._id), itemName: invItems[1]?.name ?? invItems[0]!.name, sku: invItems[1]?.sku ?? invItems[0]!.sku,
+          batchNumber: 'LOT-FLR-1120', quantity: 50, remainingQty: 18, unit: 'kg', unitCost: 3.1,
+          manufacturedDate: addDays(-15), expiryDate: addDays(120), supplierName: 'Central Milling Co.', status: 'Active',
+        },
+      ]);
+    }
+
+    // 11. Inventory Ledger Entries
+    if ((await this.ledgerModel.countDocuments().exec()) === 0 && invItems.length > 0) {
+      await this.ledgerModel.create([
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          inventoryItemId: String(invItems[0]!._id), itemName: invItems[0]!.name, sku: invItems[0]!.sku,
+          movementType: 'Receipt', referenceNo: 'GRN-2026-041', qtyChange: 30, balanceAfter: 30, unit: invItems[0]!.unit,
+          unitCost: invItems[0]!.unitCost, totalValue: Number((30 * invItems[0]!.unitCost).toFixed(2)),
+          reason: 'Weekly prime meat delivery', performedBy: 'Marcus Chen',
+        },
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          inventoryItemId: String(invItems[0]!._id), itemName: invItems[0]!.name, sku: invItems[0]!.sku,
+          movementType: 'Issue', referenceNo: 'ISS-2026-019', qtyChange: -2, balanceAfter: 28, unit: invItems[0]!.unit,
+          unitCost: invItems[0]!.unitCost, totalValue: Number((2 * invItems[0]!.unitCost).toFixed(2)),
+          reason: 'Dinner service hot line prep', performedBy: 'Marcus Chen',
+        },
+      ]);
+    }
+
+    // 12. Stock Adjustments, Counts, Issues, Receipts, Reservations, Transfers
+    if ((await this.stockAdjModel.countDocuments().exec()) === 0 && invItems.length > 0) {
+      await this.stockAdjModel.create([
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          adjustmentNumber: 'ADJ-2026-011', inventoryItemId: String(invItems[0]!._id), itemName: invItems[0]!.name,
+          sku: invItems[0]!.sku, adjustmentType: 'Correction', qtyChange: -1, unit: invItems[0]!.unit, unitCost: invItems[0]!.unitCost,
+          reason: 'Trim loss during portioning', approvedBy: 'Elena Vance', status: 'Completed',
+        },
+      ]);
+    }
+
+    if ((await this.stockCountModel.countDocuments().exec()) === 0 && invItems.length > 0) {
+      await this.stockCountModel.create([
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          countNumber: 'CNT-2026-004', countDate: new Date().toISOString().slice(0, 10), countType: 'Cycle Count',
+          countedBy: 'Marcus Chen',
+          items: [
+            {
+              inventoryItemId: String(invItems[0]!._id), itemName: invItems[0]!.name, sku: invItems[0]!.sku,
+              unit: invItems[0]!.unit, systemQty: invItems[0]!.currentStock, countedQty: invItems[0]!.currentStock,
+              variance: 0, unitCost: invItems[0]!.unitCost,
+            },
+          ],
+          totalVarianceValue: 0, status: 'Posted',
+        },
+      ]);
+    }
+
+    if ((await this.stockIssueModel.countDocuments().exec()) === 0 && invItems.length > 0) {
+      await this.stockIssueModel.create([
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          issueNumber: 'ISS-2026-019', issuedToDepartment: 'Culinary & Hot Line', issuedToPerson: 'Marcus Chen',
+          items: [{ inventoryItemId: String(invItems[0]!._id), itemName: invItems[0]!.name, sku: invItems[0]!.sku, qty: 2, unit: invItems[0]!.unit, unitCost: invItems[0]!.unitCost }],
+          totalValue: Number((2 * invItems[0]!.unitCost).toFixed(2)), notes: 'Evening grill line mise en place', status: 'Issued',
+        },
+      ]);
+    }
+
+    if ((await this.stockReceiptModel.countDocuments().exec()) === 0 && invItems.length > 0) {
+      await this.stockReceiptModel.create([
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          receiptNumber: 'GRN-2026-041', poNumber: 'PO-2026-080', supplierName: 'Golden Gate Meats',
+          receivedDate: new Date().toISOString().slice(0, 10),
+          items: [{
+            inventoryItemId: String(invItems[0]!._id), itemName: invItems[0]!.name, sku: invItems[0]!.sku,
+            qty: 30, unit: invItems[0]!.unit, unitCost: invItems[0]!.unitCost, batchNumber: 'LOT-RIB-1128', expiryDate: '2026-12-08',
+          }],
+          totalValue: Number((30 * invItems[0]!.unitCost).toFixed(2)), receivedBy: 'Marcus Chen', notes: 'Temperature verified at 2.1°C', status: 'Received',
+        },
+      ]);
+    }
+
+    if ((await this.stockResModel.countDocuments().exec()) === 0 && invItems.length > 0) {
+      await this.stockResModel.create([
+        {
+          tenantId: tenant1._id, warehouseId: warehouses[0]?._id, warehouseName: warehouses[0]?.name || 'Main Walk-In Cooler',
+          reservationNumber: 'RSV-2026-007', inventoryItemId: String(invItems[0]!._id), itemName: invItems[0]!.name,
+          sku: invItems[0]!.sku, reservedQty: 8, unit: invItems[0]!.unit, purpose: 'Catering Event',
+          referenceLabel: 'Fintech Summit Executive Gala', neededByDate: '2026-12-14', status: 'Active',
+        },
+      ]);
+      invItems[0]!.reservedQty = 8;
+      await invItems[0]!.save();
+    }
+
+    if ((await this.stockTransferModel.countDocuments().exec()) === 0 && warehouses.length >= 2 && invItems.length > 1) {
+      await this.stockTransferModel.create([
+        {
+          tenantId: tenant1._id, transferNumber: 'TRF-2026-012',
+          fromWarehouseId: String(warehouses[1]!._id), fromWarehouseName: warehouses[1]!.name,
+          toWarehouseId: String(warehouses[0]!._id), toWarehouseName: warehouses[0]!.name,
+          items: [{ inventoryItemId: String(invItems[1]!._id), itemName: invItems[1]!.name, sku: invItems[1]!.sku, qty: 10, unit: invItems[1]!.unit }],
+          requestedBy: 'Claire Moreau', notes: 'Bistro sourdough breading restock', status: 'In Transit',
+        },
+      ]);
+    }
+
+    // 13. Retail Management Seed Data
+    if ((await this.retailBrandModel.countDocuments().exec()) === 0) {
+      await this.retailBrandModel.create([
+        { tenantId: tenant1._id, name: 'Himalayan Roast Co.', code: 'HRC', country: 'Nepal', website: 'https://himalayanroast.example.com', supportContact: 'support@himalayanroast.example.com', description: 'Single-origin specialty Arabica beans and packaged roast merchandise.', isActive: true },
+        { tenantId: tenant1._id, name: 'BaristaCraft Hardware', code: 'BCH', country: 'Italy', website: 'https://baristacraft.example.com', supportContact: 'warranty@baristacraft.example.com', description: 'Precision burr grinders, pour-over kettles, and brewing gear.', isActive: true },
+        { tenantId: tenant1._id, name: 'Saffron Hearth Artisanal', code: 'SHA', country: 'Nepal', website: 'https://saffronhearth.example.com', supportContact: 'concierge@saffronhearth.example.com', description: 'House-crafted spice blends, infused syrups, and bakery gift tins.', isActive: true },
+      ]);
+    }
+
+    // Ensure hardware retail items exist with serial tracking & warranty metadata
+    let retailItems = await this.menuModel.find({ tenantId: tenant1._id, itemType: 'retail' }).exec();
+    const hasGrinder = retailItems.some((m) => m.sku === 'RTL-GRD-900');
+    if (!hasGrinder) {
+      const createdGear = await this.menuModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: branchesT1[1]?._id ?? branchesT1[0]?._id,
+          name: 'BaristaCraft Conical Burr Grinder',
+          sku: 'RTL-GRD-900',
+          category: 'Retail Coffee',
+          itemType: 'retail',
+          kitchenStation: 'Barista',
+          price: 185,
+          cost: 105,
+          stockQty: 14,
+          isAvailable: true,
+          imageUrl: '/src/assets/images/restro_artisan_espresso_1796012070568.jpg',
+          description: '64mm stainless steel stepless conical burr espresso grinder.',
+          uomCode: 'pcs',
+          brandName: 'BaristaCraft Hardware',
+          barcode: '8901234560901',
+          trackSerials: true,
+          warrantyMonths: 24,
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: branchesT1[1]?._id ?? branchesT1[0]?._id,
+          name: 'Precision Temperature Pour-Over Kettle',
+          sku: 'RTL-KTL-420',
+          category: 'Retail Coffee',
+          itemType: 'retail',
+          kitchenStation: 'Barista',
+          price: 95,
+          cost: 52,
+          stockQty: 22,
+          isAvailable: true,
+          imageUrl: '/src/assets/images/restro_artisan_espresso_1796012070568.jpg',
+          description: 'Matte black gooseneck kettle with PID digital temperature hold.',
+          uomCode: 'pcs',
+          brandName: 'BaristaCraft Hardware',
+          barcode: '8901234560420',
+          trackSerials: true,
+          warrantyMonths: 12,
+        },
+      ]);
+      retailItems = [...retailItems, ...createdGear];
+    }
+
+    for (const ri of retailItems) {
+      let dirty = false;
+      if (!ri.brandName) { ri.brandName = 'Saffron Hearth Artisanal'; dirty = true; }
+      if (!ri.barcode) { ri.barcode = `890${String(ri.sku || '100').replace(/[^0-9]/g, '').padEnd(10, '4').slice(0, 10)}`; dirty = true; }
+      if (dirty) await ri.save();
+    }
+
+    if ((await this.retailBundleModel.countDocuments().exec()) === 0 && retailItems.length > 0) {
+      const first = retailItems[0]!;
+      const second = retailItems[1] ?? retailItems[0]!;
+      await this.retailBundleModel.create([
+        {
+          tenantId: tenant1._id,
+          name: 'Home Barista Starter Kit',
+          sku: 'BND-BARISTA-01',
+          bundlePrice: Number(((first.price + second.price) * 0.85).toFixed(2)),
+          compareAtPrice: Number((first.price + second.price).toFixed(2)),
+          items: [
+            { menuItemId: String(first._id), itemName: first.name, sku: first.sku, qty: 1 },
+            ...(second._id !== first._id ? [{ menuItemId: String(second._id), itemName: second.name, sku: second.sku, qty: 1 }] : []),
+          ],
+          description: 'Curated home brewing bundle with 15% combo savings.',
+          imageUrl: '/src/assets/images/restro_artisan_espresso_1796012070568.jpg',
+          isActive: true,
+        },
+      ]);
+    }
+
+    if ((await this.retailLayoutModel.countDocuments().exec()) === 0) {
+      await this.retailLayoutModel.create([
+        { tenantId: tenant1._id, branchId: branchesT1[0]?._id, zoneName: 'Front Roastery Wall Bay', zoneCode: 'ZN-WALL-A1', zoneType: 'Wall Bay', aisle: 'Aisle 1', shelvesCount: 5, capacityUnits: 120, assignedCategories: ['Retail Coffee'], assignedSkus: retailItems.slice(0, 2).map((r) => r.sku), notes: 'Eye-level single-origin bags and seasonal blends', isActive: true },
+        { tenantId: tenant1._id, branchId: branchesT1[0]?._id, zoneName: 'Brew Gear Demo Island', zoneCode: 'ZN-ISL-B1', zoneType: 'Island Gondola', aisle: 'Center Atrium', shelvesCount: 3, capacityUnits: 45, assignedCategories: ['Retail Coffee'], assignedSkus: ['RTL-GRD-900', 'RTL-KTL-420'], notes: 'Live grinder & pour-over demonstration counter', isActive: true },
+        { tenantId: tenant1._id, branchId: branchesT1[0]?._id, zoneName: 'Checkout Impulse Counter', zoneCode: 'ZN-CHK-C1', zoneType: 'Checkout Counter', aisle: 'POS Counter', shelvesCount: 2, capacityUnits: 80, assignedCategories: ['Artisan Bakery'], assignedSkus: [], notes: 'Packaged biscotti, gift cards & bottled syrups', isActive: true },
+      ]);
+    }
+
+    if ((await this.retailSerialModel.countDocuments().exec()) === 0) {
+      const grinder = retailItems.find((m) => m.sku === 'RTL-GRD-900') ?? retailItems[0];
+      const kettle = retailItems.find((m) => m.sku === 'RTL-KTL-420') ?? retailItems[0];
+      if (grinder) {
+        await this.retailSerialModel.create([
+          { tenantId: tenant1._id, menuItemId: String(grinder._id), itemName: grinder.name, sku: grinder.sku, serialNumber: 'BCH-GRD-2026-001', batchNumber: 'LOT-EQ-09', warehouseName: 'Downtown Flagship Floor', status: 'Sold', orderNumber: 'ORD-10421', customerName: 'Aarav Shrestha', soldAt: '2026-11-22', warrantyMonths: 24, warrantyExpiresAt: '2028-11-22', notes: 'Registered at POS checkout' },
+          { tenantId: tenant1._id, menuItemId: String(grinder._id), itemName: grinder.name, sku: grinder.sku, serialNumber: 'BCH-GRD-2026-002', batchNumber: 'LOT-EQ-09', warehouseName: 'Downtown Flagship Floor', status: 'In Stock', warrantyMonths: 24, notes: 'Sealed box on Demo Island' },
+          { tenantId: tenant1._id, menuItemId: String(grinder._id), itemName: grinder.name, sku: grinder.sku, serialNumber: 'BCH-GRD-2026-003', batchNumber: 'LOT-EQ-09', warehouseName: 'Harbor Bakery & Roastery', status: 'In Service', orderNumber: 'ORD-10388', customerName: 'Nisha Gurung', soldAt: '2026-10-12', warrantyMonths: 24, warrantyExpiresAt: '2028-10-12', notes: 'Routine burr alignment check' },
+          ...(kettle ? [{ tenantId: tenant1._id, menuItemId: String(kettle._id), itemName: kettle.name, sku: kettle.sku, serialNumber: 'BCH-KTL-2026-014', batchNumber: 'LOT-EQ-11', warehouseName: 'Downtown Flagship Floor', status: 'In Stock' as const, warrantyMonths: 12, notes: 'Ready for retail sale' }] : []),
+        ]);
+      }
+    }
+
+    if ((await this.retailReturnModel.countDocuments().exec()) === 0 && retailItems[0]) {
+      await this.retailReturnModel.create([
+        {
+          tenantId: tenant1._id,
+          returnNumber: 'RMA-2026-104',
+          orderNumber: 'ORD-10395',
+          customerName: 'Rohan Adhikari',
+          items: [{ menuItemId: String(retailItems[0]._id), itemName: retailItems[0].name, sku: retailItems[0].sku, qty: 1, unitPrice: retailItems[0].price }],
+          returnReason: 'Customer preferred finer grind size',
+          condition: 'Unopened',
+          resolution: 'Exchange',
+          refundAmount: retailItems[0].price,
+          restocked: true,
+          status: 'Completed',
+          processedBy: 'Elena Vance',
+        },
+      ]);
+    }
+
+    if ((await this.retailServiceModel.countDocuments().exec()) === 0) {
+      await this.retailServiceModel.create([
+        { tenantId: tenant1._id, ticketNumber: 'SRV-2026-021', customerName: 'Nisha Gurung', customerPhone: '+977-9841002211', itemName: 'BaristaCraft Conical Burr Grinder', serialNumber: 'BCH-GRD-2026-003', serviceType: 'Calibration & Setup', fee: 25, assignedTechnician: 'Julian Ross', promisedDate: '2026-12-06', notes: 'Zero-point burr calibration and cleaning', status: 'In Progress' },
+        { tenantId: tenant1._id, ticketNumber: 'SRV-2026-022', customerName: 'Kiran Thapa', customerPhone: '+977-9801122334', itemName: 'Precision Temperature Pour-Over Kettle', serialNumber: 'BCH-KTL-2026-009', serviceType: 'Warranty Inspection', fee: 0, assignedTechnician: 'Julian Ross', promisedDate: '2026-12-08', notes: 'Check base power contact sensitivity', status: 'Queued' },
+      ]);
+    }
+
+    if ((await this.retailWarrantyModel.countDocuments().exec()) === 0 && retailItems.length > 0) {
+      const grinder = retailItems.find((m) => m.sku === 'RTL-GRD-900') ?? retailItems[0]!;
+      await this.retailWarrantyModel.create([
+        { tenantId: tenant1._id, warrantyNumber: 'WRN-2026-501', menuItemId: String(grinder._id), itemName: grinder.name, serialNumber: 'BCH-GRD-2026-001', orderNumber: 'ORD-10421', customerName: 'Aarav Shrestha', coverageMonths: 24, startDate: '2026-11-22', endDate: '2028-11-22', coverageTerms: '24-month motor & burr housing parts coverage', claimCount: 0, status: 'Active' },
+        { tenantId: tenant1._id, warrantyNumber: 'WRN-2026-498', menuItemId: String(grinder._id), itemName: grinder.name, serialNumber: 'BCH-GRD-2026-003', orderNumber: 'ORD-10388', customerName: 'Nisha Gurung', coverageMonths: 24, startDate: '2026-10-12', endDate: '2028-10-12', coverageTerms: '24-month motor & burr housing parts coverage', claimCount: 1, lastClaimNotes: 'Burr alignment service logged under SRV-2026-021', status: 'Claim Open' },
+      ]);
+    }
+
+    if ((await this.retailSettingModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0) {
+      await this.retailSettingModel.create({
+        tenantId: tenant1._id,
+        storeDisplayName: 'Saffron & Hearth Retail Counter',
+        defaultWarrantyMonths: 12,
+        returnWindowDays: 14,
+        autoGenerateSerials: true,
+        requireSerialOnHighValue: true,
+        highValueThreshold: 50,
+        barcodeFormat: 'EAN-13',
+        receiptFooterNote: 'Thank you for shopping with Saffron & Hearth. Keep IRD bill for warranty & exchanges.',
+        allowNegativeRetailStock: false,
+        defaultTaxCategoryCode: 'VAT13',
+        enableStoreLayoutZones: true,
+      });
+    }
+
+    // 14. Production Management Recipes & Production Plans Seed Data
+    let recipes = await this.recipeModel.find({ tenantId: tenant1._id }).exec();
+    if (recipes.length === 0) {
+      const flour = invItems.find((i) => i.name.toLowerCase().includes('flour')) ?? invItems[0];
+      const butter = invItems.find((i) => i.name.toLowerCase().includes('butter')) ?? invItems[0];
+      const beef = invItems.find((i) => i.name.toLowerCase().includes('ribeye')) ?? invItems[0];
+      const coffee = invItems.find((i) => i.name.toLowerCase().includes('espresso') || i.category.includes('Coffee')) ?? invItems[0];
+      const pastryMenu = menuItemsT1.find((m) => m.category === 'Artisan Bakery');
+
+      recipes = await this.recipeModel.create([
+        {
+          tenantId: tenant1._id,
+          recipeCode: 'RCP-CRO-24',
+          name: 'Laminated Butter Croissant Batch',
+          outputItemId: pastryMenu ? String(pastryMenu._id) : '',
+          outputItemName: 'Butter Croissant Batch',
+          department: 'Bakery & Pastry Lab',
+          yieldQty: 24,
+          yieldUnit: 'pcs',
+          prepTimeMinutes: 140,
+          laborCostPerBatch: 18,
+          overheadCostPerBatch: 6,
+          ingredients: [
+            ...(flour ? [{ inventoryItemId: String(flour._id), itemName: flour.name, sku: flour.sku, qty: 2.5, unit: flour.unit, unitCost: flour.unitCost }] : []),
+            ...(butter ? [{ inventoryItemId: String(butter._id), itemName: butter.name, sku: butter.sku, qty: 1.4, unit: butter.unit, unitCost: butter.unitCost }] : []),
+          ],
+          instructions: '1. Mix detrempe dough and rest 4h chilled. 2. Lock-in cultured butter slab and execute 3 single folds. 3. Proof at 26°C for 90 min, egg wash, bake 200°C for 17 min.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          recipeCode: 'RCP-SRD-12',
+          name: 'Heritage Country Sourdough Loaves',
+          outputItemId: '',
+          outputItemName: 'Country Sourdough Loaves',
+          department: 'Bakery & Pastry Lab',
+          yieldQty: 12,
+          yieldUnit: 'loaves',
+          prepTimeMinutes: 180,
+          laborCostPerBatch: 22,
+          overheadCostPerBatch: 9,
+          ingredients: flour ? [{ inventoryItemId: String(flour._id), itemName: flour.name, sku: flour.sku, qty: 6, unit: flour.unit, unitCost: flour.unitCost }] : [],
+          instructions: '1. Autolyse 60m. 2. Fold levain and sea salt over 4 sets. 3. Cold retard overnight and bake in steam deck oven at 240°C.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          recipeCode: 'RCP-JUS-10',
+          name: 'Roasted Marrow & Demi-Glace Base',
+          outputItemId: '',
+          outputItemName: 'Wood-Fired Steak Jus',
+          department: 'Central Hot Prep',
+          yieldQty: 10,
+          yieldUnit: 'L',
+          prepTimeMinutes: 240,
+          laborCostPerBatch: 25,
+          overheadCostPerBatch: 12,
+          ingredients: beef ? [{ inventoryItemId: String(beef._id), itemName: beef.name, sku: beef.sku, qty: 3, unit: beef.unit, unitCost: beef.unitCost }] : [],
+          instructions: 'Roast trimmings at 220°C, deglaze with red wine reduction, simmer 4 hours and strain through chinois.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          recipeCode: 'RCP-CLD-15',
+          name: 'Single-Origin Cold Brew Concentrate',
+          outputItemId: '',
+          outputItemName: 'Cold Brew Concentrate Keg',
+          department: 'Roastery & Beverage Lab',
+          yieldQty: 15,
+          yieldUnit: 'L',
+          prepTimeMinutes: 40,
+          laborCostPerBatch: 10,
+          overheadCostPerBatch: 4,
+          ingredients: coffee ? [{ inventoryItemId: String(coffee._id), itemName: coffee.name, sku: coffee.sku, qty: 2.2, unit: coffee.unit, unitCost: coffee.unitCost }] : [],
+          instructions: 'Coarse grind single-origin beans, steep 18h in filtered chilled water at 4°C, double paper filter.',
+          isActive: true,
+        },
+      ]);
+    }
+
+    if ((await this.planModel.countDocuments().exec()) === 0 && recipes.length > 0) {
+      const todayStr = new Date().toISOString().slice(0, 10);
+      await this.planModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: branchesT1[1]?._id ?? branchesT1[0]?._id,
+          planCode: 'PLN-2026-AM1',
+          title: 'Morning Bakehouse & Roastery Production Run',
+          planDate: todayStr,
+          shift: 'Morning',
+          department: 'Bakery & Pastry Lab',
+          assignedLead: 'Claire Moreau',
+          items: recipes.slice(0, 2).map((r) => ({
+            recipeId: String(r._id),
+            recipeCode: r.recipeCode,
+            productName: r.outputItemName,
+            targetBatches: 2,
+            targetQty: r.yieldQty * 2,
+            unit: r.yieldUnit,
+          })),
+          priority: 'High',
+          notes: 'Prioritize flagship brunch croissant delivery by 07:30.',
+          status: 'In Execution',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: branchesT1[0]?._id,
+          planCode: 'PLN-2026-PM1',
+          title: 'Evening Dinner Sauces & Cold Brew Prep',
+          planDate: todayStr,
+          shift: 'Afternoon',
+          department: 'Central Hot Prep',
+          assignedLead: 'Marcus Chen',
+          items: recipes.slice(2, 4).map((r) => ({
+            recipeId: String(r._id),
+            recipeCode: r.recipeCode,
+            productName: r.outputItemName,
+            targetBatches: 1,
+            targetQty: r.yieldQty,
+            unit: r.yieldUnit,
+          })),
+          priority: 'Normal',
+          notes: 'Standard commissary replenishment before 17:00 dinner service.',
+          status: 'Scheduled',
+        },
+      ]);
+    }
+
+    // 14. LEAVE MANAGEMENT SEED DATA
+    const employeesT1 = await this.empModel.find({ tenantId: tenant1._id }).exec();
+    let leaveTypes = await this.leaveTypeModel.find({ tenantId: tenant1._id }).exec();
+    if (leaveTypes.length === 0) {
+      leaveTypes = await this.leaveTypeModel.create([
+        {
+          tenantId: tenant1._id,
+          name: 'Annual Leave',
+          code: 'AL',
+          annualAllowanceDays: 18,
+          paidLeave: true,
+          accrualRatePerMonth: 1.5,
+          carryForwardMaxDays: 10,
+          requiresDocument: false,
+          minNoticeDays: 3,
+          colorHex: '#059669',
+          description: 'Earned annual vacation leave accrued monthly per Nepal Labor Act.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Sick Leave',
+          code: 'SL',
+          annualAllowanceDays: 12,
+          paidLeave: true,
+          accrualRatePerMonth: 1,
+          carryForwardMaxDays: 6,
+          requiresDocument: true,
+          minNoticeDays: 0,
+          colorHex: '#D97706',
+          description: 'Medical recovery leave; doctor certificate required for 3+ consecutive days.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Casual & Personal Leave',
+          code: 'CL',
+          annualAllowanceDays: 6,
+          paidLeave: true,
+          accrualRatePerMonth: 0.5,
+          carryForwardMaxDays: 0,
+          requiresDocument: false,
+          minNoticeDays: 1,
+          colorHex: '#2563EB',
+          description: 'Short-notice personal errands and urgent household leave.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Festival & Mourning Leave',
+          code: 'FML',
+          annualAllowanceDays: 13,
+          paidLeave: true,
+          accrualRatePerMonth: 0,
+          carryForwardMaxDays: 0,
+          requiresDocument: false,
+          minNoticeDays: 2,
+          colorHex: '#7C3AED',
+          description: 'Cultural observance and statutory mourning allowance.',
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Unpaid Leave (LWP)',
+          code: 'UL',
+          annualAllowanceDays: 30,
+          paidLeave: false,
+          accrualRatePerMonth: 0,
+          carryForwardMaxDays: 0,
+          requiresDocument: false,
+          minNoticeDays: 5,
+          colorHex: '#64748B',
+          description: 'Approved leave without pay; prorated automatically during payroll runs.',
+          isActive: true,
+        },
+      ]);
+    }
+
+    if ((await this.leavePolicyModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0) {
+      await this.leavePolicyModel.create([
+        {
+          tenantId: tenant1._id,
+          name: 'Standard Full-Time Hospitality Policy',
+          policyCode: 'LP-FT-2026',
+          appliesToEmploymentTypes: 'Full-Time',
+          carryForwardEnabled: true,
+          maxCarryForwardDays: 10,
+          encashmentAllowed: true,
+          probationEligibleDays: 90,
+          approvalLevels: 1,
+          sandwichRuleEnabled: false,
+          autoApproveWithinDays: 0,
+          notes: 'Up to 10 days unused Annual Leave may carry forward or be encashed at fiscal year close.',
+          isDefault: true,
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Part-Time & Shift Courier Policy',
+          policyCode: 'LP-PT-2026',
+          appliesToEmploymentTypes: 'Part-Time, Seasonal',
+          carryForwardEnabled: false,
+          maxCarryForwardDays: 0,
+          encashmentAllowed: false,
+          probationEligibleDays: 30,
+          approvalLevels: 1,
+          sandwichRuleEnabled: false,
+          autoApproveWithinDays: 0,
+          notes: 'Pro-rata sick and casual leave based on scheduled shifts.',
+          isDefault: false,
+          isActive: true,
+        },
+      ]);
+    }
+
+    if ((await this.leaveHolidayModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0) {
+      await this.leaveHolidayModel.create([
+        { tenantId: tenant1._id, name: 'International Workers Day', date: '2026-05-01', holidayType: 'Public Holiday', isPaid: true, recurringAnnual: true, description: 'Statutory paid holiday across all venues.' },
+        { tenantId: tenant1._id, name: 'Dashain Festival Break', date: '2026-10-19', endDate: '2026-10-22', holidayType: 'Festival', isPaid: true, recurringAnnual: true, description: 'Reduced skeleton kitchen shift schedule with holiday double-time.' },
+        { tenantId: tenant1._id, name: 'Tihar Deepawali Celebration', date: '2026-11-08', endDate: '2026-11-10', holidayType: 'Festival', isPaid: true, recurringAnnual: true, description: 'Festival of lights hospitality holiday.' },
+        { tenantId: tenant1._id, name: 'Christmas Day Brunch Special', date: '2026-12-25', holidayType: 'Company Off', isPaid: true, recurringAnnual: true, description: 'Rotational holiday credit granted for brunch staff.' },
+        { tenantId: tenant1._id, name: 'Year-End Inventory & Deep Clean Day', date: '2026-12-31', holidayType: 'Optional', isPaid: true, recurringAnnual: false, description: 'Non-service staff optional off after morning stock count.' },
+      ]);
+    }
+
+    // Backfill employee fields + LeaveBalances
+    const existingLeaves = await this.leaveModel.find({ tenantId: tenant1._id }).exec();
+    for (const lr of existingLeaves) {
+      if (!lr.employeeId) {
+        const matchedEmp = employeesT1.find((e) => e.fullName === lr.employeeName);
+        if (matchedEmp) {
+          lr.employeeId = String(matchedEmp._id);
+          lr.employeeCode = matchedEmp.employeeCode;
+          lr.departmentName = matchedEmp.departmentName;
+          await lr.save();
+        }
+      }
+    }
+
+    if ((await this.leaveBalanceModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && employeesT1.length > 0 && leaveTypes.length > 0) {
+      const balanceDocs: Array<Record<string, unknown>> = [];
+      for (const emp of employeesT1) {
+        for (const lt of leaveTypes.slice(0, 3)) {
+          const used = existingLeaves
+            .filter((r) => (r.employeeId === String(emp._id) || r.employeeName === emp.fullName) && r.leaveType === lt.name && r.status === 'Approved')
+            .reduce((s, r) => s + r.daysCount, 0);
+          const pending = existingLeaves
+            .filter((r) => (r.employeeId === String(emp._id) || r.employeeName === emp.fullName) && r.leaveType === lt.name && r.status === 'Pending')
+            .reduce((s, r) => s + r.daysCount, 0);
+          const carried = lt.code === 'AL' ? 2 : 0;
+          const alloc = lt.annualAllowanceDays;
+          balanceDocs.push({
+            tenantId: tenant1._id,
+            employeeId: String(emp._id),
+            employeeName: emp.fullName,
+            employeeCode: emp.employeeCode,
+            departmentName: emp.departmentName,
+            leaveTypeId: String(lt._id),
+            leaveTypeName: lt.name,
+            leaveTypeCode: lt.code,
+            year: 2026,
+            allocatedDays: alloc,
+            carriedForwardDays: carried,
+            usedDays: used,
+            pendingDays: pending,
+            remainingDays: Math.max(0, alloc + carried - used - pending),
+          });
+        }
+      }
+      await this.leaveBalanceModel.create(balanceDocs);
+    }
+
+    // 15. PAYROLL MANAGEMENT SEED DATA
+    let salaryStructures = await this.salaryStructureModel.find({ tenantId: tenant1._id }).exec();
+    if (salaryStructures.length === 0) {
+      salaryStructures = await this.salaryStructureModel.create([
+        {
+          tenantId: tenant1._id,
+          name: 'Management & Salaried Tier',
+          code: 'SS-MGMT',
+          employmentType: 'Full-Time',
+          payFrequency: 'Monthly',
+          basicPercent: 60,
+          hraPercent: 25,
+          allowanceFixed: 4500,
+          overtimeHourlyRate: 450,
+          providentFundPercent: 10,
+          socialSecurityPercent: 1,
+          taxRatePercent: 8,
+          latePenaltyPerDay: 0,
+          description: 'Executive chefs, venue managers, and salaried administrative leads.',
+          isDefault: false,
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Standard Culinary & FOH Structure',
+          code: 'SS-STD',
+          employmentType: 'Full-Time',
+          payFrequency: 'Monthly',
+          basicPercent: 60,
+          hraPercent: 20,
+          allowanceFixed: 2500,
+          overtimeHourlyRate: 300,
+          providentFundPercent: 10,
+          socialSecurityPercent: 1,
+          taxRatePercent: 4,
+          latePenaltyPerDay: 250,
+          description: 'Standard structure with meal/housing allowance, SSF, and PF contribution.',
+          isDefault: true,
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Part-Time & Dispatch Courier Tier',
+          code: 'SS-PT',
+          employmentType: 'Part-Time',
+          payFrequency: 'Bi-Weekly',
+          basicPercent: 80,
+          hraPercent: 10,
+          allowanceFixed: 1000,
+          overtimeHourlyRate: 240,
+          providentFundPercent: 0,
+          socialSecurityPercent: 1,
+          taxRatePercent: 1,
+          latePenaltyPerDay: 150,
+          description: 'Shift-based riders and part-time floor assistants.',
+          isDefault: false,
+          isActive: true,
+        },
+      ]);
+    }
+
+    // Backfill employee salary structure & extended profile data
+    const mgmtStruct = salaryStructures.find((s) => s.code === 'SS-MGMT') ?? salaryStructures[0];
+    const stdStruct = salaryStructures.find((s) => s.code === 'SS-STD') ?? salaryStructures[0];
+    const ptStruct = salaryStructures.find((s) => s.code === 'SS-PT') ?? stdStruct;
+
+    for (let i = 0; i < employeesT1.length; i++) {
+      const emp = employeesT1[i]!;
+      let changed = false;
+      if (!emp.salaryStructureId && stdStruct) {
+        const chosen = emp.employmentType === 'Part-Time'
+          ? ptStruct
+          : emp.baseMonthlySalary >= 6000
+            ? mgmtStruct
+            : stdStruct;
+        if (chosen) {
+          emp.salaryStructureId = String(chosen._id);
+          emp.salaryStructureName = chosen.name;
+          changed = true;
+        }
+      }
+      if (!emp.bankName) {
+        emp.bankName = i % 2 === 0 ? 'Nabil Bank Ltd.' : 'Global IME Bank';
+        emp.bankAccountLast4 = String(4100 + i * 37);
+        emp.taxIdPan = `3049812${10 + i}`;
+        emp.managerName = emp.employeeCode === 'EMP-1001' ? 'Board of Directors' : 'Elena Vance';
+        emp.emergencyContactName = `Family Contact (${emp.fullName.split(' ')[0]})`;
+        emp.emergencyContactPhone = '+977 9801-5520' + String(10 + i);
+        emp.address = 'Kathmandu Hospitality District, Ward 3';
+        changed = true;
+      }
+      if (changed) await emp.save();
+    }
+
+    let payPeriods = await this.payrollPeriodModel.find({ tenantId: tenant1._id }).exec();
+    if (payPeriods.length === 0) {
+      payPeriods = await this.payrollPeriodModel.create([
+        {
+          tenantId: tenant1._id,
+          periodCode: 'PP-2026-11B',
+          name: 'Nov 2026 — Cycle 2',
+          frequency: 'Bi-Weekly',
+          startDate: '2026-11-16',
+          endDate: '2026-11-30',
+          payDate: '2026-12-01',
+          workingDays: 13,
+          status: 'Closed',
+        },
+        {
+          tenantId: tenant1._id,
+          periodCode: 'PP-2026-12A',
+          name: 'Dec 2026 — Cycle 1',
+          frequency: 'Bi-Weekly',
+          startDate: '2026-12-01',
+          endDate: '2026-12-15',
+          payDate: '2026-12-16',
+          workingDays: 13,
+          status: 'Open',
+        },
+        {
+          tenantId: tenant1._id,
+          periodCode: 'PP-2026-12M',
+          name: 'Dec 2026 — Monthly Closing',
+          frequency: 'Monthly',
+          startDate: '2026-12-01',
+          endDate: '2026-12-31',
+          payDate: '2027-01-02',
+          workingDays: 26,
+          status: 'Open',
+        },
+      ]);
+    }
+
+    const novPeriod = payPeriods.find((p) => p.periodCode === 'PP-2026-11B') ?? payPeriods[0];
+    let batchRuns = await this.payrollBatchRunModel.find({ tenantId: tenant1._id }).exec();
+    const existingSlips = await this.payrollModel.find({ tenantId: tenant1._id }).exec();
+
+    if (batchRuns.length === 0 && existingSlips.length > 0) {
+      const totalGross = existingSlips.reduce((s, p) => s + (p.grossPay || p.basePay + p.overtimeAndTips), 0);
+      const totalDeductions = existingSlips.reduce((s, p) => s + (p.deductions || 0), 0);
+      const totalNet = existingSlips.reduce((s, p) => s + p.netPay, 0);
+      const paidCount = existingSlips.filter((p) => p.status === 'Paid').length;
+
+      const createdRun = await this.payrollBatchRunModel.create({
+        tenantId: tenant1._id,
+        runNumber: 'PRUN-2026-11B',
+        periodId: novPeriod ? String(novPeriod._id) : '',
+        periodLabel: 'Nov 2026 — Cycle 2',
+        payDate: '2026-12-01',
+        departmentFilter: 'All Departments',
+        employeeCount: existingSlips.length,
+        totalGross: Number(totalGross.toFixed(2)),
+        totalDeductions: Number(totalDeductions.toFixed(2)),
+        totalNet: Number(totalNet.toFixed(2)),
+        paidCount,
+        status: paidCount === existingSlips.length ? 'Completed' : paidCount > 0 ? 'Partially Paid' : 'Approved',
+        executedBy: 'Elena Vance',
+        notes: 'Year-end November second cycle settlement.',
+      });
+      batchRuns = [createdRun];
+
+      for (const slip of existingSlips) {
+        const matchedEmp = employeesT1.find((e) => e.employeeCode === slip.employeeCode || e.fullName === slip.employeeName);
+        slip.batchRunId = String(createdRun._id);
+        slip.runNumber = createdRun.runNumber;
+        slip.periodId = novPeriod ? String(novPeriod._id) : '';
+        if (matchedEmp) slip.employeeId = String(matchedEmp._id);
+        slip.salaryStructureName = matchedEmp?.salaryStructureName || 'Standard Culinary & FOH Structure';
+        slip.basicPay = slip.basicPay || Number((slip.basePay * 0.65).toFixed(2));
+        slip.allowances = slip.allowances || Number((slip.basePay * 0.35).toFixed(2));
+        slip.grossPay = slip.grossPay || Number((slip.basePay + slip.overtimeAndTips).toFixed(2));
+        slip.taxDeduction = slip.taxDeduction || Number((slip.deductions * 0.4).toFixed(2));
+        slip.pfDeduction = slip.pfDeduction || Number((slip.deductions * 0.6).toFixed(2));
+        slip.paymentMethod = slip.paymentMethod || 'Bank Transfer';
+        if (slip.status === 'Paid' && !slip.paymentReference) {
+          slip.paymentReference = `NEFT-${slip.employeeCode || 'EMP'}-11B`;
+          slip.paidBy = 'Elena Vance';
+        }
+        await slip.save();
+      }
+    }
+
+    if ((await this.payrollPaymentModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0) {
+      const paidSlips = existingSlips.filter((s) => s.status === 'Paid');
+      if (paidSlips.length > 0) {
+        await this.payrollPaymentModel.create(
+          paidSlips.map((s, idx) => ({
+            tenantId: tenant1._id,
+            paymentNumber: `PAYOUT-2026-${String(idx + 1).padStart(4, '0')}`,
+            payrollSlipId: String(s._id),
+            batchRunId: s.batchRunId || (batchRuns[0] ? String(batchRuns[0]._id) : ''),
+            runNumber: s.runNumber || 'PRUN-2026-11B',
+            periodLabel: s.periodLabel,
+            employeeName: s.employeeName,
+            employeeCode: s.employeeCode,
+            amount: s.netPay,
+            paymentMethod: s.paymentMethod || 'Bank Transfer',
+            paymentReference: s.paymentReference || `NEFT-${s.employeeCode}-11B`,
+            bankAccountHint: 'Nabil Bank ****4100',
+            paidBy: 'Elena Vance',
+            paidAt: s.paidAt ?? new Date(),
+            status: 'Settled' as const,
+          })),
+        );
+      }
+    }
+
+    // 16. HR MANAGEMENT SEED DATA (BENEFITS, GOALS, PERFORMANCE REVIEWS, POLICIES)
+    if ((await this.hrBenefitModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0) {
+      const allEmpIds = employeesT1.map((e) => String(e._id));
+      const ftEmpIds = employeesT1.filter((e) => e.employmentType === 'Full-Time').map((e) => String(e._id));
+      await this.hrBenefitModel.create([
+        {
+          tenantId: tenant1._id,
+          name: 'Comprehensive Health & Accident Insurance',
+          code: 'BEN-MED',
+          category: 'Health & Medical',
+          provider: 'Himalayan General Insurance',
+          employerContribution: 1800,
+          employeeContribution: 450,
+          frequency: 'Monthly',
+          eligibility: 'All Full-Time Staff after 90 days',
+          description: 'Hospitalization, OPD consultations, and kitchen accident medical coverage.',
+          enrolledEmployeeIds: ftEmpIds,
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Provident Fund & SSF Retirement Match',
+          code: 'BEN-PF',
+          category: 'Retirement & PF',
+          provider: 'Social Security Fund Nepal',
+          employerContribution: 2500,
+          employeeContribution: 2500,
+          frequency: 'Monthly',
+          eligibility: 'Permanent & Salaried Staff',
+          description: '10% matched retirement contribution deposited monthly.',
+          enrolledEmployeeIds: ftEmpIds,
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Complimentary Shift Meals & Barista Allowance',
+          code: 'BEN-MEAL',
+          category: 'Meal & Hospitality',
+          provider: 'In-House Commissary',
+          employerContribution: 3200,
+          employeeContribution: 0,
+          frequency: 'Monthly',
+          eligibility: 'All Active Staff',
+          description: 'Two hot staff meals and specialty coffee beverages per worked shift.',
+          enrolledEmployeeIds: allEmpIds,
+          isActive: true,
+        },
+        {
+          tenantId: tenant1._id,
+          name: 'Late-Night Safe Commute Allowance',
+          code: 'BEN-TRN',
+          category: 'Transport & Housing',
+          provider: 'Fleet Stipend',
+          employerContribution: 1500,
+          employeeContribution: 0,
+          frequency: 'Monthly',
+          eligibility: 'Evening & Closing Shifts',
+          description: 'Safe ride-share reimbursement for shifts ending past 22:00.',
+          enrolledEmployeeIds: employeesT1.slice(3).map((e) => String(e._id)),
+          isActive: true,
+        },
+      ]);
+    }
+
+    if ((await this.hrGoalModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && employeesT1.length > 0) {
+      await this.hrGoalModel.create([
+        {
+          tenantId: tenant1._id,
+          employeeId: String(employeesT1[0]!._id),
+          employeeName: employeesT1[0]!.fullName,
+          employeeCode: employeesT1[0]!.employeeCode,
+          departmentName: employeesT1[0]!.departmentName,
+          title: 'Achieve 96% Guest Satisfaction Score Across Flagship Dining',
+          category: 'Service Quality',
+          metricTarget: '96% Positive Guest Feedback',
+          currentValue: 92,
+          targetValue: 96,
+          unit: '%',
+          progressPct: 88,
+          dueDate: '2026-12-31',
+          weightPct: 40,
+          status: 'On Track',
+          notes: 'Weekly table-touch audits and floor coach training underway.',
+        },
+        {
+          tenantId: tenant1._id,
+          employeeId: String(employeesT1[1]?._id ?? employeesT1[0]!._id),
+          employeeName: employeesT1[1]?.fullName ?? employeesT1[0]!.fullName,
+          employeeCode: employeesT1[1]?.employeeCode ?? employeesT1[0]!.employeeCode,
+          departmentName: employeesT1[1]?.departmentName ?? 'Culinary & Hot Line',
+          title: 'Reduce Hot-Line Food Waste Below 3.0% COGS',
+          category: 'Cost & Waste',
+          metricTarget: '< 3.0% Food Waste Rate',
+          currentValue: 3.4,
+          targetValue: 3.0,
+          unit: '% waste',
+          progressPct: 76,
+          dueDate: '2026-12-28',
+          weightPct: 35,
+          status: 'On Track',
+          notes: 'Daily batch yield logs synchronized with Inventory Batch Expiry.',
+        },
+        {
+          tenantId: tenant1._id,
+          employeeId: String(employeesT1[2]?._id ?? employeesT1[0]!._id),
+          employeeName: employeesT1[2]?.fullName ?? employeesT1[0]!.fullName,
+          employeeCode: employeesT1[2]?.employeeCode ?? employeesT1[0]!.employeeCode,
+          departmentName: employeesT1[2]?.departmentName ?? 'Bakery & Pastry Lab',
+          title: 'Zero Morning Croissant & Sourdough Stockouts Before 11:00',
+          category: 'Culinary & Kitchen',
+          metricTarget: '30 Consecutive Zero-Stockout Mornings',
+          currentValue: 26,
+          targetValue: 30,
+          unit: 'days',
+          progressPct: 87,
+          dueDate: '2026-12-20',
+          weightPct: 30,
+          status: 'On Track',
+          notes: 'Production Simulator helps right-size 04:30 bake batches.',
+        },
+        {
+          tenantId: tenant1._id,
+          employeeId: String(employeesT1[4]?._id ?? employeesT1[0]!._id),
+          employeeName: employeesT1[4]?.fullName ?? employeesT1[0]!.fullName,
+          employeeCode: employeesT1[4]?.employeeCode ?? employeesT1[0]!.employeeCode,
+          departmentName: employeesT1[4]?.departmentName ?? 'Front of House Service',
+          title: 'Enroll 150 Repeat Guests Into Loyalty & Retail Gift Program',
+          category: 'Revenue & Upsell',
+          metricTarget: '150 Enrolled Loyalty Members',
+          currentValue: 94,
+          targetValue: 150,
+          unit: 'guests',
+          progressPct: 63,
+          dueDate: '2026-12-31',
+          weightPct: 25,
+          status: 'At Risk',
+          notes: 'Add QR table tent prompt during dinner settlement.',
+        },
+      ]);
+    }
+
+    if ((await this.hrReviewModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && employeesT1.length > 0) {
+      await this.hrReviewModel.create([
+        {
+          tenantId: tenant1._id,
+          employeeId: String(employeesT1[1]?._id ?? employeesT1[0]!._id),
+          employeeName: employeesT1[1]?.fullName ?? 'Marcus Chen',
+          employeeCode: employeesT1[1]?.employeeCode ?? 'EMP-1002',
+          departmentName: employeesT1[1]?.departmentName ?? 'Culinary & Hot Line',
+          reviewerName: 'Elena Vance',
+          reviewPeriod: 'Q4 2026',
+          reviewType: 'Quarterly',
+          rating: 4.8,
+          kpiScore: 94,
+          strengths: 'Exceptional pass discipline during peak weekend dinner rushes; mentored two line cooks.',
+          improvements: 'Standardize prep sheet handoff notes for afternoon commissary transitions.',
+          goalsSummary: 'On track on COGS waste reduction and menu seasonal engineering.',
+          recommendation: 'Merit Raise',
+          status: 'Acknowledged',
+        },
+        {
+          tenantId: tenant1._id,
+          employeeId: String(employeesT1[2]?._id ?? employeesT1[0]!._id),
+          employeeName: employeesT1[2]?.fullName ?? 'Claire Moreau',
+          employeeCode: employeesT1[2]?.employeeCode ?? 'EMP-1003',
+          departmentName: employeesT1[2]?.departmentName ?? 'Bakery & Pastry Lab',
+          reviewerName: 'Elena Vance',
+          reviewPeriod: 'Q4 2026',
+          reviewType: 'Quarterly',
+          rating: 4.6,
+          kpiScore: 91,
+          strengths: 'Consistent lamination quality across 27-layer viennoiserie batches.',
+          improvements: 'Cross-train one apprentice baker for weekend early-morning redundancy.',
+          goalsSummary: 'Strong morning stock availability and recipe BOM precision.',
+          recommendation: 'Retain',
+          status: 'Submitted',
+        },
+        {
+          tenantId: tenant1._id,
+          employeeId: String(employeesT1[4]?._id ?? employeesT1[0]!._id),
+          employeeName: employeesT1[4]?.fullName ?? 'Hannah Kim',
+          employeeCode: employeesT1[4]?.employeeCode ?? 'EMP-1005',
+          departmentName: employeesT1[4]?.departmentName ?? 'Front of House Service',
+          reviewerName: 'Elena Vance',
+          reviewPeriod: 'Q4 2026',
+          reviewType: 'Probation',
+          rating: 4.3,
+          kpiScore: 86,
+          strengths: 'Zero POS cash drawer discrepancies and fast IRD billing turnaround.',
+          improvements: 'Continue increasing retail bundle upsell mentions at counter checkout.',
+          goalsSummary: '63% progress toward Q4 loyalty enrollment goal.',
+          recommendation: 'Retain',
+          status: 'Submitted',
+        },
+      ]);
+    }
+
+    if ((await this.hrPolicyModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0) {
+      const ackSubset = employeesT1.slice(0, 4).map((e) => String(e._id));
+      await this.hrPolicyModel.create([
+        {
+          tenantId: tenant1._id,
+          title: 'Hospitality Code of Conduct & Guest Courtesy',
+          policyCode: 'POL-HR-001',
+          category: 'Code of Conduct',
+          version: '2.1',
+          effectiveDate: '2026-01-01',
+          mandatoryAck: true,
+          summary: 'Standards for respectful workplace behavior, guest etiquette, conflict resolution, and zero harassment.',
+          content: 'All RestroOS venue team members uphold mutual respect across kitchen, floor, bar, and dispatch teams. Any guest escalation must be calmly routed to the Shift Manager or General Manager.',
+          acknowledgedByEmployeeIds: employeesT1.map((e) => String(e._id)),
+          status: 'Active',
+        },
+        {
+          tenantId: tenant1._id,
+          title: 'HACCP Food Safety, Cold-Chain & Kitchen Hygiene',
+          policyCode: 'POL-OPS-004',
+          category: 'Food Safety & Hygiene',
+          version: '1.4',
+          effectiveDate: '2026-03-15',
+          mandatoryAck: true,
+          summary: 'Mandatory handwashing intervals, batch FIFO labeling, allergen cross-contact prevention, and chiller logs.',
+          content: 'Walk-in chillers must remain 2°C–4°C. Every prepared commissary batch must carry an expiry tag synchronized with Inventory Batch Tracking.',
+          acknowledgedByEmployeeIds: ackSubset,
+          status: 'Active',
+        },
+        {
+          tenantId: tenant1._id,
+          title: 'Service Charge Distribution, Tips & Fair Scheduling',
+          policyCode: 'POL-COMP-002',
+          category: 'Compensation & Tips',
+          version: '1.2',
+          effectiveDate: '2026-07-01',
+          mandatoryAck: true,
+          summary: 'Transparent point-based pool distribution of tips and service charges across FOH and culinary support.',
+          content: 'Collected card tips and service charge pools are settled per pay period and itemized transparently on each employee payslip.',
+          acknowledgedByEmployeeIds: ackSubset,
+          status: 'Active',
+        },
+        {
+          tenantId: tenant1._id,
+          title: 'POS Security, IRD Billing & Guest Privacy Policy',
+          policyCode: 'POL-SEC-003',
+          category: 'Data Privacy',
+          version: '1.0',
+          effectiveDate: '2026-09-01',
+          mandatoryAck: true,
+          summary: 'Protection of guest PAN details, payment references, and mandatory IRD invoice issuance on every completed sale.',
+          content: 'Staff must never share POS credentials or export customer contact lists outside authorized RestroOS workflows.',
+          acknowledgedByEmployeeIds: employeesT1.slice(0, 3).map((e) => String(e._id)),
+          status: 'Active',
+        },
+      ]);
+    }
+  }
 }
+

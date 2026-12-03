@@ -85,6 +85,7 @@ export function parsePaginationAndSort(
   query: Record<string, unknown>,
   allowedSortFields: string[],
   defaultSortField = 'createdAt',
+  defaultSortOrder: 'asc' | 'desc' = 'desc',
 ): {
   page: number;
   limit: number;
@@ -101,7 +102,7 @@ export function parsePaginationAndSort(
   const search = asCleanString(query.search, 120);
   const requestedSort = asCleanString(query.sortBy, 60);
   const sortField = allowedSortFields.includes(requestedSort) ? requestedSort : defaultSortField;
-  const sortOrder = query.sortOrder === 'asc' ? 1 : -1;
+  const sortOrder = query.sortOrder ? (query.sortOrder === 'asc' ? 1 : -1) : (defaultSortOrder === 'asc' ? 1 : -1);
 
   return {
     page,

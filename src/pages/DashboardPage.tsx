@@ -14,6 +14,7 @@ import {
   selectHasPermission,
   selectRolePerspective,
 } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface DashboardData {
   perspective: string;
@@ -63,6 +64,7 @@ export function DashboardPage() {
   const canSwitchPerspective = useAppSelector(
     (s) => selectHasPermission(s, 'tenant:manage') || selectHasPermission(s, 'reports:read'),
   );
+  const { format } = useCurrency();
 
   const [data, setData] = useState<DashboardData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -131,7 +133,7 @@ export function DashboardPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
               <MetricTile label="Active Workforce" value={String(s.activeStaffCount)} detail="Assigned across branches" />
               <MetricTile label="Pending Leave Requests" value={String(s.pendingLeaveCount)} detail="Awaiting HR review" tone={s.pendingLeaveCount > 0 ? 'warn' : 'ok'} />
-              <MetricTile label="Pending Payroll Batch" value={`$${s.totalPayrollPending.toLocaleString('en-US', { minimumFractionDigits: 2 })}`} detail="Ready for disbursement" />
+              <MetricTile label="Pending Payroll Batch" value={format(s.totalPayrollPending)} detail="Ready for disbursement" />
               <MetricTile label="Active Branches" value={String(s.branchCount)} detail="Operating locations" />
             </div>
           ) : perspective === RoleKey.DELIVERY_LEAD ? (
@@ -139,18 +141,18 @@ export function DashboardPage() {
               <MetricTile label="Active Deliveries" value={String(s.activeDeliveries)} detail="Pending pickup or en route" />
               <MetricTile label="Total Orders" value={String(s.orderCount)} detail="POS, Direct & Aggregators" />
               <MetricTile label="Active KDS Queue" value={String(s.activeKdsTickets)} detail="Orders being prepared" />
-              <MetricTile label="Gross Channel Revenue" value={`$${s.totalRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`} detail="Captured across channels" />
+              <MetricTile label="Gross Channel Revenue" value={format(s.totalRevenue)} detail="Captured across channels" />
             </div>
           ) : perspective === RoleKey.CASHIER_POS ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              <MetricTile label="Gross Sales Volume" value={`$${s.totalRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`} detail={`${s.orderCount} completed receipts`} />
-              <MetricTile label="Average Ticket Size" value={`$${s.avgTicket.toFixed(2)}`} detail="Per checked-out order" />
+              <MetricTile label="Gross Sales Volume" value={format(s.totalRevenue)} detail={`${s.orderCount} completed receipts`} />
+              <MetricTile label="Average Ticket Size" value={format(s.avgTicket)} detail="Per checked-out order" />
               <MetricTile label="Occupied Tables" value={`${s.occupiedTables} / ${s.totalTables}`} detail={`${s.upcomingReservations} upcoming bookings`} />
               <MetricTile label="Kitchen Tickets Active" value={String(s.activeKdsTickets)} detail="In prep or ready to serve" />
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-              <MetricTile label="Total Revenue" value={`$${s.totalRevenue.toLocaleString('en-US', { minimumFractionDigits: 2 })}`} detail={`${s.orderCount} orders · $${s.avgTicket.toFixed(2)} avg`} />
+              <MetricTile label="Total Revenue" value={format(s.totalRevenue)} detail={`${s.orderCount} orders · ${format(s.avgTicket)} avg`} />
               <MetricTile label="Floor Occupancy" value={`${s.occupiedTables} / ${s.totalTables}`} detail={`${s.upcomingReservations} confirmed reservations`} />
               <MetricTile label="Supply Alerts" value={`${s.lowStockCount} Low Stock`} detail={`${s.pendingPoCount} open purchase orders`} tone={s.lowStockCount > 0 ? 'warn' : 'ok'} />
               <MetricTile label="Workforce & Fleet" value={`${s.activeStaffCount} Staff`} detail={`${s.activeDeliveries} live deliveries · ${s.branchCount} branches`} />
@@ -256,7 +258,7 @@ export function DashboardPage() {
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-medium text-slate-700 dark:text-slate-300">{ch.channel}</span>
                           <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                            ${ch.amount.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                            {format(ch.amount)}
                           </span>
                         </div>
                         <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-md overflow-hidden">
@@ -276,7 +278,7 @@ export function DashboardPage() {
                         <div key={item.name} className="flex items-center justify-between text-xs py-1.5">
                           <span className="text-slate-700 dark:text-slate-300 truncate pr-2">{item.name}</span>
                           <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 shrink-0">
-                            {item.qty} sold · ${item.revenue.toFixed(2)}
+                            {item.qty} sold · {format(item.revenue)}
                           </span>
                         </div>
                       ))}
@@ -340,7 +342,7 @@ export function DashboardPage() {
                       <td className="py-3 px-4 text-slate-500 dark:text-slate-400">{o.serviceType}</td>
                       <td className="py-3 px-4 text-xs font-medium text-slate-700 dark:text-slate-300">{o.kitchenStatus}</td>
                       <td className="py-3 px-4 text-right font-mono tabular-nums font-medium text-slate-900 dark:text-slate-100">
-                        ${o.totalAmount.toFixed(2)}
+                        {format(o.totalAmount)}
                       </td>
                     </tr>
                   ))}

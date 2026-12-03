@@ -1,0 +1,1133 @@
+import type { PaginationMeta } from '@restro/shared';
+import {
+  CheckCircle2,
+  ClipboardList,
+  Eye,
+  Minus,
+  Plus,
+  Printer,
+  RotateCcw,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { IrdBillModal } from '../components/billing/IrdBillModal';
+import { DataTable, type DataColumn } from '../components/ui/DataTable';
+import { Modal } from '../components/ui/Modal';
+import { PageHeader } from '../components/ui/PageHeader';
+import { apiClient } from '../services/api';
+import { useAppSelector } from '../store';
+import {
+  selectActiveBranch,
+  selectActiveBranchId,
+  selectActiveTenant,
+  selectBranches,
+} from '../store/selectors';
+import { useCurrency } from '../utils/currency';
+
+type OrderStatusType =
+  | 'Pending'
+  | 'Confirmed'
+  | 'Preparing'
+  | 'Ready'
+  | 'Served'
+  | 'Completed'
+  | 'Cancelled'
+  | 'Refunded';
+
+interface OrderItemLine {
+  menuItemId?: string;
+  name: string;
+  sku?: string;
+  qty: number;
+  unitPrice: number;
+  kitchenStation?: string;
+  notes?: string;
+  isTaxExempt?: boolean;
+  modifiers?: Array<{ groupName: string; optionName: string; priceDelta: number }>;
+}
+
+interface OrderRow {
+  _id: string;
+  orderNumber: string;
+  irdInvoiceNumber?: string;
+  invoiceType?: 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE';
+  channel: string;
+  serviceType: string;
+  tableNumber?: string;
+  customerName: string;
+  buyerPan?: string;
+  buyerAddress?: string;
+  items: OrderItemLine[];
+  subtotal: number;
+  discountAmount: number;
+  serviceChargeAmount?: number;
+  taxAmount: number;
+  tipAmount: number;
+  totalAmount: number;
+  paymentMethod: string;
+  paymentStatus?: 'Paid' | 'Pending' | 'Refunded' | 'Partial';
+  status: string;
+  orderStatus?: OrderStatusType;
+  kitchenStatus?: string;
+  orderNotes?: string;
+  cancelledReason?: string;
+  cashierName?: string;
+  printCount?: number;
+  createdAt: string;
+}
+
+interface OrdersSummary {
+  totalOrders: number;
+  activeOrders: number;
+  completedOrders: number;
+  cancelledOrRefunded: number;
+  totalRevenue: number;
+  avgOrderValue: number;
+}
+
+interface KitchenTicketMini {
+  _id: string;
+  ticketNumber: string;
+  station: string;
+  status: string;
+  priority: string;
+  items: Array<{ name: string; qty: number }>;
+}
+
+interface PaymentMini {
+  _id: string;
+  referenceNumber: string;
+  amount: number;
+  tipAmount: number;
+  method: string;
+  gateway: string;
+  status: string;
+}
+
+interface CatalogPickItem {
+  _id: string;
+  name: string;
+  sku: string;
+  category: string;
+  itemType: 'menu' | 'retail';
+  kitchenStation: string;
+  price: number;
+  stockQty: number;
+  isAvailable: boolean;
+  isTaxExempt?: boolean;
+}
+
+const ORDER_STATUS_OPTIONS: Array<'All' | OrderStatusType> = [
+  'All',
+  'Pending',
+  'Confirmed',
+  'Preparing',
+  'Ready',
+  'Served',
+  'Completed',
+  'Cancelled',
+  'Refunded',
+];
+
+function getStatusBadgeClass(status: string): string {
+  switch (status) {
+    case 'Completed':
+    case 'Served':
+      return 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800';
+    case 'Preparing':
+    case 'Confirmed':
+    case 'Pending':
+      return 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-800';
+    case 'Ready':
+      return 'bg-sky-50 dark:bg-sky-950/40 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-800';
+    case 'Cancelled':
+    case 'Refunded':
+      return 'bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border-red-200 dark:border-red-800';
+    default:
+      return 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border-slate-200 dark:border-slate-700';
+  }
+}
+
+export function OrdersPage() {
+  const tenant = useAppSelector(selectActiveTenant);
+  const branches = useAppSelector(selectBranches);
+  const activeBranchId = useAppSelector(selectActiveBranchId);
+  const activeBranch = useAppSelector(selectActiveBranch);
+  const effectiveBranchId = activeBranchId || branches[0]?._id || '';
+  const { format } = useCurrency();
+
+  const [summary, setSummary] = useState<OrdersSummary>({
+    totalOrders: 0,
+    activeOrders: 0,
+    completedOrders: 0,
+    cancelledOrRefunded: 0,
+    totalRevenue: 0,
+    avgOrderValue: 0,
+  });
+  const [rows, setRows] = useState<OrderRow[]>([]);
+  const [meta, setMeta] = useState<PaginationMeta>({ page: 1, limit: 10, total: 0, totalPages: 1 });
+  const [loading, setLoading] = useState(true);
+
+  const [search, setSearch] = useState('');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'All' | OrderStatusType>('All');
+  const [channelFilter, setChannelFilter] = useState('All');
+  const [serviceTypeFilter, setServiceTypeFilter] = useState('All');
+  const [sortBy, setSortBy] = useState('createdAt');
+  const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [page, setPage] = useState(1);
+
+  // Order detail modal
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [selectedOrder, setSelectedOrder] = useState<OrderRow | null>(null);
+  const [linkedTickets, setLinkedTickets] = useState<KitchenTicketMini[]>([]);
+  const [linkedPayments, setLinkedPayments] = useState<PaymentMini[]>([]);
+  const [editCustomer, setEditCustomer] = useState('');
+  const [editTable, setEditTable] = useState('');
+  const [editPaymentMethod, setEditPaymentMethod] = useState('Card');
+  const [editNotes, setEditNotes] = useState('');
+  const [cancelReason, setCancelReason] = useState('Customer requested cancellation');
+  const [restockOnCancel, setRestockOnCancel] = useState(true);
+  const [savingAction, setSavingAction] = useState(false);
+
+  // Create manual order modal
+  const [createOpen, setCreateOpen] = useState(false);
+  const [catalog, setCatalog] = useState<CatalogPickItem[]>([]);
+  const [catalogSearch, setCatalogSearch] = useState('');
+  const [draftItems, setDraftItems] = useState<Array<{ item: CatalogPickItem; qty: number }>>([]);
+  const [newBranchId, setNewBranchId] = useState(effectiveBranchId);
+  const [newChannel, setNewChannel] = useState('POS');
+  const [newServiceType, setNewServiceType] = useState('Dine-In');
+  const [newTableNumber, setNewTableNumber] = useState('');
+  const [newCustomerName, setNewCustomerName] = useState('Walk-In Guest');
+  const [newPaymentMethod, setNewPaymentMethod] = useState('Card');
+  const [newDeliveryAddress, setNewDeliveryAddress] = useState('');
+  const [newBuyerPan, setNewBuyerPan] = useState('');
+  const [newOrderNotes, setNewOrderNotes] = useState('');
+  const [newInitialStatus, setNewInitialStatus] = useState<'Confirmed' | 'Pending' | 'Completed'>('Confirmed');
+  const [creatingOrder, setCreatingOrder] = useState(false);
+
+  // IRD Bill Modal
+  const [billOrderId, setBillOrderId] = useState<string | null>(null);
+
+  const loadData = () => {
+    setLoading(true);
+    Promise.all([
+      apiClient.get('/operations/orders/summary', {
+        params: { branchId: activeBranchId || undefined },
+      }),
+      apiClient.get('/operations/orders', {
+        params: {
+          page,
+          limit: 10,
+          search: search || undefined,
+          orderStatus: orderStatusFilter !== 'All' ? orderStatusFilter : undefined,
+          channel: channelFilter !== 'All' ? channelFilter : undefined,
+          serviceType: serviceTypeFilter !== 'All' ? serviceTypeFilter : undefined,
+          branchId: activeBranchId || undefined,
+          sortBy,
+          sortOrder,
+        },
+      }),
+    ])
+      .then(([sumRes, listRes]) => {
+        setSummary(sumRes.data);
+        setRows(listRes.data.items ?? []);
+        setMeta(listRes.data.meta ?? { page: 1, limit: 10, total: 0, totalPages: 1 });
+      })
+      .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadData();
+  }, [page, search, orderStatusFilter, channelFilter, serviceTypeFilter, sortBy, sortOrder, activeBranchId, tenant?._id]);
+
+  useEffect(() => {
+    if (!newBranchId && effectiveBranchId) setNewBranchId(effectiveBranchId);
+  }, [effectiveBranchId, newBranchId]);
+
+  const openOrderDetail = async (row: OrderRow) => {
+    setDetailOpen(true);
+    setDetailLoading(true);
+    setSelectedOrder(row);
+    setEditCustomer(row.customerName || '');
+    setEditTable(row.tableNumber || '');
+    setEditPaymentMethod(row.paymentMethod || 'Card');
+    setEditNotes(row.orderNotes || '');
+    try {
+      const res = await apiClient.get(`/operations/orders/${row._id}`);
+      const ord = res.data.order as OrderRow;
+      setSelectedOrder(ord);
+      setLinkedTickets(res.data.tickets ?? []);
+      setLinkedPayments(res.data.payments ?? []);
+      setEditCustomer(ord.customerName || '');
+      setEditTable(ord.tableNumber || '');
+      setEditPaymentMethod(ord.paymentMethod || 'Card');
+      setEditNotes(ord.orderNotes || '');
+    } finally {
+      setDetailLoading(false);
+    }
+  };
+
+  const handleSaveDetails = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selectedOrder) return;
+    setSavingAction(true);
+    try {
+      const res = await apiClient.patch(`/operations/orders/${selectedOrder._id}`, {
+        customerName: editCustomer,
+        tableNumber: editTable,
+        paymentMethod: editPaymentMethod,
+        orderNotes: editNotes,
+      });
+      setSelectedOrder(res.data);
+      loadData();
+    } finally {
+      setSavingAction(false);
+    }
+  };
+
+  const handleStatusChange = async (
+    nextStatus: OrderStatusType,
+    extra?: { restockOnCancel?: boolean; cancelledReason?: string; paymentStatus?: 'Paid' | 'Pending' | 'Refunded' | 'Partial' },
+  ) => {
+    if (!selectedOrder) return;
+    setSavingAction(true);
+    try {
+      const res = await apiClient.patch(`/operations/orders/${selectedOrder._id}`, {
+        orderStatus: nextStatus,
+        ...(extra?.paymentStatus ? { paymentStatus: extra.paymentStatus } : {}),
+        ...(extra?.cancelledReason ? { cancelledReason: extra.cancelledReason } : {}),
+        ...(extra?.restockOnCancel !== undefined ? { restockOnCancel: extra.restockOnCancel } : {}),
+      });
+      setSelectedOrder(res.data);
+      loadData();
+    } finally {
+      setSavingAction(false);
+    }
+  };
+
+  const openCreateModal = async () => {
+    setCreateOpen(true);
+    setDraftItems([]);
+    setCatalogSearch('');
+    const res = await apiClient.get('/operations/menu', { params: { limit: 120 } });
+    setCatalog(res.data.items ?? []);
+  };
+
+  const filteredCatalog = useMemo(() => {
+    const q = catalogSearch.trim().toLowerCase();
+    return catalog.filter(
+      (it) =>
+        it.isAvailable &&
+        (!q || it.name.toLowerCase().includes(q) || it.sku.toLowerCase().includes(q) || it.category.toLowerCase().includes(q)),
+    );
+  }, [catalog, catalogSearch]);
+
+  const addDraftItem = (item: CatalogPickItem) => {
+    setDraftItems((prev) => {
+      const idx = prev.findIndex((p) => p.item._id === item._id);
+      if (idx >= 0) {
+        return prev.map((p, i) => (i === idx ? { ...p, qty: p.qty + 1 } : p));
+      }
+      return [...prev, { item, qty: 1 }];
+    });
+  };
+
+  const updateDraftQty = (id: string, delta: number) => {
+    setDraftItems((prev) =>
+      prev
+        .map((p) => (p.item._id === id ? { ...p, qty: p.qty + delta } : p))
+        .filter((p) => p.qty > 0),
+    );
+  };
+
+  const draftSubtotal = draftItems.reduce((s, d) => s + d.item.price * d.qty, 0);
+  const vatRate = tenant?.vatRate ?? tenant?.taxRate ?? 13;
+  const draftTaxable = draftItems.filter((d) => !d.item.isTaxExempt).reduce((s, d) => s + d.item.price * d.qty, 0);
+  const draftVat = Number(((draftTaxable * vatRate) / 100).toFixed(2));
+  const draftTotal = Number((draftSubtotal + draftVat).toFixed(2));
+
+  const handleCreateOrder = async (e: FormEvent) => {
+    e.preventDefault();
+    if (draftItems.length === 0) return;
+    setCreatingOrder(true);
+    try {
+      const res = await apiClient.post('/operations/orders', {
+        branchId: newBranchId || effectiveBranchId,
+        channel: newChannel,
+        serviceType: newServiceType,
+        tableNumber: newServiceType === 'Dine-In' ? newTableNumber : '',
+        customerName: newCustomerName || 'Walk-In Guest',
+        paymentMethod: newPaymentMethod,
+        deliveryAddress: newServiceType === 'Delivery' ? newDeliveryAddress : undefined,
+        buyerPan: newBuyerPan || undefined,
+        orderNotes: newOrderNotes || undefined,
+        orderStatus: newInitialStatus,
+        items: draftItems.map((d) => ({
+          menuItemId: d.item._id,
+          name: d.item.name,
+          sku: d.item.sku,
+          qty: d.qty,
+          unitPrice: d.item.price,
+          kitchenStation: d.item.kitchenStation || 'Hot Line',
+          isTaxExempt: Boolean(d.item.isTaxExempt),
+        })),
+      });
+      setCreateOpen(false);
+      loadData();
+      if (res.data?._id) {
+        setBillOrderId(res.data._id);
+      }
+    } finally {
+      setCreatingOrder(false);
+    }
+  };
+
+  const columns: DataColumn<OrderRow>[] = [
+    {
+      key: 'orderNumber',
+      label: 'Order & IRD Invoice',
+      sortable: true,
+      render: (r) => (
+        <div>
+          <div className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">{r.orderNumber}</div>
+          <div className="font-mono text-[11px] text-slate-500">{r.irdInvoiceNumber || 'Pending Invoice'}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'customerName',
+      label: 'Customer & Table',
+      render: (r) => (
+        <div>
+          <div className="text-xs font-medium text-slate-900 dark:text-slate-100">{r.customerName}</div>
+          <div className="text-[11px] text-slate-500">
+            {r.tableNumber ? `Table ${r.tableNumber}` : r.buyerPan ? `PAN: ${r.buyerPan}` : new Date(r.createdAt).toLocaleString()}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'channel',
+      label: 'Channel / Mode',
+      render: (r) => (
+        <div>
+          <div className="text-xs font-medium">{r.channel}</div>
+          <div className="text-[11px] text-slate-500">{r.serviceType}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'items',
+      label: 'Items',
+      render: (r) => (
+        <div className="text-xs max-w-[230px]">
+          <div className="truncate font-medium">
+            {r.items?.slice(0, 2).map((i) => `${i.qty}× ${i.name}`).join(', ')}
+          </div>
+          {(r.items?.length ?? 0) > 2 && (
+            <div className="text-[11px] text-slate-500">+{r.items.length - 2} more items</div>
+          )}
+        </div>
+      ),
+    },
+    {
+      key: 'orderStatus',
+      label: 'Order Status',
+      sortable: true,
+      render: (r) => {
+        const st = r.orderStatus || r.status || 'Completed';
+        return (
+          <span className={`inline-flex px-2 py-0.5 text-[11px] font-medium rounded-md border ${getStatusBadgeClass(st)}`}>
+            {st}
+          </span>
+        );
+      },
+    },
+    {
+      key: 'paymentMethod',
+      label: 'Payment',
+      render: (r) => (
+        <div>
+          <div className="text-xs font-medium">{r.paymentMethod}</div>
+          <div className="text-[11px] text-slate-500">{r.paymentStatus || 'Paid'}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'totalAmount',
+      label: 'Total',
+      sortable: true,
+      align: 'right',
+      render: (r) => (
+        <div>
+          <div className="text-xs font-semibold tabular-nums">{format(r.totalAmount)}</div>
+          <div className="text-[11px] text-slate-500 tabular-nums">VAT {format(r.taxAmount)}</div>
+        </div>
+      ),
+    },
+    {
+      key: 'actions',
+      label: 'Actions',
+      align: 'right',
+      render: (r) => (
+        <div className="inline-flex items-center justify-end gap-1.5">
+          <button
+            type="button"
+            onClick={() => openOrderDetail(r)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md"
+          >
+            <Eye className="w-3.5 h-3.5" />
+            <span>Manage</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBillOrderId(r._id)}
+            title="Print IRD Tax/VAT Bill"
+            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md"
+          >
+            <Printer className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Orders Management"
+        subtitle="Unified lifecycle management across POS, table QR, online, delivery, and retail orders with IRD VAT billing."
+        actions={
+          <button
+            type="button"
+            onClick={openCreateModal}
+            className="btn-accent inline-flex items-center gap-2 px-4 py-2 text-xs font-medium rounded-lg"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create Order</span>
+          </button>
+        }
+      />
+
+      <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Total Orders</div>
+          <div className="mt-1 text-2xl font-semibold tabular-nums">{summary.totalOrders}</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Active / In-Flight</div>
+          <div className="mt-1 text-2xl font-semibold text-amber-600 tabular-nums">{summary.activeOrders}</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Completed</div>
+          <div className="mt-1 text-2xl font-semibold text-emerald-600 tabular-nums">{summary.completedOrders}</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Cancelled / Refunded</div>
+          <div className="mt-1 text-2xl font-semibold text-red-600 tabular-nums">{summary.cancelledOrRefunded}</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Net Revenue</div>
+          <div className="mt-1 text-xl font-semibold tabular-nums">{format(summary.totalRevenue)}</div>
+        </div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500">Avg. Order Value</div>
+          <div className="mt-1 text-xl font-semibold tabular-nums">{format(summary.avgOrderValue)}</div>
+        </div>
+      </div>
+
+      <DataTable
+        columns={columns}
+        rows={rows}
+        rowKey={(r) => r._id}
+        loading={loading}
+        search={search}
+        onSearchChange={(val) => {
+          setPage(1);
+          setSearch(val);
+        }}
+        searchPlaceholder="Search order #, IRD invoice, customer, table..."
+        filterOptions={ORDER_STATUS_OPTIONS}
+        activeFilter={orderStatusFilter}
+        onFilterChange={(val) => {
+          setPage(1);
+          setOrderStatusFilter(val as 'All' | OrderStatusType);
+        }}
+        sortBy={sortBy}
+        sortOrder={sortOrder}
+        onSortChange={(field) => {
+          if (sortBy === field) {
+            setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+          } else {
+            setSortBy(field);
+            setSortOrder('desc');
+          }
+        }}
+        meta={meta}
+        onPageChange={setPage}
+        toolbarExtra={
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={channelFilter}
+              onChange={(e) => {
+                setPage(1);
+                setChannelFilter(e.target.value);
+              }}
+              className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            >
+              <option value="All">All Channels</option>
+              <option value="POS">POS</option>
+              <option value="Online">Online (All)</option>
+              <option value="Table QR">Table QR</option>
+              <option value="Online Direct">Online Direct</option>
+              <option value="UberEats">UberEats</option>
+              <option value="DoorDash">DoorDash</option>
+              <option value="Retail POS">Retail POS</option>
+            </select>
+            <select
+              value={serviceTypeFilter}
+              onChange={(e) => {
+                setPage(1);
+                setServiceTypeFilter(e.target.value);
+              }}
+              className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            >
+              <option value="All">All Modes</option>
+              <option value="Dine-In">Dine-In</option>
+              <option value="Takeout">Takeout</option>
+              <option value="Delivery">Delivery</option>
+              <option value="Retail Sale">Retail Sale</option>
+            </select>
+          </div>
+        }
+      />
+
+      {/* Order Detail & Management Modal */}
+      <Modal
+        isOpen={detailOpen}
+        onClose={() => setDetailOpen(false)}
+        title={selectedOrder ? `Order ${selectedOrder.orderNumber}` : 'Order Details'}
+        subtitle={
+          selectedOrder
+            ? `${selectedOrder.irdInvoiceNumber || ''} · ${selectedOrder.channel} · ${selectedOrder.serviceType}`
+            : ''
+        }
+        maxWidthClass="max-w-4xl"
+      >
+        {detailLoading || !selectedOrder ? (
+          <div className="py-10 text-center text-xs text-slate-500">Loading order details...</div>
+        ) : (
+          <div className="space-y-5">
+            {/* Status Action Bar */}
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-500">Current Status:</span>
+                <span
+                  className={`inline-flex px-2.5 py-1 text-xs font-semibold rounded-md border ${getStatusBadgeClass(
+                    selectedOrder.orderStatus || selectedOrder.status,
+                  )}`}
+                >
+                  {selectedOrder.orderStatus || selectedOrder.status}
+                </span>
+                <span className="text-xs text-slate-500 ml-2">
+                  Payment: <strong>{selectedOrder.paymentStatus || 'Paid'}</strong> ({selectedOrder.paymentMethod})
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(['Confirmed', 'Preparing', 'Ready', 'Served', 'Completed'] as OrderStatusType[]).map((st) => (
+                  <button
+                    key={st}
+                    type="button"
+                    disabled={savingAction || (selectedOrder.orderStatus || selectedOrder.status) === st}
+                    onClick={() => handleStatusChange(st)}
+                    className="px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md disabled:opacity-45"
+                  >
+                    {st}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setBillOrderId(selectedOrder._id)}
+                  className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Print IRD Bill</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              {/* Items & Totals */}
+              <div className="lg:col-span-2 space-y-4">
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
+                  <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5">
+                      <ClipboardList className="w-3.5 h-3.5" /> Order Line Items
+                    </span>
+                    <span className="text-slate-500">{selectedOrder.items.length} line(s)</span>
+                  </div>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {selectedOrder.items.map((it, idx) => (
+                      <div key={idx} className="px-4 py-2.5 flex items-start justify-between gap-3 text-xs">
+                        <div>
+                          <div className="font-medium text-slate-900 dark:text-slate-100">
+                            {it.qty}× {it.name}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {it.sku ? `SKU: ${it.sku} · ` : ''}Station: {it.kitchenStation || 'Hot Line'}
+                            {it.isTaxExempt ? ' · Tax Exempt' : ''}
+                          </div>
+                          {it.modifiers && it.modifiers.length > 0 && (
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              + {it.modifiers.map((m) => m.optionName).join(', ')}
+                            </div>
+                          )}
+                          {it.notes && <div className="text-[11px] text-amber-600 mt-0.5">Note: {it.notes}</div>}
+                        </div>
+                        <div className="text-right tabular-nums shrink-0">
+                          <div className="font-semibold">{format(it.qty * it.unitPrice)}</div>
+                          <div className="text-[11px] text-slate-500">{format(it.unitPrice)} ea</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="px-4 py-3 bg-slate-50/70 dark:bg-slate-950/60 border-t border-slate-200 dark:border-slate-800 text-xs space-y-1">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">Subtotal</span>
+                      <span className="tabular-nums">{format(selectedOrder.subtotal)}</span>
+                    </div>
+                    {selectedOrder.discountAmount > 0 && (
+                      <div className="flex justify-between text-emerald-600">
+                        <span>Discount</span>
+                        <span className="tabular-nums">-{format(selectedOrder.discountAmount)}</span>
+                      </div>
+                    )}
+                    {(selectedOrder.serviceChargeAmount ?? 0) > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Service Charge</span>
+                        <span className="tabular-nums">{format(selectedOrder.serviceChargeAmount)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">VAT / Tax</span>
+                      <span className="tabular-nums">{format(selectedOrder.taxAmount)}</span>
+                    </div>
+                    {selectedOrder.tipAmount > 0 && (
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Tip</span>
+                        <span className="tabular-nums">{format(selectedOrder.tipAmount)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-sm font-semibold pt-1.5 border-t border-slate-200 dark:border-slate-800">
+                      <span>Grand Total</span>
+                      <span className="tabular-nums">{format(selectedOrder.totalAmount)}</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Linked KDS Tickets & Payments */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2">
+                    <div className="text-xs font-semibold">Linked Kitchen Tickets</div>
+                    {linkedTickets.length === 0 ? (
+                      <div className="text-xs text-slate-500">No kitchen tickets linked.</div>
+                    ) : (
+                      linkedTickets.map((tk) => (
+                        <div key={tk._id} className="p-2 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs flex items-center justify-between">
+                          <div>
+                            <div className="font-mono font-medium">{tk.ticketNumber} · {tk.station}</div>
+                            <div className="text-[11px] text-slate-500">{tk.items.map((i) => `${i.qty}× ${i.name}`).join(', ')}</div>
+                          </div>
+                          <span className="px-2 py-0.5 text-[11px] rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+                            {tk.status}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+
+                  <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2">
+                    <div className="text-xs font-semibold">Payment Records</div>
+                    {linkedPayments.length === 0 ? (
+                      <div className="text-xs text-slate-500">No payment ledger records found.</div>
+                    ) : (
+                      linkedPayments.map((pay) => (
+                        <div key={pay._id} className="p-2 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs flex items-center justify-between">
+                          <div>
+                            <div className="font-mono font-medium">{pay.referenceNumber}</div>
+                            <div className="text-[11px] text-slate-500">{pay.method} · {pay.gateway}</div>
+                          </div>
+                          <div className="text-right">
+                            <div className="font-semibold tabular-nums">{format(pay.amount)}</div>
+                            <div className="text-[11px] text-slate-500">{pay.status}</div>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Edit Info & Cancel/Refund */}
+              <div className="space-y-4">
+                <form onSubmit={handleSaveDetails} className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-3">
+                  <div className="text-xs font-semibold">Order Details</div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">Customer Name</label>
+                    <input
+                      type="text"
+                      value={editCustomer}
+                      onChange={(e) => setEditCustomer(e.target.value)}
+                      className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Table #</label>
+                      <input
+                        type="text"
+                        value={editTable}
+                        onChange={(e) => setEditTable(e.target.value)}
+                        placeholder="Optional"
+                        className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-medium text-slate-500 mb-1">Payment</label>
+                      <select
+                        value={editPaymentMethod}
+                        onChange={(e) => setEditPaymentMethod(e.target.value)}
+                        className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                      >
+                        <option value="Card">Card</option>
+                        <option value="Cash">Cash</option>
+                        <option value="QR / Wallet">QR / Wallet</option>
+                        <option value="Split">Split</option>
+                        <option value="Pay Later">Pay Later</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">Order Notes</label>
+                    <textarea
+                      rows={2}
+                      value={editNotes}
+                      onChange={(e) => setEditNotes(e.target.value)}
+                      className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingAction}
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 rounded-lg disabled:opacity-50"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Save Changes</span>
+                  </button>
+                </form>
+
+                {selectedOrder.orderStatus !== 'Cancelled' && selectedOrder.orderStatus !== 'Refunded' && (
+                  <div className="border border-red-200 dark:border-red-900/60 bg-red-50/40 dark:bg-red-950/20 rounded-xl p-4 space-y-3">
+                    <div className="text-xs font-semibold text-red-700 dark:text-red-300">Cancel or Refund Order</div>
+                    <input
+                      type="text"
+                      value={cancelReason}
+                      onChange={(e) => setCancelReason(e.target.value)}
+                      placeholder="Cancellation reason"
+                      className="w-full px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-red-200 dark:border-red-800 rounded-lg"
+                    />
+                    <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={restockOnCancel}
+                        onChange={(e) => setRestockOnCancel(e.target.checked)}
+                      />
+                      <span>Restock inventory quantities on cancel</span>
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        disabled={savingAction}
+                        onClick={() => handleStatusChange('Cancelled', { restockOnCancel, cancelledReason: cancelReason })}
+                        className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium text-red-700 dark:text-red-300 border border-red-300 dark:border-red-800 hover:bg-red-100 dark:hover:bg-red-900/40 rounded-lg"
+                      >
+                        <XCircle className="w-3.5 h-3.5" />
+                        <span>Cancel Order</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingAction}
+                        onClick={() => handleStatusChange('Refunded', { paymentStatus: 'Refunded' })}
+                        className="inline-flex items-center justify-center gap-1 px-2.5 py-2 text-xs font-medium text-amber-700 dark:text-amber-300 border border-amber-300 dark:border-amber-800 hover:bg-amber-100 dark:hover:bg-amber-900/40 rounded-lg"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Mark Refunded</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {selectedOrder.cancelledReason && (
+                  <div className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-xl text-xs text-red-700 dark:text-red-300">
+                    <strong>Reason:</strong> {selectedOrder.cancelledReason}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Create Manual Order Modal */}
+      <Modal
+        isOpen={createOpen}
+        onClose={() => setCreateOpen(false)}
+        title="Create New Order"
+        subtitle="Build a dine-in, takeout, delivery, or retail order with instant KDS routing and IRD VAT calculation."
+        maxWidthClass="max-w-4xl"
+      >
+        <form onSubmit={handleCreateOrder} className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+          {/* Left: Catalog Picker */}
+          <div className="space-y-3">
+            <div className="text-xs font-semibold">1. Select Menu or Retail Items</div>
+            <input
+              type="text"
+              value={catalogSearch}
+              onChange={(e) => setCatalogSearch(e.target.value)}
+              placeholder="Search items by name, SKU, or category..."
+              className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
+            <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-xl">
+              {filteredCatalog.slice(0, 40).map((it) => (
+                <button
+                  key={it._id}
+                  type="button"
+                  onClick={() => addDraftItem(it)}
+                  className="w-full px-3 py-2 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 flex items-center justify-between gap-2"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium truncate">{it.name}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {it.sku} · {it.category}
+                    </div>
+                  </div>
+                  <div className="text-xs font-semibold tabular-nums shrink-0">{format(it.price)}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Right: Order Form & Summary */}
+          <div className="space-y-3">
+            <div className="text-xs font-semibold">2. Order Metadata & Items ({draftItems.length})</div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Branch</label>
+                <select
+                  value={newBranchId}
+                  onChange={(e) => setNewBranchId(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  {branches.map((b) => (
+                    <option key={b._id} value={b._id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Channel</label>
+                <select
+                  value={newChannel}
+                  onChange={(e) => setNewChannel(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="POS">POS</option>
+                  <option value="Online Direct">Online Direct</option>
+                  <option value="Table QR">Table QR</option>
+                  <option value="Retail POS">Retail POS</option>
+                  <option value="UberEats">UberEats</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Service Type</label>
+                <select
+                  value={newServiceType}
+                  onChange={(e) => setNewServiceType(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="Dine-In">Dine-In</option>
+                  <option value="Takeout">Takeout</option>
+                  <option value="Delivery">Delivery</option>
+                  <option value="Retail Sale">Retail Sale</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Initial Status</label>
+                <select
+                  value={newInitialStatus}
+                  onChange={(e) => setNewInitialStatus(e.target.value as 'Confirmed' | 'Pending' | 'Completed')}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="Confirmed">Confirmed (Active)</option>
+                  <option value="Pending">Pending</option>
+                  <option value="Completed">Completed</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Customer Name</label>
+                <input
+                  type="text"
+                  value={newCustomerName}
+                  onChange={(e) => setNewCustomerName(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              {newServiceType === 'Dine-In' ? (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Table #</label>
+                  <input
+                    type="text"
+                    value={newTableNumber}
+                    onChange={(e) => setNewTableNumber(e.target.value)}
+                    placeholder="e.g. T-05"
+                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer PAN (Optional)</label>
+                  <input
+                    type="text"
+                    value={newBuyerPan}
+                    onChange={(e) => setNewBuyerPan(e.target.value)}
+                    placeholder="e.g. 609812345"
+                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Payment Method</label>
+                <select
+                  value={newPaymentMethod}
+                  onChange={(e) => setNewPaymentMethod(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="Card">Card</option>
+                  <option value="Cash">Cash</option>
+                  <option value="QR / Wallet">QR / Wallet</option>
+                  <option value="Pay Later">Pay Later</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Order Notes</label>
+                <input
+                  type="text"
+                  value={newOrderNotes}
+                  onChange={(e) => setNewOrderNotes(e.target.value)}
+                  placeholder="Allergy / prep note"
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            </div>
+
+            {newServiceType === 'Delivery' && (
+              <div>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Delivery Address</label>
+                <input
+                  type="text"
+                  value={newDeliveryAddress}
+                  onChange={(e) => setNewDeliveryAddress(e.target.value)}
+                  placeholder="Street, city, landmark..."
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            )}
+
+            <div className="max-h-36 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-xl divide-y divide-slate-100 dark:divide-slate-800">
+              {draftItems.length === 0 ? (
+                <div className="p-4 text-center text-xs text-slate-500">Click items on the left to add them to this order.</div>
+              ) : (
+                draftItems.map((d) => (
+                  <div key={d.item._id} className="px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate flex-1 font-medium">{d.item.name}</span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => updateDraftQty(d.item._id, -1)}
+                        className="p-1 border border-slate-200 dark:border-slate-700 rounded"
+                      >
+                        <Minus className="w-3 h-3" />
+                      </button>
+                      <span className="w-5 text-center tabular-nums">{d.qty}</span>
+                      <button
+                        type="button"
+                        onClick={() => updateDraftQty(d.item._id, 1)}
+                        className="p-1 border border-slate-200 dark:border-slate-700 rounded"
+                      >
+                        <Plus className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateDraftQty(d.item._id, -d.qty)}
+                        className="p-1 text-red-600"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <span className="w-20 text-right font-semibold tabular-nums">{format(d.item.price * d.qty)}</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl text-xs space-y-1">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Subtotal</span>
+                <span className="tabular-nums">{format(draftSubtotal)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">VAT ({vatRate}%)</span>
+                <span className="tabular-nums">{format(draftVat)}</span>
+              </div>
+              <div className="flex justify-between text-sm font-semibold pt-1 border-t border-slate-200 dark:border-slate-800">
+                <span>Estimated Total</span>
+                <span className="tabular-nums">{format(draftTotal)}</span>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setCreateOpen(false)}
+                className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={creatingOrder || draftItems.length === 0}
+                className="btn-accent px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-50"
+              >
+                {creatingOrder ? 'Placing Order...' : 'Place Order & Print IRD Bill'}
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
+
+      <IrdBillModal
+        isOpen={Boolean(billOrderId)}
+        onClose={() => setBillOrderId(null)}
+        orderId={billOrderId}
+        sellerFallback={tenant}
+        branchFallback={activeBranch}
+        onPrinted={() => loadData()}
+      />
+    </div>
+  );
+}

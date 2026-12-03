@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { Camera, Loader2 } from 'lucide-react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
@@ -8,6 +9,8 @@ import { selectAuthUser } from '../store/selectors';
 export function ProfilePage() {
   const dispatch = useAppDispatch();
   const user = useAppSelector(selectAuthUser);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   const [name, setName] = useState(user?.name ?? '');
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
@@ -15,6 +18,32 @@ export function ProfilePage() {
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+
+  const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setMessage('');
+    setError('');
+    setUploadingAvatar(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await apiClient.post('/auth/avatar', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      });
+      if (res.data?.avatarUrl) {
+        dispatch(updateUserAction({ avatarUrl: res.data.avatarUrl }));
+        setMessage('Profile picture updated successfully.');
+      }
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(msg || 'Failed to upload profile picture. Use PNG, JPG, or WebP under 5 MB.');
+    } finally {
+      setUploadingAvatar(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault();
@@ -27,7 +56,7 @@ export function ProfilePage() {
         phone,
         ...(newPassword ? { currentPassword, newPassword } : {}),
       });
-      dispatch(updateUserAction({ name: res.data.name, phone: res.data.phone }));
+      dispatch(updateUserAction({ name: res.data.name, phone: res.data.phone, avatarUrl: res.data.avatarUrl }));
       setCurrentPassword('');
       setNewPassword('');
       setMessage('Profile updated and verified.');
@@ -43,20 +72,48 @@ export function ProfilePage() {
     <div className="space-y-6">
       <PageHeader
         title="Profile & Security Settings"
-        subtitle="Manage your personal contact details, role overview, and scrypt-hashed account password."
+        subtitle="Manage your personal profile picture, contact details, role overview, and scrypt-hashed account password."
       />
 
       <div className="max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6">
-        <div className="flex items-center gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
-          <img
-            src={user?.avatarUrl || '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg'}
-            alt={user?.name}
-            referrerPolicy="no-referrer"
-            className="w-16 h-16 rounded-full object-cover border border-slate-200 dark:border-slate-700"
-          />
+        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-4">
+            <div className="relative">
+              <img
+                src={user?.avatarUrl || '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg'}
+                alt={user?.name}
+                referrerPolicy="no-referrer"
+                className="w-16 h-16 rounded-full object-cover border border-slate-200 dark:border-slate-700"
+              />
+              {uploadingAvatar && (
+                <div className="absolute inset-0 rounded-full bg-slate-950/60 flex items-center justify-center">
+                  <Loader2 className="w-5 h-5 text-white animate-spin" />
+                </div>
+              )}
+            </div>
+            <div>
+              <div className="text-base font-semibold text-slate-900 dark:text-slate-100">{user?.name}</div>
+              <div className="text-xs text-slate-500">{user?.email} · {user?.roleName}</div>
+            </div>
+          </div>
+
           <div>
-            <div className="text-base font-semibold text-slate-900 dark:text-slate-100">{user?.name}</div>
-            <div className="text-xs text-slate-500">{user?.email} · {user?.roleName}</div>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              onChange={handleAvatarUpload}
+              className="hidden"
+            />
+            <button
+              type="button"
+              disabled={uploadingAvatar}
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50"
+            >
+              <Camera className="w-3.5 h-3.5" />
+              <span>{uploadingAvatar ? 'Uploading...' : 'Upload Photo'}</span>
+            </button>
           </div>
         </div>
 

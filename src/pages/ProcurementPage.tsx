@@ -7,6 +7,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import { selectActiveBranchId, selectActiveTenant } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface PurchaseOrderRow {
   _id: string;
@@ -31,6 +32,7 @@ interface SupplierRow {
 export function ProcurementPage() {
   const tenant = useAppSelector(selectActiveTenant);
   const branchId = useAppSelector(selectActiveBranchId);
+  const { format: formatMoney } = useCurrency();
   const [tab, setTab] = useState<'pos' | 'suppliers'>('pos');
   const [posRows, setPosRows] = useState<PurchaseOrderRow[]>([]);
   const [posMeta, setPosMeta] = useState<PaginationMeta>();
@@ -171,7 +173,7 @@ export function ProcurementPage() {
             { key: 'poNumber', label: 'PO Number', render: (r) => <span className="font-mono font-semibold">{r.poNumber}</span> },
             { key: 'supplierName', label: 'Vendor', render: (r) => <div><div className="font-medium">{r.supplierName}</div><div className="text-xs text-slate-500">{r.lines.map((l) => `${l.qty} × ${l.itemName}`).join(', ')}</div></div> },
             { key: 'expectedDate', label: 'Expected', render: (r) => <span className="font-mono text-xs">{r.expectedDate}</span> },
-            { key: 'totalAmount', label: 'PO Total', align: 'right', render: (r) => <span className="font-mono font-medium">${r.totalAmount.toFixed(2)}</span> },
+            { key: 'totalAmount', label: 'PO Total', align: 'right', render: (r) => <span className="font-mono font-medium">{formatMoney(r.totalAmount)}</span> },
             { key: 'status', label: 'Status', render: (r) => <span className="text-xs font-medium">{r.status}</span> },
             {
               key: 'actions',
@@ -218,7 +220,7 @@ export function ProcurementPage() {
             <select value={selectedInvId} onChange={(e) => setSelectedInvId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
               {invOptions.map((opt) => (
                 <option key={opt._id} value={opt._id}>
-                  {opt.name} (${opt.unitCost.toFixed(2)}/unit)
+                  {opt.name} ({formatMoney(opt.unitCost)}/unit)
                 </option>
               ))}
             </select>

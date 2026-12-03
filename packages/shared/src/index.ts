@@ -136,3 +136,59 @@ export interface OfflineSyncMutation {
   payload: Record<string, unknown>;
   createdAt: string;
 }
+
+export interface SelectedModifierDTO {
+  groupName: string;
+  optionName: string;
+  priceDelta: number;
+}
+
+export interface IrdTaxBreakdown {
+  grossAmount: number;
+  discountAmount: number;
+  serviceChargeRate: number;
+  serviceChargeAmount: number;
+  taxableAmount: number;
+  nonTaxableAmount: number;
+  vatRate: number;
+  vatAmount: number;
+  tipAmount: number;
+  grandTotal: number;
+}
+
+export interface CurrencyPreset {
+  code: string;
+  name: string;
+  symbol: string;
+}
+
+export const DEFAULT_CURRENCY_SYMBOLS: Record<string, string> = {
+  NPR: 'Rs.',
+  USD: '$',
+  EUR: '€',
+  GBP: '£',
+  INR: '₹',
+  AUD: 'A$',
+  CAD: 'CA$',
+  SGD: 'S$',
+  JPY: '¥',
+};
+
+export const CURRENCY_PRESETS: CurrencyPreset[] = [
+  { code: 'NPR', name: 'Nepalese Rupee', symbol: 'Rs.' },
+  { code: 'USD', name: 'US Dollar', symbol: '$' },
+  { code: 'INR', name: 'Indian Rupee', symbol: '₹' },
+  { code: 'EUR', name: 'Euro', symbol: '€' },
+  { code: 'GBP', name: 'British Pound', symbol: '£' },
+  { code: 'AUD', name: 'Australian Dollar', symbol: 'A$' },
+  { code: 'CAD', name: 'Canadian Dollar', symbol: 'CA$' },
+  { code: 'SGD', name: 'Singapore Dollar', symbol: 'S$' },
+];
+
+export function resolveCurrencySymbol(currency?: string, customSymbol?: string): string {
+  const custom = typeof customSymbol === 'string' ? customSymbol.trim() : '';
+  if (custom) return custom;
+  const code = (currency || 'NPR').trim().toUpperCase();
+  return DEFAULT_CURRENCY_SYMBOLS[code] ?? code;
+}
+

@@ -1,0 +1,609 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Inject,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Query,
+  UseGuards,
+} from '@nestjs/common';
+import { getModelToken } from '@nestjs/mongoose';
+import { Model, Types } from 'mongoose';
+import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
+import {
+  asCleanString,
+  asPositiveNumber,
+  buildPaginationMeta,
+  escapeRegExp,
+  parsePaginationAndSort,
+} from '../../common/security.ts';
+import {
+  Employee,
+  LeaveBalance,
+  LeaveHoliday,
+  LeavePolicy,
+  LeaveRequest,
+  LeaveType,
+} from '../../database/schemas.ts';
+import { GovernanceService } from '../governance/governance.module.ts';
+
+function computeInclusiveDays(startDate: string, endDate: string, isHalfDay: boolean): number {
+  if (isHalfDay) return 0.5;
+  const s = new Date(`${startDate}T00:00:00Z`);
+  const e = new Date(`${endDate}T00:00:00Z`);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e < s) return 1;
+  const diffDays = Math.floor((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+  return Math.max(1, Math.min(365, diffDays));
+}
+
+@Controller('api/organization/leave')
+@UseGuards(AuthGuard)
+export class LeaveController {
+  constructor(
+    @Inject(getModelToken(LeaveRequest.name)) private readonly leaveModel: Model<LeaveRequest>,
+    @Inject(getModelToken(LeaveType.name)) private readonly leaveTypeModel: Model<LeaveType>,
+    @Inject(getModelToken(LeavePolicy.name)) private readonly leavePolicyModel: Model<LeavePolicy>,
+    @Inject(getModelToken(LeaveBalance.name)) private readonly leaveBalanceModel: Model<LeaveBalance>,
+    @Inject(getModelToken(LeaveHoliday.name)) private readonly leaveHolidayModel: Model<LeaveHoliday>,
+    @Inject(getModelToken(Employee.name)) private readonly empModel: Model<Employee>,
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+  ) {}
+
+  private async recalcBalance(bal: LeaveBalance) {
+    bal.remainingDays = Math.max(
+      0,
+      Number(((bal.allocatedDays || 0) + (bal.carriedForwardDays || 0) - (bal.usedDays || 0) - (bal.pendingDays || 0)).toFixed(2)),
+    );
+    await bal.save();
+  }
+
+  private async adjustEmployeeLeaveBalance(
+    tenantObjectId: Types.ObjectId,
+    employeeId: string,
+    employeeName: string,
+    leaveTypeName: string,
+    deltaPending: number,
+    deltaUsed: number,
+  ) {
+    const year = new Date().getFullYear();
+    let bal = await this.leaveBalanceModel
+      .findOne({
+        tenantId: tenantObjectId,
+        year,
+        leaveTypeName,
+        ...(employeeId ? { employeeId } : { employeeName }),
+      })
+      .exec();
+
+    if (!bal && employeeId) {
+      const emp = await this.empModel.findOne({ _id: employeeId, tenantId: tenantObjectId }).lean().exec().catch(() => null);
+      const lt = await this.leaveTypeModel.findOne({ tenantId: tenantObjectId, name: leaveTypeName }).lean().exec();
+      if (emp && lt) {
+        bal = await this.leaveBalanceModel.create({
+          tenantId: tenantObjectId,
+          employeeId: String(emp._id),
+          employeeName: emp.fullName,
+          employeeCode: emp.employeeCode,
+          departmentName: emp.departmentName,
+          leaveTypeId: String(lt._id),
+          leaveTypeName: lt.name,
+          leaveTypeCode: lt.code,
+          year,
+          allocatedDays: lt.annualAllowanceDays,
+          carriedForwardDays: 0,
+          usedDays: 0,
+          pendingDays: 0,
+          remainingDays: lt.annualAllowanceDays,
+        });
+      }
+    }
+
+    if (!bal) return;
+    bal.pendingDays = Math.max(0, Number(((bal.pendingDays || 0) + deltaPending).toFixed(2)));
+    bal.usedDays = Math.max(0, Number(((bal.usedDays || 0) + deltaUsed).toFixed(2)));
+    await this.recalcBalance(bal);
+  }
+
+  @Get('dashboard')
+  @RequirePermissions('hr:read')
+  async getDashboard(@CurrentUser() auth: AuthenticatedContext) {
+    const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const [requests, types, policies, balances, holidays] = await Promise.all([
+      this.leaveModel.find({ tenantId }).sort({ createdAt: -1 }).lean().exec(),
+      this.leaveTypeModel.find({ tenantId }).sort({ name: 1 }).lean().exec(),
+      this.leavePolicyModel.find({ tenantId }).lean().exec(),
+      this.leaveBalanceModel.find({ tenantId }).lean().exec(),
+      this.leaveHolidayModel.find({ tenantId, isActive: true }).sort({ date: 1 }).lean().exec(),
+    ]);
+
+    const pendingRequests = requests.filter((r) => r.status === 'Pending');
+    const approvedRequests = requests.filter((r) => r.status === 'Approved');
+    const onLeaveToday = approvedRequests.filter((r) => r.startDate <= todayStr && r.endDate >= todayStr);
+    const upcomingHolidays = holidays.filter((h) => h.date >= todayStr).slice(0, 5);
+
+    const utilizationByType = types.map((t) => {
+      const typeReqs = requests.filter((r) => r.leaveType === t.name);
+      const approvedDays = typeReqs.filter((r) => r.status === 'Approved').reduce((s, r) => s + r.daysCount, 0);
+      const pendingDays = typeReqs.filter((r) => r.status === 'Pending').reduce((s, r) => s + r.daysCount, 0);
+      return {
+        _id: t._id,
+        name: t.name,
+        code: t.code,
+        colorHex: t.colorHex,
+        paidLeave: t.paidLeave,
+        annualAllowanceDays: t.annualAllowanceDays,
+        requestsCount: typeReqs.length,
+        approvedDays,
+        pendingDays,
+      };
+    });
+
+    const totalRemainingDays = balances.reduce((s, b) => s + (b.remainingDays || 0), 0);
+    const totalUsedDays = balances.reduce((s, b) => s + (b.usedDays || 0), 0);
+
+    return {
+      summary: {
+        totalRequests: requests.length,
+        pendingApprovals: pendingRequests.length,
+        approvedCount: approvedRequests.length,
+        rejectedCount: requests.filter((r) => r.status === 'Rejected').length,
+        approvedDaysTotal: approvedRequests.reduce((s, r) => s + r.daysCount, 0),
+        onLeaveTodayCount: onLeaveToday.length,
+        activeLeaveTypes: types.filter((t) => t.isActive).length,
+        activePolicies: policies.filter((p) => p.isActive).length,
+        upcomingHolidaysCount: upcomingHolidays.length,
+        totalRemainingDays: Number(totalRemainingDays.toFixed(1)),
+        totalUsedDays: Number(totalUsedDays.toFixed(1)),
+      },
+      pendingQueue: pendingRequests.slice(0, 8),
+      onLeaveToday,
+      upcomingHolidays,
+      utilizationByType,
+    };
+  }
+
+  // --- LEAVE TYPES ---
+  @Get('types')
+  @RequirePermissions('hr:read')
+  async listLeaveTypes(@CurrentUser() auth: AuthenticatedContext) {
+    const items = await this.leaveTypeModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ name: 1 }).lean().exec();
+    return { items };
+  }
+
+  @Post('types')
+  @RequirePermissions('hr:write')
+  async createLeaveType(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+    const name = asCleanString(body?.name, 80);
+    const code = asCleanString(body?.code, 16).toUpperCase() || name.slice(0, 3).toUpperCase();
+    if (!name) throw new BadRequestException('Leave type name is required.');
+
+    const created = await this.leaveTypeModel.create({
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      name,
+      code,
+      annualAllowanceDays: asPositiveNumber(body?.annualAllowanceDays, 12),
+      paidLeave: body?.paidLeave !== false,
+      accrualRatePerMonth: asPositiveNumber(body?.accrualRatePerMonth, 1),
+      carryForwardMaxDays: asPositiveNumber(body?.carryForwardMaxDays, 5),
+      requiresDocument: Boolean(body?.requiresDocument),
+      minNoticeDays: asPositiveNumber(body?.minNoticeDays, 1),
+      colorHex: asCleanString(body?.colorHex, 20) || '#059669',
+      description: asCleanString(body?.description, 240),
+      isActive: body?.isActive !== false,
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'LeaveType',
+      resourceId: String(created._id),
+      summary: `Created leave type ${created.name} (${created.code})`,
+    });
+    return created;
+  }
+
+  @Patch('types/:id')
+  @RequirePermissions('hr:write')
+  async updateLeaveType(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave type id');
+    return this.leaveTypeModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+      {
+        $set: {
+          ...(body.name ? { name: asCleanString(body.name, 80) } : {}),
+          ...(body.code ? { code: asCleanString(body.code, 16).toUpperCase() } : {}),
+          ...(body.annualAllowanceDays !== undefined ? { annualAllowanceDays: asPositiveNumber(body.annualAllowanceDays, 12) } : {}),
+          ...(body.paidLeave !== undefined ? { paidLeave: Boolean(body.paidLeave) } : {}),
+          ...(body.accrualRatePerMonth !== undefined ? { accrualRatePerMonth: asPositiveNumber(body.accrualRatePerMonth, 1) } : {}),
+          ...(body.carryForwardMaxDays !== undefined ? { carryForwardMaxDays: asPositiveNumber(body.carryForwardMaxDays, 0) } : {}),
+          ...(body.requiresDocument !== undefined ? { requiresDocument: Boolean(body.requiresDocument) } : {}),
+          ...(body.minNoticeDays !== undefined ? { minNoticeDays: asPositiveNumber(body.minNoticeDays, 0) } : {}),
+          ...(body.colorHex ? { colorHex: asCleanString(body.colorHex, 20) } : {}),
+          ...(body.description !== undefined ? { description: asCleanString(body.description, 240) } : {}),
+          ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
+        },
+      },
+      { new: true },
+    ).lean().exec();
+  }
+
+  @Delete('types/:id')
+  @RequirePermissions('hr:write')
+  async deleteLeaveType(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave type id');
+    await this.leaveTypeModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    return { ok: true };
+  }
+
+  // --- LEAVE POLICIES ---
+  @Get('policies')
+  @RequirePermissions('hr:read')
+  async listPolicies(@CurrentUser() auth: AuthenticatedContext) {
+    const items = await this.leavePolicyModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ isDefault: -1, name: 1 }).lean().exec();
+    return { items };
+  }
+
+  @Post('policies')
+  @RequirePermissions('hr:write')
+  async createPolicy(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+    const name = asCleanString(body?.name, 100);
+    if (!name) throw new BadRequestException('Leave policy name is required.');
+    const tenantObjectId = new Types.ObjectId(auth.activeTenantId);
+    const isDefault = Boolean(body?.isDefault);
+    if (isDefault) {
+      await this.leavePolicyModel.updateMany({ tenantId: tenantObjectId }, { $set: { isDefault: false } }).exec();
+    }
+    return this.leavePolicyModel.create({
+      tenantId: tenantObjectId,
+      name,
+      policyCode: asCleanString(body?.policyCode, 24) || `LP-${Date.now().toString().slice(-4)}`,
+      appliesToEmploymentTypes: asCleanString(body?.appliesToEmploymentTypes, 80) || 'Full-Time',
+      carryForwardEnabled: body?.carryForwardEnabled !== false,
+      maxCarryForwardDays: asPositiveNumber(body?.maxCarryForwardDays, 10),
+      encashmentAllowed: Boolean(body?.encashmentAllowed),
+      probationEligibleDays: asPositiveNumber(body?.probationEligibleDays, 90),
+      approvalLevels: Math.max(1, Math.min(3, asPositiveNumber(body?.approvalLevels, 1))),
+      sandwichRuleEnabled: Boolean(body?.sandwichRuleEnabled),
+      autoApproveWithinDays: asPositiveNumber(body?.autoApproveWithinDays, 0),
+      notes: asCleanString(body?.notes, 300),
+      isDefault,
+      isActive: body?.isActive !== false,
+    });
+  }
+
+  @Patch('policies/:id')
+  @RequirePermissions('hr:write')
+  async updatePolicy(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid policy id');
+    const tenantObjectId = new Types.ObjectId(auth.activeTenantId);
+    if (body.isDefault === true) {
+      await this.leavePolicyModel.updateMany({ tenantId: tenantObjectId }, { $set: { isDefault: false } }).exec();
+    }
+    return this.leavePolicyModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(id), tenantId: tenantObjectId },
+      {
+        $set: {
+          ...(body.name ? { name: asCleanString(body.name, 100) } : {}),
+          ...(body.appliesToEmploymentTypes !== undefined ? { appliesToEmploymentTypes: asCleanString(body.appliesToEmploymentTypes, 80) } : {}),
+          ...(body.carryForwardEnabled !== undefined ? { carryForwardEnabled: Boolean(body.carryForwardEnabled) } : {}),
+          ...(body.maxCarryForwardDays !== undefined ? { maxCarryForwardDays: asPositiveNumber(body.maxCarryForwardDays, 0) } : {}),
+          ...(body.encashmentAllowed !== undefined ? { encashmentAllowed: Boolean(body.encashmentAllowed) } : {}),
+          ...(body.probationEligibleDays !== undefined ? { probationEligibleDays: asPositiveNumber(body.probationEligibleDays, 0) } : {}),
+          ...(body.approvalLevels !== undefined ? { approvalLevels: Math.max(1, Math.min(3, asPositiveNumber(body.approvalLevels, 1))) } : {}),
+          ...(body.sandwichRuleEnabled !== undefined ? { sandwichRuleEnabled: Boolean(body.sandwichRuleEnabled) } : {}),
+          ...(body.notes !== undefined ? { notes: asCleanString(body.notes, 300) } : {}),
+          ...(body.isDefault !== undefined ? { isDefault: Boolean(body.isDefault) } : {}),
+          ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
+        },
+      },
+      { new: true },
+    ).lean().exec();
+  }
+
+  @Delete('policies/:id')
+  @RequirePermissions('hr:write')
+  async deletePolicy(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid policy id');
+    await this.leavePolicyModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    return { ok: true };
+  }
+
+  // --- LEAVE HOLIDAYS ---
+  @Get('holidays')
+  @RequirePermissions('hr:read')
+  async listHolidays(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const type = asCleanString(query.holidayType, 40);
+    if (type && type !== 'All') filter.holidayType = type;
+    const search = asCleanString(query.search, 80);
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { description: rx }];
+    }
+    const items = await this.leaveHolidayModel.find(filter).sort({ date: 1 }).lean().exec();
+    return { items };
+  }
+
+  @Post('holidays')
+  @RequirePermissions('hr:write')
+  async createHoliday(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+    const name = asCleanString(body?.name, 100);
+    const date = asCleanString(body?.date, 20);
+    if (!name || !date) throw new BadRequestException('Holiday name and date are required.');
+    const allowedTypes = ['Public Holiday', 'Festival', 'Company Off', 'Optional'] as const;
+    const rawType = String(body?.holidayType);
+    const holidayType = allowedTypes.includes(rawType as (typeof allowedTypes)[number])
+      ? (rawType as (typeof allowedTypes)[number])
+      : 'Public Holiday';
+    return this.leaveHolidayModel.create({
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      name,
+      date,
+      endDate: asCleanString(body?.endDate, 20) || date,
+      holidayType,
+      isPaid: body?.isPaid !== false,
+      recurringAnnual: Boolean(body?.recurringAnnual),
+      description: asCleanString(body?.description, 240),
+      isActive: true,
+    });
+  }
+
+  @Patch('holidays/:id')
+  @RequirePermissions('hr:write')
+  async updateHoliday(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid holiday id');
+    return this.leaveHolidayModel.findOneAndUpdate(
+      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+      {
+        $set: {
+          ...(body.name ? { name: asCleanString(body.name, 100) } : {}),
+          ...(body.date ? { date: asCleanString(body.date, 20) } : {}),
+          ...(body.endDate !== undefined ? { endDate: asCleanString(body.endDate, 20) } : {}),
+          ...(body.holidayType ? { holidayType: asCleanString(body.holidayType, 40) } : {}),
+          ...(body.isPaid !== undefined ? { isPaid: Boolean(body.isPaid) } : {}),
+          ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
+          ...(body.description !== undefined ? { description: asCleanString(body.description, 240) } : {}),
+        },
+      },
+      { new: true },
+    ).lean().exec();
+  }
+
+  @Delete('holidays/:id')
+  @RequirePermissions('hr:write')
+  async deleteHoliday(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid holiday id');
+    await this.leaveHolidayModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    return { ok: true };
+  }
+
+  // --- LEAVE BALANCES ---
+  @Get('balances')
+  @RequirePermissions('hr:read')
+  async listBalances(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['employeeName', 'leaveTypeName', 'remainingDays', 'usedDays', 'createdAt'], 'employeeName', 'asc');
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const empId = asCleanString(query.employeeId, 64);
+    if (empId) filter.employeeId = empId;
+    const leaveTypeId = asCleanString(query.leaveTypeId, 64);
+    if (leaveTypeId && leaveTypeId !== 'All') filter.leaveTypeId = leaveTypeId;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ employeeName: rx }, { employeeCode: rx }, { leaveTypeName: rx }, { departmentName: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.leaveBalanceModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.leaveBalanceModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
+  }
+
+  @Post('balances/sync')
+  @RequirePermissions('hr:write')
+  async syncBalances(@CurrentUser() auth: AuthenticatedContext, @Body() body: { year?: number }) {
+    const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const year = Number(body?.year) || new Date().getFullYear();
+    const [employees, leaveTypes, existing] = await Promise.all([
+      this.empModel.find({ tenantId, status: { $ne: 'Terminated' } }).lean().exec(),
+      this.leaveTypeModel.find({ tenantId, isActive: true }).lean().exec(),
+      this.leaveBalanceModel.find({ tenantId, year }).lean().exec(),
+    ]);
+
+    const existingKeys = new Set(existing.map((b) => `${b.employeeId}:${b.leaveTypeId}`));
+    const toCreate: Array<Record<string, unknown>> = [];
+    for (const emp of employees) {
+      for (const lt of leaveTypes) {
+        const key = `${String(emp._id)}:${String(lt._id)}`;
+        if (!existingKeys.has(key)) {
+          toCreate.push({
+            tenantId,
+            employeeId: String(emp._id),
+            employeeName: emp.fullName,
+            employeeCode: emp.employeeCode,
+            departmentName: emp.departmentName,
+            leaveTypeId: String(lt._id),
+            leaveTypeName: lt.name,
+            leaveTypeCode: lt.code,
+            year,
+            allocatedDays: lt.annualAllowanceDays,
+            carriedForwardDays: 0,
+            usedDays: 0,
+            pendingDays: 0,
+            remainingDays: lt.annualAllowanceDays,
+          });
+        }
+      }
+    }
+    if (toCreate.length > 0) {
+      await this.leaveBalanceModel.create(toCreate);
+    }
+    return { createdCount: toCreate.length, year };
+  }
+
+  @Patch('balances/:id')
+  @RequirePermissions('hr:write')
+  async adjustBalance(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid balance id');
+    const bal = await this.leaveBalanceModel.findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    if (!bal) throw new NotFoundException('Leave balance record not found.');
+    if (body.allocatedDays !== undefined) bal.allocatedDays = asPositiveNumber(body.allocatedDays, bal.allocatedDays);
+    if (body.carriedForwardDays !== undefined) bal.carriedForwardDays = asPositiveNumber(body.carriedForwardDays, bal.carriedForwardDays);
+    if (body.usedDays !== undefined) bal.usedDays = asPositiveNumber(body.usedDays, bal.usedDays);
+    await this.recalcBalance(bal);
+    return bal;
+  }
+
+  // --- LEAVE REQUESTS & APPROVALS ---
+  @Get('requests')
+  @RequirePermissions('hr:read')
+  async listRequests(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, ['createdAt', 'startDate', 'employeeName', 'daysCount', 'status']);
+    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const status = asCleanString(query.status, 30);
+    if (status && status !== 'All') filter.status = status;
+    const leaveType = asCleanString(query.leaveType, 60);
+    if (leaveType && leaveType !== 'All') filter.leaveType = leaveType;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ employeeName: rx }, { employeeCode: rx }, { leaveType: rx }, { reason: rx }, { departmentName: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.leaveModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.leaveModel.countDocuments(filter).exec(),
+    ]);
+
+    // Attach current remaining balance snapshot for approval visibility
+    const balances = await this.leaveBalanceModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).lean().exec();
+    const balMap = new Map(balances.map((b) => [`${b.employeeName}:${b.leaveTypeName}`, b.remainingDays]));
+    const enriched = items.map((item) => ({
+      ...item,
+      remainingBalance: balMap.get(`${item.employeeName}:${item.leaveType}`) ?? null,
+    }));
+    return { items: enriched, meta: buildPaginationMeta(page, limit, total) };
+  }
+
+  @Post('requests')
+  async createRequest(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+    const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const empIdStr = asCleanString(body?.employeeId, 64);
+    const emp = empIdStr && Types.ObjectId.isValid(empIdStr)
+      ? await this.empModel.findOne({ _id: new Types.ObjectId(empIdStr), tenantId }).lean().exec()
+      : await this.empModel.findOne({ tenantId, fullName: asCleanString(body?.employeeName, 100) || auth.name }).lean().exec();
+
+    const employeeName = emp?.fullName || asCleanString(body?.employeeName, 100) || auth.name;
+    const leaveTypeIdStr = asCleanString(body?.leaveTypeId, 64);
+    const lt = leaveTypeIdStr && Types.ObjectId.isValid(leaveTypeIdStr)
+      ? await this.leaveTypeModel.findOne({ _id: new Types.ObjectId(leaveTypeIdStr), tenantId }).lean().exec()
+      : await this.leaveTypeModel.findOne({ tenantId, name: asCleanString(body?.leaveType, 60) }).lean().exec();
+
+    const leaveTypeName = lt?.name || asCleanString(body?.leaveType, 60) || 'Annual Leave';
+    const startDate = asCleanString(body?.startDate, 20) || new Date().toISOString().slice(0, 10);
+    const endDate = asCleanString(body?.endDate, 20) || startDate;
+    const isHalfDay = Boolean(body?.isHalfDay);
+    const computedDays = body?.daysCount !== undefined ? Math.max(0.5, asPositiveNumber(body.daysCount, 1)) : computeInclusiveDays(startDate, endDate, isHalfDay);
+
+    const created = await this.leaveModel.create({
+      tenantId,
+      branchId: emp?.branchId,
+      employeeId: emp ? String(emp._id) : '',
+      employeeCode: emp?.employeeCode ?? '',
+      departmentName: emp?.departmentName ?? '',
+      employeeName,
+      leaveTypeId: lt ? String(lt._id) : '',
+      leaveType: leaveTypeName,
+      startDate,
+      endDate: isHalfDay ? startDate : endDate,
+      daysCount: computedDays,
+      isHalfDay,
+      halfDaySession: isHalfDay ? (body?.halfDaySession === 'Second Half' ? 'Second Half' : 'First Half') : '',
+      reason: asCleanString(body?.reason, 240),
+      status: 'Pending',
+    });
+
+    await this.adjustEmployeeLeaveBalance(tenantId, emp ? String(emp._id) : '', employeeName, leaveTypeName, computedDays, 0);
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'LeaveRequest',
+      resourceId: String(created._id),
+      summary: `Submitted ${created.daysCount}d ${created.leaveType} request for ${created.employeeName}`,
+    });
+    return created;
+  }
+
+  @Patch('requests/:id/review')
+  @RequirePermissions('hr:write')
+  async reviewRequest(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { status?: 'Approved' | 'Rejected'; reviewNotes?: string },
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave request id');
+    const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const existing = await this.leaveModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    if (!existing) throw new NotFoundException('Leave request not found.');
+
+    const nextStatus = body?.status === 'Rejected' ? 'Rejected' : 'Approved';
+    const prevStatus = existing.status;
+
+    existing.status = nextStatus;
+    existing.reviewedBy = auth.name;
+    existing.reviewNotes = asCleanString(body?.reviewNotes, 240);
+    existing.reviewedAt = new Date();
+    await existing.save();
+
+    if (prevStatus === 'Pending') {
+      if (nextStatus === 'Approved') {
+        await this.adjustEmployeeLeaveBalance(tenantId, existing.employeeId, existing.employeeName, existing.leaveType, -existing.daysCount, existing.daysCount);
+      } else {
+        await this.adjustEmployeeLeaveBalance(tenantId, existing.employeeId, existing.employeeName, existing.leaveType, -existing.daysCount, 0);
+      }
+    } else if (prevStatus === 'Approved' && nextStatus === 'Rejected') {
+      await this.adjustEmployeeLeaveBalance(tenantId, existing.employeeId, existing.employeeName, existing.leaveType, 0, -existing.daysCount);
+    } else if (prevStatus === 'Rejected' && nextStatus === 'Approved') {
+      await this.adjustEmployeeLeaveBalance(tenantId, existing.employeeId, existing.employeeName, existing.leaveType, 0, existing.daysCount);
+    }
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'LeaveApproval',
+      resourceId: String(existing._id),
+      summary: `${nextStatus} ${existing.daysCount}d ${existing.leaveType} for ${existing.employeeName}`,
+    });
+    return existing;
+  }
+
+  @Patch('requests/:id/cancel')
+  async cancelRequest(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave request id');
+    const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const existing = await this.leaveModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    if (!existing) throw new NotFoundException('Leave request not found.');
+    if (existing.status === 'Cancelled') return existing;
+
+    const prevStatus = existing.status;
+    existing.status = 'Cancelled';
+    await existing.save();
+
+    if (prevStatus === 'Pending') {
+      await this.adjustEmployeeLeaveBalance(tenantId, existing.employeeId, existing.employeeName, existing.leaveType, -existing.daysCount, 0);
+    } else if (prevStatus === 'Approved') {
+      await this.adjustEmployeeLeaveBalance(tenantId, existing.employeeId, existing.employeeName, existing.leaveType, 0, -existing.daysCount);
+    }
+    return existing;
+  }
+}

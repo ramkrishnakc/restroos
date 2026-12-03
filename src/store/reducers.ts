@@ -124,33 +124,45 @@ const initialPosState: PosState = {
   customerName: 'Walk-In Guest',
 };
 
+function buildCartLineKey(item: CartItem): string {
+  if (item.cartLineKey) return item.cartLineKey;
+  const modKey = (item.modifiers ?? [])
+    .map((m) => `${m.groupName}:${m.optionName}`)
+    .sort()
+    .join('|');
+  const noteKey = (item.notes ?? '').trim();
+  return `${item.menuItemId}::${modKey}::${noteKey}`;
+}
+
 export function posReducer(state: PosState = initialPosState, action: { type: string; payload?: unknown }): PosState {
   switch (action.type) {
     case POS_ADD_ITEM: {
       const item = action.payload as CartItem;
-      const existing = state.items.find((i) => i.menuItemId === item.menuItemId);
+      const lineKey = buildCartLineKey(item);
+      const normalizedItem: CartItem = { ...item, cartLineKey: lineKey };
+      const existing = state.items.find((i) => (i.cartLineKey || i.menuItemId) === lineKey);
       if (existing) {
         return {
           ...state,
           items: state.items.map((i) =>
-            i.menuItemId === item.menuItemId ? { ...i, qty: i.qty + item.qty } : i,
+            (i.cartLineKey || i.menuItemId) === lineKey ? { ...i, qty: i.qty + item.qty } : i,
           ),
         };
       }
-      return { ...state, items: [...state.items, item] };
+      return { ...state, items: [...state.items, normalizedItem] };
     }
     case POS_UPDATE_QTY: {
       const { menuItemId, qty } = action.payload as { menuItemId: string; qty: number };
       if (qty <= 0) {
-        return { ...state, items: state.items.filter((i) => i.menuItemId !== menuItemId) };
+        return { ...state, items: state.items.filter((i) => (i.cartLineKey || i.menuItemId) !== menuItemId) };
       }
       return {
         ...state,
-        items: state.items.map((i) => (i.menuItemId === menuItemId ? { ...i, qty } : i)),
+        items: state.items.map((i) => ((i.cartLineKey || i.menuItemId) === menuItemId ? { ...i, qty } : i)),
       };
     }
     case POS_REMOVE_ITEM:
-      return { ...state, items: state.items.filter((i) => i.menuItemId !== action.payload) };
+      return { ...state, items: state.items.filter((i) => (i.cartLineKey || i.menuItemId) !== action.payload) };
     case POS_CLEAR_CART:
       return { ...state, items: [] };
     case POS_SET_META:

@@ -13,7 +13,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
-import { RoleKey, TENANT_THEME_PRESETS, type TenantThemeConfig, ALL_PERMISSIONS } from '@restro/shared';
+import { RoleKey, TENANT_THEME_PRESETS, type TenantThemeConfig, ALL_PERMISSIONS, resolveCurrencySymbol } from '@restro/shared';
 import { Connection, Model, Types } from 'mongoose';
 import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
 import {
@@ -72,19 +72,22 @@ export class PlatformController {
   @RequirePermissions('platform:manage')
   async createTenant(
     @CurrentUser() auth: AuthenticatedContext,
-    @Body() body: { name?: string; venueType?: string; currency?: string; timezone?: string; taxRate?: number; subscriptionPlan?: string },
+    @Body() body: { name?: string; venueType?: string; currency?: string; currencySymbol?: string; timezone?: string; taxRate?: number; subscriptionPlan?: string },
   ) {
     const name = asCleanString(body?.name, 100);
     if (!name) throw new BadRequestException('Tenant name is required.');
     const slug = `${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-${Date.now().toString().slice(-4)}`;
+    const currencyCode = (asCleanString(body?.currency, 10) || 'NPR').toUpperCase();
+    const currencySymbol = resolveCurrencySymbol(currencyCode, asCleanString(body?.currencySymbol, 10));
 
     const tenant = await this.tenantModel.create({
       name,
       slug,
       venueType: asCleanString(body?.venueType, 60) || 'Restaurant',
-      currency: asCleanString(body?.currency, 10) || 'USD',
-      timezone: asCleanString(body?.timezone, 60) || 'America/Los_Angeles',
-      taxRate: asPositiveNumber(body?.taxRate, 8.5),
+      currency: currencyCode,
+      currencySymbol,
+      timezone: asCleanString(body?.timezone, 60) || 'Asia/Kathmandu',
+      taxRate: asPositiveNumber(body?.taxRate, 13),
       subscriptionPlan: asCleanString(body?.subscriptionPlan, 60) || 'Growth Multi-Branch',
       isClaimed: true,
     });
@@ -163,6 +166,96 @@ export class PlatformController {
       resource: 'TenantTheme',
       resourceId: auth.activeTenantId,
       summary: `Updated tenant theme to ${preset.label} (${themeConfig.mode})`,
+    });
+
+    return updated;
+  }
+
+  @Patch('ird-config')
+  @RequirePermissions('tenant:manage')
+  async updateIrdConfig(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: {
+      legalName?: string;
+      panNumber?: string;
+      vatNumber?: string;
+      fiscalYear?: string;
+      vatRate?: number;
+      taxRate?: number;
+      serviceChargeRate?: number;
+      irdInvoicePrefix?: string;
+      irdCbmsEnabled?: boolean;
+      currency?: string;
+      currencySymbol?: string;
+    },
+  ) {
+    const update: Record<string, unknown> = {};
+    if (body.legalName !== undefined) update.legalName = asCleanString(body.legalName, 140);
+    if (body.panNumber !== undefined) update.panNumber = asCleanString(body.panNumber, 30);
+    if (body.vatNumber !== undefined) update.vatNumber = asCleanString(body.vatNumber, 30);
+    if (body.fiscalYear !== undefined) update.fiscalYear = asCleanString(body.fiscalYear, 20);
+    if (body.vatRate !== undefined) {
+      const rate = asPositiveNumber(body.vatRate, 13);
+      update.vatRate = rate;
+      update.taxRate = rate;
+    } else if (body.taxRate !== undefined) {
+      const rate = asPositiveNumber(body.taxRate, 13);
+      update.taxRate = rate;
+      update.vatRate = rate;
+    }
+    if (body.serviceChargeRate !== undefined) update.serviceChargeRate = asPositiveNumber(body.serviceChargeRate, 0);
+    if (body.irdInvoicePrefix !== undefined) update.irdInvoicePrefix = asCleanString(body.irdInvoicePrefix, 20) || 'IRD-INV';
+    if (body.irdCbmsEnabled !== undefined) update.irdCbmsEnabled = Boolean(body.irdCbmsEnabled);
+    if (body.currency !== undefined) {
+      const code = (asCleanString(body.currency, 10) || 'NPR').toUpperCase();
+      update.currency = code;
+      update.currencySymbol = resolveCurrencySymbol(code, asCleanString(body.currencySymbol, 10));
+    } else if (body.currencySymbol !== undefined) {
+      const customSym = asCleanString(body.currencySymbol, 10);
+      if (customSym) update.currencySymbol = customSym;
+    }
+
+    const updated = await this.tenantModel.findByIdAndUpdate(
+      auth.activeTenantId,
+      { $set: update },
+      { new: true },
+    ).lean().exec();
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'IrdTaxConfig',
+      resourceId: auth.activeTenantId,
+      summary: `Updated IRD PAN/VAT & Currency config (PAN: ${updated?.panNumber ?? ''}, VAT: ${updated?.vatRate ?? 13}%, Currency: ${updated?.currency ?? 'NPR'} ${updated?.currencySymbol ?? 'Rs.'})`,
+    });
+
+    return updated;
+  }
+
+  @Patch('currency')
+  @RequirePermissions('tenant:manage')
+  async updateCurrency(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: { currency?: string; currencySymbol?: string },
+  ) {
+    const code = (asCleanString(body?.currency, 10) || 'NPR').toUpperCase();
+    const symbol = resolveCurrencySymbol(code, asCleanString(body?.currencySymbol, 10));
+    const updated = await this.tenantModel.findByIdAndUpdate(
+      auth.activeTenantId,
+      { $set: { currency: code, currencySymbol: symbol } },
+      { new: true },
+    ).lean().exec();
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'CurrencySettings',
+      resourceId: auth.activeTenantId,
+      summary: `Updated workspace currency to ${code} (${symbol})`,
     });
 
     return updated;

@@ -13,10 +13,13 @@ export class Tenant extends Document {
   @Prop({ type: String, required: true })
   venueType!: string;
 
-  @Prop({ type: String, default: 'USD' })
+  @Prop({ type: String, default: 'NPR' })
   currency!: string;
 
-  @Prop({ type: String, default: 'America/Los_Angeles' })
+  @Prop({ type: String, default: 'Rs.' })
+  currencySymbol!: string;
+
+  @Prop({ type: String, default: 'Asia/Kathmandu' })
   timezone!: string;
 
   @Prop({ type: Number, default: 8.5 })
@@ -43,6 +46,30 @@ export class Tenant extends Document {
     },
   })
   themeConfig!: TenantThemeConfig;
+
+  @Prop({ type: String, default: '' })
+  legalName!: string;
+
+  @Prop({ type: String, default: '604829135' })
+  panNumber!: string;
+
+  @Prop({ type: String, default: '604829135' })
+  vatNumber!: string;
+
+  @Prop({ type: String, default: '2083/84' })
+  fiscalYear!: string;
+
+  @Prop({ type: Number, default: 13 })
+  vatRate!: number;
+
+  @Prop({ type: Number, default: 0 })
+  serviceChargeRate!: number;
+
+  @Prop({ type: String, default: 'IRD-INV' })
+  irdInvoicePrefix!: string;
+
+  @Prop({ type: Boolean, default: true })
+  irdCbmsEnabled!: boolean;
 }
 export const TenantSchema = SchemaFactory.createForClass(Tenant);
 
@@ -223,6 +250,45 @@ export class Employee extends Document {
 
   @Prop({ type: Date, default: () => new Date() })
   hiredAt!: Date;
+
+  @Prop({ type: String, default: '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg' })
+  avatarUrl!: string;
+
+  @Prop({ type: String, default: '' })
+  dateOfBirth!: string;
+
+  @Prop({ type: String, default: '' })
+  gender!: string;
+
+  @Prop({ type: String, default: '' })
+  address!: string;
+
+  @Prop({ type: String, default: '' })
+  emergencyContactName!: string;
+
+  @Prop({ type: String, default: '' })
+  emergencyContactPhone!: string;
+
+  @Prop({ type: String, default: '' })
+  bankName!: string;
+
+  @Prop({ type: String, default: '' })
+  bankAccountLast4!: string;
+
+  @Prop({ type: String, default: '' })
+  taxIdPan!: string;
+
+  @Prop({ type: String, default: '' })
+  managerName!: string;
+
+  @Prop({ type: String, default: '' })
+  salaryStructureId!: string;
+
+  @Prop({ type: String, default: '' })
+  salaryStructureName!: string;
+
+  @Prop({ type: String, default: '' })
+  bioNotes!: string;
 }
 export const EmployeeSchema = SchemaFactory.createForClass(Employee);
 
@@ -263,6 +329,54 @@ export class PayrollRun extends Document {
 
   @Prop({ type: Date })
   paidAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  batchRunId!: string;
+
+  @Prop({ type: String, default: '' })
+  runNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  periodId!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeId!: string;
+
+  @Prop({ type: String, default: '' })
+  salaryStructureName!: string;
+
+  @Prop({ type: Number, default: 0 })
+  basicPay!: number;
+
+  @Prop({ type: Number, default: 0 })
+  allowances!: number;
+
+  @Prop({ type: Number, default: 0 })
+  taxDeduction!: number;
+
+  @Prop({ type: Number, default: 0 })
+  pfDeduction!: number;
+
+  @Prop({ type: Number, default: 0 })
+  otherDeductions!: number;
+
+  @Prop({ type: Number, default: 0 })
+  grossPay!: number;
+
+  @Prop({ type: String, default: 'Bank Transfer' })
+  paymentMethod!: string;
+
+  @Prop({ type: String, default: '' })
+  paymentReference!: string;
+
+  @Prop({ type: String, default: '' })
+  paidBy!: string;
+
+  @Prop({ type: Number, default: 22 })
+  workingDays!: number;
+
+  @Prop({ type: Number, default: 0 })
+  unpaidLeaveDays!: number;
 }
 export const PayrollRunSchema = SchemaFactory.createForClass(PayrollRun);
 
@@ -297,6 +411,30 @@ export class LeaveRequest extends Document {
 
   @Prop({ type: String, default: '' })
   reviewedBy!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeId!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, default: '' })
+  leaveTypeId!: string;
+
+  @Prop({ type: Boolean, default: false })
+  isHalfDay!: boolean;
+
+  @Prop({ type: String, default: '' })
+  halfDaySession!: 'First Half' | 'Second Half' | '';
+
+  @Prop({ type: String, default: '' })
+  reviewNotes!: string;
+
+  @Prop({ type: Date })
+  reviewedAt?: Date;
 }
 export const LeaveRequestSchema = SchemaFactory.createForClass(LeaveRequest);
 
@@ -340,6 +478,60 @@ export class MenuItem extends Document {
 
   @Prop({ type: String, default: '' })
   description!: string;
+
+  @Prop({ type: String, default: 'portion' })
+  uomCode!: string;
+
+  @Prop({ type: String, default: '' })
+  taxCategoryId!: string;
+
+  @Prop({ type: String, default: 'Standard VAT (13%)' })
+  taxCategoryName!: string;
+
+  @Prop({ type: Number, default: 13 })
+  taxRateOverride!: number;
+
+  @Prop({ type: Boolean, default: false })
+  isTaxExempt!: boolean;
+
+  @Prop({ type: [String], default: [] })
+  modifierGroupIds!: string[];
+
+  @Prop({ type: Number, default: 12 })
+  prepTimeMinutes!: number;
+
+  @Prop({ type: [String], default: [] })
+  allergens!: string[];
+
+  @Prop({ type: [String], default: [] })
+  dietaryTags!: string[];
+
+  @Prop({ type: Number, default: 0 })
+  calories!: number;
+
+  @Prop({ type: [String], default: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] })
+  availableDays!: string[];
+
+  @Prop({ type: String, default: '06:00' })
+  availableFrom!: string;
+
+  @Prop({ type: String, default: '23:30' })
+  availableTo!: string;
+
+  @Prop({ type: [String], default: [] })
+  unavailableBranchIds!: string[];
+
+  @Prop({ type: String, default: '' })
+  brandName!: string;
+
+  @Prop({ type: String, default: '' })
+  barcode!: string;
+
+  @Prop({ type: Boolean, default: false })
+  trackSerials!: boolean;
+
+  @Prop({ type: Number, default: 0 })
+  warrantyMonths!: number;
 }
 export const MenuItemSchema = SchemaFactory.createForClass(MenuItem);
 
@@ -441,6 +633,9 @@ export class PosOrder extends Document {
         unitPrice: Number,
         kitchenStation: String,
         notes: String,
+        taxRate: Number,
+        isTaxExempt: Boolean,
+        modifiers: [{ groupName: String, optionName: String, priceDelta: Number }],
       },
     ],
     default: [],
@@ -453,6 +648,9 @@ export class PosOrder extends Document {
     unitPrice: number;
     kitchenStation?: string;
     notes?: string;
+    taxRate?: number;
+    isTaxExempt?: boolean;
+    modifiers?: Array<{ groupName: string; optionName: string; priceDelta: number }>;
   }>;
 
   @Prop({ type: Number, required: true })
@@ -460,6 +658,18 @@ export class PosOrder extends Document {
 
   @Prop({ type: Number, default: 0 })
   discountAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  serviceChargeAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  taxableAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  nonTaxableAmount!: number;
+
+  @Prop({ type: Number, default: 13 })
+  vatRate!: number;
 
   @Prop({ type: Number, default: 0 })
   taxAmount!: number;
@@ -487,6 +697,45 @@ export class PosOrder extends Document {
 
   @Prop({ type: String, default: '' })
   cashierName!: string;
+
+  @Prop({ type: String, default: '' })
+  irdInvoiceNumber!: string;
+
+  @Prop({ type: String, default: '2083/84' })
+  fiscalYear!: string;
+
+  @Prop({ type: String, default: '' })
+  buyerPan!: string;
+
+  @Prop({ type: String, default: '' })
+  buyerAddress!: string;
+
+  @Prop({ type: String, default: 'TAX INVOICE' })
+  invoiceType!: 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE';
+
+  @Prop({ type: String, default: 'Synced' })
+  irdSyncStatus!: 'Synced' | 'Pending' | 'Offline';
+
+  @Prop({ type: String, default: '' })
+  irdVerificationCode!: string;
+
+  @Prop({ type: Number, default: 0 })
+  printCount!: number;
+
+  @Prop({ type: Date })
+  lastPrintedAt?: Date;
+
+  @Prop({ type: String, default: 'Completed' })
+  orderStatus!: 'Pending' | 'Confirmed' | 'Preparing' | 'Ready' | 'Served' | 'Completed' | 'Cancelled' | 'Refunded';
+
+  @Prop({ type: String, default: 'Paid' })
+  paymentStatus!: 'Paid' | 'Pending' | 'Refunded' | 'Partial';
+
+  @Prop({ type: String, default: '' })
+  orderNotes!: string;
+
+  @Prop({ type: String, default: '' })
+  cancelledReason!: string;
 }
 export const PosOrderSchema = SchemaFactory.createForClass(PosOrder);
 
@@ -511,16 +760,40 @@ export class KitchenTicket extends Document {
   tableNumber!: string;
 
   @Prop({
-    type: [{ name: String, qty: Number, notes: String }],
+    type: [{ name: String, qty: Number, notes: String, modifiers: [String], completed: Boolean }],
     default: [],
   })
-  items!: Array<{ name: string; qty: number; notes?: string }>;
+  items!: Array<{ name: string; qty: number; notes?: string; modifiers?: string[]; completed?: boolean }>;
 
   @Prop({ type: String, default: 'Normal' })
   priority!: 'Normal' | 'Rush';
 
   @Prop({ type: String, default: 'Queued' })
   status!: 'Queued' | 'Preparing' | 'Ready' | 'Served';
+
+  @Prop({ type: String, default: 'Main' })
+  course!: string;
+
+  @Prop({ type: Number, default: 12 })
+  targetPrepMinutes!: number;
+
+  @Prop({ type: Date })
+  startedAt?: Date;
+
+  @Prop({ type: Date })
+  readyAt?: Date;
+
+  @Prop({ type: Date })
+  servedAt?: Date;
+
+  @Prop({ type: Number, default: 0 })
+  prepDurationSec!: number;
+
+  @Prop({ type: String, default: '' })
+  assignedChef!: string;
+
+  @Prop({ type: String, default: '' })
+  routingRuleName!: string;
 }
 export const KitchenTicketSchema = SchemaFactory.createForClass(KitchenTicket);
 
@@ -597,7 +870,28 @@ export class ProductionBatch extends Document {
   leadChef!: string;
 
   @Prop({ type: String, default: 'Planned' })
-  status!: 'Planned' | 'In Progress' | 'Completed';
+  status!: 'Planned' | 'In Progress' | 'Completed' | 'Cancelled';
+
+  @Prop({ type: String, default: '' })
+  recipeId!: string;
+
+  @Prop({ type: String, default: '' })
+  recipeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  planId!: string;
+
+  @Prop({ type: Number, default: 0 })
+  batchCost!: number;
+
+  @Prop({ type: Date })
+  startedAt?: Date;
+
+  @Prop({ type: Date })
+  completedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
 }
 export const ProductionBatchSchema = SchemaFactory.createForClass(ProductionBatch);
 
@@ -669,6 +963,21 @@ export class InventoryItem extends Document {
 
   @Prop({ type: String, default: 'In Stock' })
   status!: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: 'Main Walk-In & Pantry' })
+  warehouseName!: string;
+
+  @Prop({ type: Number, default: 0 })
+  reservedQty!: number;
+
+  @Prop({ type: Boolean, default: true })
+  trackBatches!: boolean;
+
+  @Prop({ type: Date })
+  lastCountedAt?: Date;
 }
 export const InventoryItemSchema = SchemaFactory.createForClass(InventoryItem);
 
@@ -1059,3 +1368,1655 @@ export class AuditLog extends Document {
   summary!: string;
 }
 export const AuditLogSchema = SchemaFactory.createForClass(AuditLog);
+
+// --- MENU MANAGEMENT SCHEMAS ---
+
+@Schema({ timestamps: true })
+export class MenuCategory extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: '' })
+  code!: string;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: Number, default: 1 })
+  displayOrder!: number;
+
+  @Prop({ type: String, default: 'Hot Line' })
+  kitchenStationDefault!: string;
+
+  @Prop({ type: String, default: 'menu' })
+  catalogScope!: 'menu' | 'retail' | 'both';
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const MenuCategorySchema = SchemaFactory.createForClass(MenuCategory);
+
+@Schema({ timestamps: true })
+export class MenuDefinition extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: '' })
+  code!: string;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: String, default: 'All' })
+  channel!: string;
+
+  @Prop({ type: [String], default: [] })
+  branchIds!: string[];
+
+  @Prop({ type: String, default: '' })
+  priceListId!: string;
+
+  @Prop({ type: String, default: '06:00' })
+  activeFrom!: string;
+
+  @Prop({ type: String, default: '23:30' })
+  activeTo!: string;
+
+  @Prop({ type: [String], default: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] })
+  daysOfWeek!: string[];
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+
+  @Prop({
+    type: [{ title: String, categoryName: String, itemIds: [String], displayOrder: Number }],
+    default: [],
+  })
+  sections!: Array<{ title: string; categoryName: string; itemIds: string[]; displayOrder: number }>;
+}
+export const MenuDefinitionSchema = SchemaFactory.createForClass(MenuDefinition);
+
+@Schema({ timestamps: true })
+export class ModifierGroup extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: 'single' })
+  selectionType!: 'single' | 'multiple';
+
+  @Prop({ type: Boolean, default: false })
+  required!: boolean;
+
+  @Prop({ type: Number, default: 0 })
+  minSelect!: number;
+
+  @Prop({ type: Number, default: 1 })
+  maxSelect!: number;
+
+  @Prop({
+    type: [{ name: String, priceDelta: Number, isDefault: Boolean, isAvailable: Boolean, sku: String }],
+    default: [],
+  })
+  options!: Array<{ name: string; priceDelta: number; isDefault: boolean; isAvailable: boolean; sku?: string }>;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const ModifierGroupSchema = SchemaFactory.createForClass(ModifierGroup);
+
+@Schema({ timestamps: true })
+export class PriceList extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: '' })
+  code!: string;
+
+  @Prop({ type: String, default: 'POS' })
+  channel!: string;
+
+  @Prop({ type: String, default: 'USD' })
+  currency!: string;
+
+  @Prop({ type: String, default: 'percent_discount' })
+  adjustmentType!: 'fixed_override' | 'percent_markup' | 'percent_discount';
+
+  @Prop({ type: Number, default: 0 })
+  adjustmentValue!: number;
+
+  @Prop({
+    type: [{ menuItemId: String, itemName: String, customPrice: Number }],
+    default: [],
+  })
+  itemOverrides!: Array<{ menuItemId: string; itemName: string; customPrice: number }>;
+
+  @Prop({ type: String, default: '' })
+  validFrom!: string;
+
+  @Prop({ type: String, default: '' })
+  validTo!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const PriceListSchema = SchemaFactory.createForClass(PriceList);
+
+@Schema({ timestamps: true })
+export class TaxCategory extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  code!: string;
+
+  @Prop({ type: Number, required: true })
+  rate!: number;
+
+  @Prop({ type: String, default: 'VAT' })
+  taxType!: 'VAT' | 'Sales Tax' | 'Service Charge' | 'Excise' | 'Exempt';
+
+  @Prop({ type: Boolean, default: false })
+  isInclusive!: boolean;
+
+  @Prop({ type: Boolean, default: false })
+  isDefault!: boolean;
+
+  @Prop({ type: String, default: 'VAT13' })
+  irdTaxCode!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const TaxCategorySchema = SchemaFactory.createForClass(TaxCategory);
+
+@Schema({ timestamps: true })
+export class UnitOfMeasurement extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  symbol!: string;
+
+  @Prop({ type: String, default: 'Serving' })
+  category!: 'Weight' | 'Volume' | 'Count' | 'Serving';
+
+  @Prop({ type: String, default: 'pcs' })
+  baseUnitSymbol!: string;
+
+  @Prop({ type: Number, default: 1 })
+  conversionFactor!: number;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const UnitOfMeasurementSchema = SchemaFactory.createForClass(UnitOfMeasurement);
+
+// --- KITCHEN MANAGEMENT SCHEMAS ---
+
+@Schema({ timestamps: true })
+export class KitchenStation extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: '' })
+  code!: string;
+
+  @Prop({ type: String, default: 'KDS-Main' })
+  printerName!: string;
+
+  @Prop({ type: String, default: '#059669' })
+  displayColor!: string;
+
+  @Prop({ type: Number, default: 12 })
+  slaMinutes!: number;
+
+  @Prop({ type: Number, default: 15 })
+  maxConcurrentTickets!: number;
+
+  @Prop({ type: [String], default: [] })
+  assignedStaff!: string[];
+
+  @Prop({ type: Boolean, default: true })
+  autoPrintTicket!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const KitchenStationSchema = SchemaFactory.createForClass(KitchenStation);
+
+@Schema({ timestamps: true })
+export class KitchenRoutingRule extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: Number, default: 10 })
+  priority!: number;
+
+  @Prop({ type: String, default: 'category' })
+  matchType!: 'category' | 'channel' | 'serviceType' | 'item_sku';
+
+  @Prop({ type: String, required: true })
+  matchValue!: string;
+
+  @Prop({ type: String, required: true })
+  targetStation!: string;
+
+  @Prop({ type: String, default: 'Main' })
+  course!: 'Starter' | 'Main' | 'Dessert' | 'Beverage';
+
+  @Prop({ type: Boolean, default: false })
+  autoRush!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const KitchenRoutingRuleSchema = SchemaFactory.createForClass(KitchenRoutingRule);
+
+// --- INVENTORY MANAGEMENT SCHEMAS ---
+
+@Schema({ timestamps: true })
+export class Warehouse extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  code!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: 'Dry Store' })
+  warehouseType!: 'Cold Storage' | 'Dry Store' | 'Freezer' | 'Bar Cellar' | 'Commissary' | 'Branch Store';
+
+  @Prop({ type: String, default: 'Ambient (18°C)' })
+  temperatureRange!: string;
+
+  @Prop({ type: String, default: '' })
+  managerName!: string;
+
+  @Prop({ type: Number, default: 5000 })
+  capacityUnits!: number;
+
+  @Prop({ type: Boolean, default: false })
+  isDefault!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const WarehouseSchema = SchemaFactory.createForClass(Warehouse);
+
+@Schema({ timestamps: true })
+export class InventoryBatch extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  warehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  inventoryItemId!: string;
+
+  @Prop({ type: String, required: true })
+  itemName!: string;
+
+  @Prop({ type: String, default: '' })
+  sku!: string;
+
+  @Prop({ type: String, required: true })
+  batchNumber!: string;
+
+  @Prop({ type: Number, required: true })
+  quantity!: number;
+
+  @Prop({ type: Number, required: true })
+  remainingQty!: number;
+
+  @Prop({ type: String, default: 'kg' })
+  unit!: string;
+
+  @Prop({ type: Number, default: 0 })
+  unitCost!: number;
+
+  @Prop({ type: String, default: '' })
+  manufacturedDate!: string;
+
+  @Prop({ type: String, required: true })
+  expiryDate!: string;
+
+  @Prop({ type: String, default: '' })
+  supplierName!: string;
+
+  @Prop({ type: String, default: 'Active' })
+  status!: 'Active' | 'Expiring Soon' | 'Expired' | 'Depleted';
+}
+export const InventoryBatchSchema = SchemaFactory.createForClass(InventoryBatch);
+
+@Schema({ timestamps: true })
+export class InventoryLedgerEntry extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  warehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  inventoryItemId!: string;
+
+  @Prop({ type: String, required: true })
+  itemName!: string;
+
+  @Prop({ type: String, default: '' })
+  sku!: string;
+
+  @Prop({ type: String, required: true })
+  movementType!:
+    | 'Receipt'
+    | 'Issue'
+    | 'Adjustment'
+    | 'Count Variance'
+    | 'Transfer In'
+    | 'Transfer Out'
+    | 'Reservation'
+    | 'Release'
+    | 'Batch Waste';
+
+  @Prop({ type: String, default: '' })
+  referenceNo!: string;
+
+  @Prop({ type: Number, required: true })
+  qtyChange!: number;
+
+  @Prop({ type: Number, required: true })
+  balanceAfter!: number;
+
+  @Prop({ type: String, default: 'kg' })
+  unit!: string;
+
+  @Prop({ type: Number, default: 0 })
+  unitCost!: number;
+
+  @Prop({ type: Number, default: 0 })
+  totalValue!: number;
+
+  @Prop({ type: String, default: '' })
+  reason!: string;
+
+  @Prop({ type: String, default: '' })
+  performedBy!: string;
+}
+export const InventoryLedgerEntrySchema = SchemaFactory.createForClass(InventoryLedgerEntry);
+
+@Schema({ timestamps: true })
+export class StockAdjustment extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  warehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  adjustmentNumber!: string;
+
+  @Prop({ type: String, required: true })
+  inventoryItemId!: string;
+
+  @Prop({ type: String, required: true })
+  itemName!: string;
+
+  @Prop({ type: String, default: '' })
+  sku!: string;
+
+  @Prop({ type: String, default: 'Correction' })
+  adjustmentType!: 'Damage' | 'Spoilage' | 'Shrinkage' | 'Correction' | 'Found Stock';
+
+  @Prop({ type: Number, required: true })
+  qtyChange!: number;
+
+  @Prop({ type: String, default: 'kg' })
+  unit!: string;
+
+  @Prop({ type: Number, default: 0 })
+  unitCost!: number;
+
+  @Prop({ type: String, default: '' })
+  reason!: string;
+
+  @Prop({ type: String, default: '' })
+  approvedBy!: string;
+
+  @Prop({ type: String, default: 'Completed' })
+  status!: string;
+}
+export const StockAdjustmentSchema = SchemaFactory.createForClass(StockAdjustment);
+
+@Schema({ timestamps: true })
+export class StockCount extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  warehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  countNumber!: string;
+
+  @Prop({ type: String, required: true })
+  countDate!: string;
+
+  @Prop({ type: String, default: 'Cycle Count' })
+  countType!: 'Cycle Count' | 'Full Physical' | 'Spot Check';
+
+  @Prop({ type: String, default: '' })
+  countedBy!: string;
+
+  @Prop({
+    type: [
+      {
+        inventoryItemId: String,
+        itemName: String,
+        sku: String,
+        unit: String,
+        systemQty: Number,
+        countedQty: Number,
+        variance: Number,
+        unitCost: Number,
+      },
+    ],
+    default: [],
+  })
+  items!: Array<{
+    inventoryItemId: string;
+    itemName: string;
+    sku: string;
+    unit: string;
+    systemQty: number;
+    countedQty: number;
+    variance: number;
+    unitCost: number;
+  }>;
+
+  @Prop({ type: Number, default: 0 })
+  totalVarianceValue!: number;
+
+  @Prop({ type: String, default: 'Draft' })
+  status!: 'Draft' | 'Posted';
+}
+export const StockCountSchema = SchemaFactory.createForClass(StockCount);
+
+@Schema({ timestamps: true })
+export class StockIssue extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  warehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  issueNumber!: string;
+
+  @Prop({ type: String, required: true })
+  issuedToDepartment!: string;
+
+  @Prop({ type: String, default: '' })
+  issuedToPerson!: string;
+
+  @Prop({
+    type: [{ inventoryItemId: String, itemName: String, sku: String, qty: Number, unit: String, unitCost: Number }],
+    default: [],
+  })
+  items!: Array<{ inventoryItemId: string; itemName: string; sku: string; qty: number; unit: string; unitCost: number }>;
+
+  @Prop({ type: Number, default: 0 })
+  totalValue!: number;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: String, default: 'Issued' })
+  status!: string;
+}
+export const StockIssueSchema = SchemaFactory.createForClass(StockIssue);
+
+@Schema({ timestamps: true })
+export class StockReceipt extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  warehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  receiptNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  poNumber!: string;
+
+  @Prop({ type: String, required: true })
+  supplierName!: string;
+
+  @Prop({ type: String, required: true })
+  receivedDate!: string;
+
+  @Prop({
+    type: [
+      {
+        inventoryItemId: String,
+        itemName: String,
+        sku: String,
+        qty: Number,
+        unit: String,
+        unitCost: Number,
+        batchNumber: String,
+        expiryDate: String,
+      },
+    ],
+    default: [],
+  })
+  items!: Array<{
+    inventoryItemId: string;
+    itemName: string;
+    sku: string;
+    qty: number;
+    unit: string;
+    unitCost: number;
+    batchNumber?: string;
+    expiryDate?: string;
+  }>;
+
+  @Prop({ type: Number, default: 0 })
+  totalValue!: number;
+
+  @Prop({ type: String, default: '' })
+  receivedBy!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: String, default: 'Received' })
+  status!: string;
+}
+export const StockReceiptSchema = SchemaFactory.createForClass(StockReceipt);
+
+@Schema({ timestamps: true })
+export class StockReservation extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  warehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  reservationNumber!: string;
+
+  @Prop({ type: String, required: true })
+  inventoryItemId!: string;
+
+  @Prop({ type: String, required: true })
+  itemName!: string;
+
+  @Prop({ type: String, default: '' })
+  sku!: string;
+
+  @Prop({ type: Number, required: true })
+  reservedQty!: number;
+
+  @Prop({ type: String, default: 'kg' })
+  unit!: string;
+
+  @Prop({ type: String, default: 'Catering Event' })
+  purpose!: 'Catering Event' | 'Production Batch' | 'VIP Banquet' | 'Order Hold';
+
+  @Prop({ type: String, default: '' })
+  referenceLabel!: string;
+
+  @Prop({ type: String, default: '' })
+  neededByDate!: string;
+
+  @Prop({ type: String, default: 'Active' })
+  status!: 'Active' | 'Fulfilled' | 'Released';
+}
+export const StockReservationSchema = SchemaFactory.createForClass(StockReservation);
+
+@Schema({ timestamps: true })
+export class StockTransfer extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  transferNumber!: string;
+
+  @Prop({ type: String, required: true })
+  fromWarehouseId!: string;
+
+  @Prop({ type: String, required: true })
+  fromWarehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  toWarehouseId!: string;
+
+  @Prop({ type: String, required: true })
+  toWarehouseName!: string;
+
+  @Prop({
+    type: [{ inventoryItemId: String, itemName: String, sku: String, qty: Number, unit: String }],
+    default: [],
+  })
+  items!: Array<{ inventoryItemId: string; itemName: string; sku: string; qty: number; unit: string }>;
+
+  @Prop({ type: String, default: '' })
+  requestedBy!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: String, default: 'Requested' })
+  status!: 'Requested' | 'In Transit' | 'Completed' | 'Cancelled';
+}
+export const StockTransferSchema = SchemaFactory.createForClass(StockTransfer);
+
+// --- RETAIL MANAGEMENT SCHEMAS ---
+
+@Schema({ timestamps: true })
+export class RetailBrand extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: '' })
+  code!: string;
+
+  @Prop({ type: String, default: '' })
+  country!: string;
+
+  @Prop({ type: String, default: '' })
+  website!: string;
+
+  @Prop({ type: String, default: '' })
+  supportContact!: string;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const RetailBrandSchema = SchemaFactory.createForClass(RetailBrand);
+
+@Schema({ timestamps: true })
+export class RetailBundle extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  sku!: string;
+
+  @Prop({ type: Number, required: true })
+  bundlePrice!: number;
+
+  @Prop({ type: Number, default: 0 })
+  compareAtPrice!: number;
+
+  @Prop({
+    type: [{ menuItemId: String, itemName: String, sku: String, qty: Number }],
+    default: [],
+  })
+  items!: Array<{ menuItemId: string; itemName: string; sku: string; qty: number }>;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: String, default: '' })
+  imageUrl!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const RetailBundleSchema = SchemaFactory.createForClass(RetailBundle);
+
+@Schema({ timestamps: true })
+export class RetailLayoutZone extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  zoneName!: string;
+
+  @Prop({ type: String, default: '' })
+  zoneCode!: string;
+
+  @Prop({ type: String, default: 'Wall Bay' })
+  zoneType!: 'Wall Bay' | 'Island Gondola' | 'Checkout Counter' | 'Chiller Display' | 'Service Desk';
+
+  @Prop({ type: String, default: 'Aisle 1' })
+  aisle!: string;
+
+  @Prop({ type: Number, default: 4 })
+  shelvesCount!: number;
+
+  @Prop({ type: Number, default: 80 })
+  capacityUnits!: number;
+
+  @Prop({ type: [String], default: [] })
+  assignedCategories!: string[];
+
+  @Prop({ type: [String], default: [] })
+  assignedSkus!: string[];
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const RetailLayoutZoneSchema = SchemaFactory.createForClass(RetailLayoutZone);
+
+@Schema({ timestamps: true })
+export class RetailSerial extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  menuItemId!: string;
+
+  @Prop({ type: String, required: true })
+  itemName!: string;
+
+  @Prop({ type: String, default: '' })
+  sku!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  serialNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  batchNumber!: string;
+
+  @Prop({ type: String, default: 'Main Retail Floor' })
+  warehouseName!: string;
+
+  @Prop({ type: String, default: 'In Stock' })
+  status!: 'In Stock' | 'Reserved' | 'Sold' | 'Returned' | 'In Service' | 'Defective';
+
+  @Prop({ type: String, default: '' })
+  orderNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  customerName!: string;
+
+  @Prop({ type: String, default: '' })
+  soldAt!: string;
+
+  @Prop({ type: Number, default: 12 })
+  warrantyMonths!: number;
+
+  @Prop({ type: String, default: '' })
+  warrantyExpiresAt!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const RetailSerialSchema = SchemaFactory.createForClass(RetailSerial);
+
+@Schema({ timestamps: true })
+export class RetailReturn extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  returnNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  orderNumber!: string;
+
+  @Prop({ type: String, required: true })
+  customerName!: string;
+
+  @Prop({
+    type: [{ menuItemId: String, itemName: String, sku: String, serialNumber: String, qty: Number, unitPrice: Number }],
+    default: [],
+  })
+  items!: Array<{ menuItemId: string; itemName: string; sku: string; serialNumber?: string; qty: number; unitPrice: number }>;
+
+  @Prop({ type: String, default: 'Customer Return' })
+  returnReason!: string;
+
+  @Prop({ type: String, default: 'Opened' })
+  condition!: 'Unopened' | 'Opened' | 'Defective';
+
+  @Prop({ type: String, default: 'Refund' })
+  resolution!: 'Refund' | 'Exchange' | 'Store Credit';
+
+  @Prop({ type: Number, default: 0 })
+  refundAmount!: number;
+
+  @Prop({ type: Boolean, default: false })
+  restocked!: boolean;
+
+  @Prop({ type: String, default: 'Requested' })
+  status!: 'Requested' | 'Approved' | 'Completed' | 'Rejected';
+
+  @Prop({ type: String, default: '' })
+  processedBy!: string;
+}
+export const RetailReturnSchema = SchemaFactory.createForClass(RetailReturn);
+
+@Schema({ timestamps: true })
+export class RetailServiceTicket extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  ticketNumber!: string;
+
+  @Prop({ type: String, required: true })
+  customerName!: string;
+
+  @Prop({ type: String, default: '' })
+  customerPhone!: string;
+
+  @Prop({ type: String, required: true })
+  itemName!: string;
+
+  @Prop({ type: String, default: '' })
+  serialNumber!: string;
+
+  @Prop({ type: String, default: 'Calibration & Setup' })
+  serviceType!: 'Calibration & Setup' | 'Repair' | 'Gift Wrapping' | 'Custom Grinding' | 'Engraving' | 'Warranty Inspection';
+
+  @Prop({ type: Number, default: 0 })
+  fee!: number;
+
+  @Prop({ type: String, default: '' })
+  assignedTechnician!: string;
+
+  @Prop({ type: String, default: '' })
+  promisedDate!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: String, default: 'Queued' })
+  status!: 'Queued' | 'In Progress' | 'Ready' | 'Completed';
+}
+export const RetailServiceTicketSchema = SchemaFactory.createForClass(RetailServiceTicket);
+
+@Schema({ timestamps: true })
+export class RetailWarranty extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  warrantyNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  menuItemId!: string;
+
+  @Prop({ type: String, required: true })
+  itemName!: string;
+
+  @Prop({ type: String, default: '' })
+  serialNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  orderNumber!: string;
+
+  @Prop({ type: String, required: true })
+  customerName!: string;
+
+  @Prop({ type: Number, default: 12 })
+  coverageMonths!: number;
+
+  @Prop({ type: String, required: true })
+  startDate!: string;
+
+  @Prop({ type: String, required: true })
+  endDate!: string;
+
+  @Prop({ type: String, default: 'Standard Manufacturer & Store Parts Coverage' })
+  coverageTerms!: string;
+
+  @Prop({ type: Number, default: 0 })
+  claimCount!: number;
+
+  @Prop({ type: String, default: '' })
+  lastClaimNotes!: string;
+
+  @Prop({ type: String, default: 'Active' })
+  status!: 'Active' | 'Claim Open' | 'Replaced' | 'Expired';
+}
+export const RetailWarrantySchema = SchemaFactory.createForClass(RetailWarranty);
+
+@Schema({ timestamps: true })
+export class RetailSetting extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, unique: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, default: 'Storefront & Merchandise Counter' })
+  storeDisplayName!: string;
+
+  @Prop({ type: Number, default: 12 })
+  defaultWarrantyMonths!: number;
+
+  @Prop({ type: Number, default: 14 })
+  returnWindowDays!: number;
+
+  @Prop({ type: Boolean, default: true })
+  autoGenerateSerials!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  requireSerialOnHighValue!: boolean;
+
+  @Prop({ type: Number, default: 2500 })
+  highValueThreshold!: number;
+
+  @Prop({ type: String, default: 'EAN-13' })
+  barcodeFormat!: 'EAN-13' | 'UPC-A' | 'CODE-128' | 'QR';
+
+  @Prop({ type: String, default: 'Thank you for shopping with us. Keep receipt for warranty & returns.' })
+  receiptFooterNote!: string;
+
+  @Prop({ type: Boolean, default: false })
+  allowNegativeRetailStock!: boolean;
+
+  @Prop({ type: String, default: 'VAT13' })
+  defaultTaxCategoryCode!: string;
+
+  @Prop({ type: Boolean, default: true })
+  enableStoreLayoutZones!: boolean;
+}
+export const RetailSettingSchema = SchemaFactory.createForClass(RetailSetting);
+
+// --- PRODUCTION MANAGEMENT SCHEMAS ---
+
+@Schema({ timestamps: true })
+export class ProductionRecipe extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  recipeCode!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: '' })
+  outputItemId!: string;
+
+  @Prop({ type: String, required: true })
+  outputItemName!: string;
+
+  @Prop({ type: String, default: 'Bakery & Pastry Lab' })
+  department!: string;
+
+  @Prop({ type: Number, default: 20 })
+  yieldQty!: number;
+
+  @Prop({ type: String, default: 'units' })
+  yieldUnit!: string;
+
+  @Prop({ type: Number, default: 45 })
+  prepTimeMinutes!: number;
+
+  @Prop({ type: Number, default: 15 })
+  laborCostPerBatch!: number;
+
+  @Prop({ type: Number, default: 8 })
+  overheadCostPerBatch!: number;
+
+  @Prop({
+    type: [{ inventoryItemId: String, itemName: String, sku: String, qty: Number, unit: String, unitCost: Number }],
+    default: [],
+  })
+  ingredients!: Array<{ inventoryItemId: string; itemName: string; sku: string; qty: number; unit: string; unitCost: number }>;
+
+  @Prop({ type: String, default: '' })
+  instructions!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const ProductionRecipeSchema = SchemaFactory.createForClass(ProductionRecipe);
+
+@Schema({ timestamps: true })
+export class ProductionPlan extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  planCode!: string;
+
+  @Prop({ type: String, required: true })
+  title!: string;
+
+  @Prop({ type: String, required: true })
+  planDate!: string;
+
+  @Prop({ type: String, default: 'Morning' })
+  shift!: 'Morning' | 'Afternoon' | 'Night';
+
+  @Prop({ type: String, default: 'Bakery & Pastry Lab' })
+  department!: string;
+
+  @Prop({ type: String, default: '' })
+  assignedLead!: string;
+
+  @Prop({
+    type: [{ recipeId: String, recipeCode: String, productName: String, targetBatches: Number, targetQty: Number, unit: String }],
+    default: [],
+  })
+  items!: Array<{ recipeId: string; recipeCode: string; productName: string; targetBatches: number; targetQty: number; unit: string }>;
+
+  @Prop({ type: String, default: 'Normal' })
+  priority!: 'Normal' | 'High';
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: String, default: 'Scheduled' })
+  status!: 'Draft' | 'Scheduled' | 'In Execution' | 'Completed';
+}
+export const ProductionPlanSchema = SchemaFactory.createForClass(ProductionPlan);
+
+// ==========================================
+// LEAVE MANAGEMENT SCHEMAS
+// ==========================================
+
+@Schema({ timestamps: true })
+export class LeaveType extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  code!: string;
+
+  @Prop({ type: Number, default: 12 })
+  annualAllowanceDays!: number;
+
+  @Prop({ type: Boolean, default: true })
+  paidLeave!: boolean;
+
+  @Prop({ type: Number, default: 1 })
+  accrualRatePerMonth!: number;
+
+  @Prop({ type: Number, default: 5 })
+  carryForwardMaxDays!: number;
+
+  @Prop({ type: Boolean, default: false })
+  requiresDocument!: boolean;
+
+  @Prop({ type: Number, default: 1 })
+  minNoticeDays!: number;
+
+  @Prop({ type: String, default: '#059669' })
+  colorHex!: string;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const LeaveTypeSchema = SchemaFactory.createForClass(LeaveType);
+
+@Schema({ timestamps: true })
+export class LeavePolicy extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  policyCode!: string;
+
+  @Prop({ type: String, default: 'Full-Time' })
+  appliesToEmploymentTypes!: string;
+
+  @Prop({ type: Boolean, default: true })
+  carryForwardEnabled!: boolean;
+
+  @Prop({ type: Number, default: 10 })
+  maxCarryForwardDays!: number;
+
+  @Prop({ type: Boolean, default: true })
+  encashmentAllowed!: boolean;
+
+  @Prop({ type: Number, default: 90 })
+  probationEligibleDays!: number;
+
+  @Prop({ type: Number, default: 1 })
+  approvalLevels!: number;
+
+  @Prop({ type: Boolean, default: false })
+  sandwichRuleEnabled!: boolean;
+
+  @Prop({ type: Number, default: 0 })
+  autoApproveWithinDays!: number;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: Boolean, default: false })
+  isDefault!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const LeavePolicySchema = SchemaFactory.createForClass(LeavePolicy);
+
+@Schema({ timestamps: true })
+export class LeaveBalance extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, index: true })
+  employeeId!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, required: true })
+  leaveTypeId!: string;
+
+  @Prop({ type: String, required: true })
+  leaveTypeName!: string;
+
+  @Prop({ type: String, default: '' })
+  leaveTypeCode!: string;
+
+  @Prop({ type: Number, default: 2026 })
+  year!: number;
+
+  @Prop({ type: Number, default: 12 })
+  allocatedDays!: number;
+
+  @Prop({ type: Number, default: 0 })
+  carriedForwardDays!: number;
+
+  @Prop({ type: Number, default: 0 })
+  usedDays!: number;
+
+  @Prop({ type: Number, default: 0 })
+  pendingDays!: number;
+
+  @Prop({ type: Number, default: 12 })
+  remainingDays!: number;
+}
+export const LeaveBalanceSchema = SchemaFactory.createForClass(LeaveBalance);
+
+@Schema({ timestamps: true })
+export class LeaveHoliday extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true })
+  date!: string;
+
+  @Prop({ type: String, default: '' })
+  endDate!: string;
+
+  @Prop({ type: String, default: 'Public Holiday' })
+  holidayType!: 'Public Holiday' | 'Festival' | 'Company Off' | 'Optional';
+
+  @Prop({ type: Boolean, default: true })
+  isPaid!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  recurringAnnual!: boolean;
+
+  @Prop({ type: [String], default: [] })
+  applicableBranchIds!: string[];
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const LeaveHolidaySchema = SchemaFactory.createForClass(LeaveHoliday);
+
+// ==========================================
+// PAYROLL MANAGEMENT SCHEMAS
+// ==========================================
+
+@Schema({ timestamps: true })
+export class SalaryStructure extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  code!: string;
+
+  @Prop({ type: String, default: 'Full-Time' })
+  employmentType!: string;
+
+  @Prop({ type: String, default: 'Monthly' })
+  payFrequency!: 'Monthly' | 'Bi-Weekly' | 'Weekly';
+
+  @Prop({ type: Number, default: 60 })
+  basicPercent!: number;
+
+  @Prop({ type: Number, default: 25 })
+  hraPercent!: number;
+
+  @Prop({ type: Number, default: 2500 })
+  allowanceFixed!: number;
+
+  @Prop({ type: Number, default: 350 })
+  overtimeHourlyRate!: number;
+
+  @Prop({ type: Number, default: 10 })
+  providentFundPercent!: number;
+
+  @Prop({ type: Number, default: 1 })
+  socialSecurityPercent!: number;
+
+  @Prop({ type: Number, default: 5 })
+  taxRatePercent!: number;
+
+  @Prop({ type: Number, default: 0 })
+  latePenaltyPerDay!: number;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: Boolean, default: false })
+  isDefault!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const SalaryStructureSchema = SchemaFactory.createForClass(SalaryStructure);
+
+@Schema({ timestamps: true })
+export class PayrollPeriod extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  periodCode!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: 'Monthly' })
+  frequency!: 'Monthly' | 'Bi-Weekly' | 'Weekly';
+
+  @Prop({ type: String, required: true })
+  startDate!: string;
+
+  @Prop({ type: String, required: true })
+  endDate!: string;
+
+  @Prop({ type: String, required: true })
+  payDate!: string;
+
+  @Prop({ type: Number, default: 26 })
+  workingDays!: number;
+
+  @Prop({ type: String, default: 'Open' })
+  status!: 'Open' | 'Processing' | 'Closed';
+}
+export const PayrollPeriodSchema = SchemaFactory.createForClass(PayrollPeriod);
+
+@Schema({ timestamps: true })
+export class PayrollBatchRun extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  runNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  periodId!: string;
+
+  @Prop({ type: String, required: true })
+  periodLabel!: string;
+
+  @Prop({ type: String, default: '' })
+  payDate!: string;
+
+  @Prop({ type: String, default: 'All Departments' })
+  departmentFilter!: string;
+
+  @Prop({ type: Number, default: 0 })
+  employeeCount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  totalGross!: number;
+
+  @Prop({ type: Number, default: 0 })
+  totalDeductions!: number;
+
+  @Prop({ type: Number, default: 0 })
+  totalNet!: number;
+
+  @Prop({ type: Number, default: 0 })
+  paidCount!: number;
+
+  @Prop({ type: String, default: 'Draft' })
+  status!: 'Draft' | 'Approved' | 'Partially Paid' | 'Completed' | 'Voided';
+
+  @Prop({ type: String, default: '' })
+  executedBy!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const PayrollBatchRunSchema = SchemaFactory.createForClass(PayrollBatchRun);
+
+@Schema({ timestamps: true })
+export class PayrollPayment extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  paymentNumber!: string;
+
+  @Prop({ type: String, required: true })
+  payrollSlipId!: string;
+
+  @Prop({ type: String, default: '' })
+  batchRunId!: string;
+
+  @Prop({ type: String, default: '' })
+  runNumber!: string;
+
+  @Prop({ type: String, required: true })
+  periodLabel!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: Number, required: true })
+  amount!: number;
+
+  @Prop({ type: String, default: 'Bank Transfer' })
+  paymentMethod!: string;
+
+  @Prop({ type: String, default: '' })
+  paymentReference!: string;
+
+  @Prop({ type: String, default: '' })
+  bankAccountHint!: string;
+
+  @Prop({ type: String, default: '' })
+  paidBy!: string;
+
+  @Prop({ type: Date, default: () => new Date() })
+  paidAt!: Date;
+
+  @Prop({ type: String, default: 'Settled' })
+  status!: 'Settled' | 'Reversed';
+}
+export const PayrollPaymentSchema = SchemaFactory.createForClass(PayrollPayment);
+
+// ==========================================
+// HR MANAGEMENT SCHEMAS
+// ==========================================
+
+@Schema({ timestamps: true })
+export class HrBenefit extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  code!: string;
+
+  @Prop({ type: String, default: 'Health & Medical' })
+  category!: 'Health & Medical' | 'Retirement & PF' | 'Meal & Hospitality' | 'Wellness' | 'Transport & Housing' | 'Insurance';
+
+  @Prop({ type: String, default: '' })
+  provider!: string;
+
+  @Prop({ type: Number, default: 0 })
+  employerContribution!: number;
+
+  @Prop({ type: Number, default: 0 })
+  employeeContribution!: number;
+
+  @Prop({ type: String, default: 'Monthly' })
+  frequency!: 'Monthly' | 'Annual' | 'Per Shift';
+
+  @Prop({ type: String, default: 'All Full-Time Staff' })
+  eligibility!: string;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: [String], default: [] })
+  enrolledEmployeeIds!: string[];
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const HrBenefitSchema = SchemaFactory.createForClass(HrBenefit);
+
+@Schema({ timestamps: true })
+export class HrGoal extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  employeeId!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  title!: string;
+
+  @Prop({ type: String, default: 'Service Quality' })
+  category!: 'Revenue & Upsell' | 'Service Quality' | 'Culinary & Kitchen' | 'Cost & Waste' | 'Leadership';
+
+  @Prop({ type: String, default: '' })
+  metricTarget!: string;
+
+  @Prop({ type: Number, default: 0 })
+  currentValue!: number;
+
+  @Prop({ type: Number, default: 100 })
+  targetValue!: number;
+
+  @Prop({ type: String, default: '%' })
+  unit!: string;
+
+  @Prop({ type: Number, default: 0 })
+  progressPct!: number;
+
+  @Prop({ type: String, default: '' })
+  dueDate!: string;
+
+  @Prop({ type: Number, default: 25 })
+  weightPct!: number;
+
+  @Prop({ type: String, default: 'On Track' })
+  status!: 'Not Started' | 'On Track' | 'At Risk' | 'Completed';
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const HrGoalSchema = SchemaFactory.createForClass(HrGoal);
+
+@Schema({ timestamps: true })
+export class HrPerformanceReview extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  employeeId!: string;
+
+  @Prop({ type: String, required: true })
+  employeeName!: string;
+
+  @Prop({ type: String, default: '' })
+  employeeCode!: string;
+
+  @Prop({ type: String, default: '' })
+  departmentName!: string;
+
+  @Prop({ type: String, default: '' })
+  reviewerName!: string;
+
+  @Prop({ type: String, required: true })
+  reviewPeriod!: string;
+
+  @Prop({ type: String, default: 'Quarterly' })
+  reviewType!: 'Quarterly' | 'Annual' | 'Probation' | '360 Review';
+
+  @Prop({ type: Number, default: 4.2 })
+  rating!: number;
+
+  @Prop({ type: Number, default: 85 })
+  kpiScore!: number;
+
+  @Prop({ type: String, default: '' })
+  strengths!: string;
+
+  @Prop({ type: String, default: '' })
+  improvements!: string;
+
+  @Prop({ type: String, default: '' })
+  goalsSummary!: string;
+
+  @Prop({ type: String, default: 'Retain' })
+  recommendation!: 'Promote' | 'Merit Raise' | 'Retain' | 'Coaching Plan';
+
+  @Prop({ type: String, default: 'Submitted' })
+  status!: 'Draft' | 'Submitted' | 'Acknowledged';
+
+  @Prop({ type: Date, default: () => new Date() })
+  reviewedAt!: Date;
+}
+export const HrPerformanceReviewSchema = SchemaFactory.createForClass(HrPerformanceReview);
+
+@Schema({ timestamps: true })
+export class HrPolicy extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  title!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  policyCode!: string;
+
+  @Prop({ type: String, default: 'Code of Conduct' })
+  category!: 'Code of Conduct' | 'Food Safety & Hygiene' | 'Attendance & Leave' | 'Compensation & Tips' | 'Data Privacy' | 'Uniform & Grooming';
+
+  @Prop({ type: String, default: '1.0' })
+  version!: string;
+
+  @Prop({ type: String, default: '' })
+  effectiveDate!: string;
+
+  @Prop({ type: Boolean, default: true })
+  mandatoryAck!: boolean;
+
+  @Prop({ type: String, default: '' })
+  summary!: string;
+
+  @Prop({ type: String, default: '' })
+  content!: string;
+
+  @Prop({ type: [String], default: [] })
+  acknowledgedByEmployeeIds!: string[];
+
+  @Prop({ type: String, default: 'Active' })
+  status!: 'Active' | 'Draft' | 'Archived';
+}
+export const HrPolicySchema = SchemaFactory.createForClass(HrPolicy);
+
+
+
