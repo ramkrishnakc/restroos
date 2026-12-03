@@ -49,6 +49,7 @@ import {
   Warehouse,
 } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
+import { ProcurementController } from './procurement.controller.ts';
 
 const UPLOAD_ROOT = path.resolve(process.cwd(), 'uploads');
 fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
@@ -1589,6 +1590,6 @@ export class SupplyController {
 }
 
 @Module({
-  controllers: [SupplyController],
+  controllers: [SupplyController, ProcurementController],
 })
 export class SupplyModule {}

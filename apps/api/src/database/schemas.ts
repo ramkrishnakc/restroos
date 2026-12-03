@@ -1116,6 +1116,9 @@ export class Supplier extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
   tenantId!: Types.ObjectId;
 
+  @Prop({ type: String, default: '' })
+  supplierCode!: string;
+
   @Prop({ type: String, required: true, trim: true })
   name!: string;
 
@@ -1134,6 +1137,36 @@ export class Supplier extends Document {
   @Prop({ type: String, default: 'Net 15' })
   paymentTerms!: string;
 
+  @Prop({ type: String, default: '' })
+  address!: string;
+
+  @Prop({ type: String, default: '' })
+  city!: string;
+
+  @Prop({ type: String, default: '' })
+  country!: string;
+
+  @Prop({ type: String, default: '' })
+  taxId!: string;
+
+  @Prop({ type: String, default: '' })
+  website!: string;
+
+  @Prop({ type: Number, default: 2 })
+  leadTimeDays!: number;
+
+  @Prop({ type: Number, default: 4.8 })
+  rating!: number;
+
+  @Prop({ type: Number, default: 25000 })
+  creditLimit!: number;
+
+  @Prop({ type: Number, default: 96 })
+  onTimeDeliveryRate!: number;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
   @Prop({ type: String, default: 'Active' })
   status!: string;
 }
@@ -1150,15 +1183,36 @@ export class PurchaseOrder extends Document {
   @Prop({ type: String, required: true })
   poNumber!: string;
 
+  @Prop({ type: String, default: '' })
+  supplierId!: string;
+
   @Prop({ type: String, required: true })
   supplierName!: string;
+
+  @Prop({ type: String, default: '' })
+  requisitionId!: string;
+
+  @Prop({ type: String, default: '' })
+  requisitionNumber!: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: 'Main Walk-In Cooler' })
+  warehouseName!: string;
+
+  @Prop({ type: String, default: 'Net 15' })
+  paymentTerms!: string;
 
   @Prop({
     type: [
       {
         inventoryItemId: String,
         itemName: String,
+        sku: String,
+        unit: String,
         qty: Number,
+        receivedQty: Number,
         unitCost: Number,
       },
     ],
@@ -1167,9 +1221,21 @@ export class PurchaseOrder extends Document {
   lines!: Array<{
     inventoryItemId?: string;
     itemName: string;
+    sku?: string;
+    unit?: string;
     qty: number;
+    receivedQty?: number;
     unitCost: number;
   }>;
+
+  @Prop({ type: Number, default: 0 })
+  subtotal!: number;
+
+  @Prop({ type: Number, default: 0 })
+  taxAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  shippingFee!: number;
 
   @Prop({ type: Number, required: true })
   totalAmount!: number;
@@ -1177,8 +1243,17 @@ export class PurchaseOrder extends Document {
   @Prop({ type: String, default: '' })
   expectedDate!: string;
 
+  @Prop({ type: String, default: '' })
+  notes!: string;
+
+  @Prop({ type: String, default: '' })
+  approvedBy!: string;
+
+  @Prop({ type: Date })
+  approvedAt?: Date;
+
   @Prop({ type: String, default: 'Ordered' })
-  status!: 'Draft' | 'Ordered' | 'Received' | 'Cancelled';
+  status!: 'Draft' | 'Pending Approval' | 'Ordered' | 'Partially Received' | 'Received' | 'Cancelled';
 }
 export const PurchaseOrderSchema = SchemaFactory.createForClass(PurchaseOrder);
 
@@ -2091,7 +2166,13 @@ export class StockReceipt extends Document {
   receiptNumber!: string;
 
   @Prop({ type: String, default: '' })
+  poId!: string;
+
+  @Prop({ type: String, default: '' })
   poNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  supplierId!: string;
 
   @Prop({ type: String, required: true })
   supplierName!: string;
@@ -2106,10 +2187,12 @@ export class StockReceipt extends Document {
         itemName: String,
         sku: String,
         qty: Number,
+        rejectedQty: Number,
         unit: String,
         unitCost: Number,
         batchNumber: String,
         expiryDate: String,
+        qcNote: String,
       },
     ],
     default: [],
@@ -2119,10 +2202,12 @@ export class StockReceipt extends Document {
     itemName: string;
     sku: string;
     qty: number;
+    rejectedQty?: number;
     unit: string;
     unitCost: number;
     batchNumber?: string;
     expiryDate?: string;
+    qcNote?: string;
   }>;
 
   @Prop({ type: Number, default: 0 })
@@ -2130,6 +2215,12 @@ export class StockReceipt extends Document {
 
   @Prop({ type: String, default: '' })
   receivedBy!: string;
+
+  @Prop({ type: String, default: 'Passed' })
+  qcStatus!: 'Passed' | 'Partial Hold' | 'Failed';
+
+  @Prop({ type: Boolean, default: false })
+  invoiceLinked!: boolean;
 
   @Prop({ type: String, default: '' })
   notes!: string;
@@ -3551,6 +3642,352 @@ export class AttendanceOvertime extends Document {
   reviewNote!: string;
 }
 export const AttendanceOvertimeSchema = SchemaFactory.createForClass(AttendanceOvertime);
+
+// =========================================================================
+// PROCUREMENT & VENDOR SUPPLY MANAGEMENT SCHEMAS
+// =========================================================================
+
+@Schema({ timestamps: true })
+export class ProcurementSettings extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Number, default: 1000 })
+  autoApproveLimit!: number;
+
+  @Prop({ type: Boolean, default: true })
+  requireRequisitionApproval!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  requireGrnBeforeInvoice!: boolean;
+
+  @Prop({ type: Number, default: 2.5 })
+  threeWayMatchTolerancePct!: number;
+
+  @Prop({ type: String, default: 'Net 15' })
+  defaultPaymentTerms!: string;
+
+  @Prop({ type: Number, default: 13 })
+  defaultTaxRatePct!: number;
+
+  @Prop({ type: String, default: '' })
+  defaultWarehouseId!: string;
+
+  @Prop({ type: String, default: 'Main Walk-In Cooler' })
+  defaultWarehouseName!: string;
+
+  @Prop({ type: Boolean, default: true })
+  enableQcInspection!: boolean;
+
+  @Prop({
+    type: [
+      {
+        stageKey: String,
+        stageName: String,
+        ownerRole: String,
+        slaHours: Number,
+        isRequired: Boolean,
+      },
+    ],
+    default: [],
+  })
+  workflowStages!: Array<{
+    stageKey: string;
+    stageName: string;
+    ownerRole: string;
+    slaHours: number;
+    isRequired: boolean;
+  }>;
+}
+export const ProcurementSettingsSchema = SchemaFactory.createForClass(ProcurementSettings);
+
+@Schema({ timestamps: true })
+export class PurchaseRequisition extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  prNumber!: string;
+
+  @Prop({ type: String, default: 'Culinary & Hot Line' })
+  departmentName!: string;
+
+  @Prop({ type: String, required: true })
+  requestedBy!: string;
+
+  @Prop({ type: String, required: true })
+  neededByDate!: string;
+
+  @Prop({ type: String, default: 'Normal' })
+  priority!: 'Low' | 'Normal' | 'High' | 'Urgent';
+
+  @Prop({ type: String, default: '' })
+  purpose!: string;
+
+  @Prop({
+    type: [
+      {
+        inventoryItemId: String,
+        itemName: String,
+        sku: String,
+        unit: String,
+        qty: Number,
+        estimatedUnitCost: Number,
+      },
+    ],
+    default: [],
+  })
+  lines!: Array<{
+    inventoryItemId?: string;
+    itemName: string;
+    sku?: string;
+    unit?: string;
+    qty: number;
+    estimatedUnitCost: number;
+  }>;
+
+  @Prop({ type: Number, default: 0 })
+  estimatedTotal!: number;
+
+  @Prop({ type: String, default: 'Draft' })
+  status!: 'Draft' | 'Submitted' | 'Approved' | 'Rejected' | 'Converted';
+
+  @Prop({ type: String, default: '' })
+  convertedPoId!: string;
+
+  @Prop({ type: String, default: '' })
+  convertedPoNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  reviewedBy!: string;
+
+  @Prop({ type: Date })
+  reviewedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  reviewNote!: string;
+}
+export const PurchaseRequisitionSchema = SchemaFactory.createForClass(PurchaseRequisition);
+
+@Schema({ timestamps: true })
+export class SupplierCatalogItem extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  supplierId!: string;
+
+  @Prop({ type: String, required: true })
+  supplierName!: string;
+
+  @Prop({ type: String, default: '' })
+  inventoryItemId!: string;
+
+  @Prop({ type: String, default: '' })
+  inventorySku!: string;
+
+  @Prop({ type: String, required: true })
+  vendorSku!: string;
+
+  @Prop({ type: String, required: true })
+  itemName!: string;
+
+  @Prop({ type: String, default: 'General Produce' })
+  category!: string;
+
+  @Prop({ type: String, default: 'kg' })
+  unit!: string;
+
+  @Prop({ type: Number, required: true })
+  unitPrice!: number;
+
+  @Prop({ type: Number, default: 1 })
+  moq!: number;
+
+  @Prop({ type: Number, default: 2 })
+  leadTimeDays!: number;
+
+  @Prop({ type: String, default: '' })
+  lastQuotedDate!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isPreferred!: boolean;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const SupplierCatalogItemSchema = SchemaFactory.createForClass(SupplierCatalogItem);
+
+@Schema({ timestamps: true })
+export class SupplierInvoice extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  invoiceNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  vendorInvoiceRef!: string;
+
+  @Prop({ type: String, default: '' })
+  supplierId!: string;
+
+  @Prop({ type: String, required: true })
+  supplierName!: string;
+
+  @Prop({ type: String, default: '' })
+  poId!: string;
+
+  @Prop({ type: String, default: '' })
+  poNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  grnId!: string;
+
+  @Prop({ type: String, default: '' })
+  grnNumber!: string;
+
+  @Prop({ type: String, required: true })
+  invoiceDate!: string;
+
+  @Prop({ type: String, required: true })
+  dueDate!: string;
+
+  @Prop({
+    type: [
+      {
+        inventoryItemId: String,
+        itemName: String,
+        sku: String,
+        qty: Number,
+        unitCost: Number,
+      },
+    ],
+    default: [],
+  })
+  lines!: Array<{
+    inventoryItemId?: string;
+    itemName: string;
+    sku?: string;
+    qty: number;
+    unitCost: number;
+  }>;
+
+  @Prop({ type: Number, default: 0 })
+  subtotal!: number;
+
+  @Prop({ type: Number, default: 0 })
+  taxAmount!: number;
+
+  @Prop({ type: Number, required: true })
+  totalAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  paidAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  balanceDue!: number;
+
+  @Prop({ type: String, default: 'Unmatched' })
+  matchStatus!: 'Matched' | 'Variance' | 'Unmatched';
+
+  @Prop({ type: String, default: 'Pending Approval' })
+  status!: 'Draft' | 'Pending Approval' | 'Approved' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Disputed';
+
+  @Prop({ type: String, default: '' })
+  paymentMethod!: string;
+
+  @Prop({ type: Date })
+  paidAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const SupplierInvoiceSchema = SchemaFactory.createForClass(SupplierInvoice);
+
+@Schema({ timestamps: true })
+export class PurchaseReturn extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  returnNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  supplierId!: string;
+
+  @Prop({ type: String, required: true })
+  supplierName!: string;
+
+  @Prop({ type: String, default: '' })
+  poNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  grnNumber!: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'Warehouse' })
+  warehouseId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  warehouseName!: string;
+
+  @Prop({ type: String, required: true })
+  returnDate!: string;
+
+  @Prop({ type: String, default: 'Damaged / Defective' })
+  reason!: string;
+
+  @Prop({
+    type: [
+      {
+        inventoryItemId: String,
+        itemName: String,
+        sku: String,
+        unit: String,
+        qty: Number,
+        unitCost: Number,
+      },
+    ],
+    default: [],
+  })
+  lines!: Array<{
+    inventoryItemId?: string;
+    itemName: string;
+    sku?: string;
+    unit?: string;
+    qty: number;
+    unitCost: number;
+  }>;
+
+  @Prop({ type: Number, default: 0 })
+  totalAmount!: number;
+
+  @Prop({ type: String, default: '' })
+  creditNoteRef!: string;
+
+  @Prop({ type: Boolean, default: true })
+  deductedFromStock!: boolean;
+
+  @Prop({ type: String, default: 'Draft' })
+  status!: 'Draft' | 'Issued' | 'Shipped' | 'Credited' | 'Cancelled';
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const PurchaseReturnSchema = SchemaFactory.createForClass(PurchaseReturn);
+
 
 
 

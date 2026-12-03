@@ -50,10 +50,13 @@ import {
   PayrollRun,
   PosOrder,
   PriceList,
+  ProcurementSettings,
   ProductionBatch,
   ProductionPlan,
   ProductionRecipe,
   PurchaseOrder,
+  PurchaseRequisition,
+  PurchaseReturn,
   ReconciliationRecord,
   Reservation,
   RetailBrand,
@@ -74,6 +77,8 @@ import {
   StockTransfer,
   SubscriptionRecord,
   Supplier,
+  SupplierCatalogItem,
+  SupplierInvoice,
   SystemLog,
   TableSettings,
   TaxCategory,
@@ -163,6 +168,11 @@ export class SeedService implements OnModuleInit {
     @Inject(getModelToken(AttendanceRecord.name)) private readonly attRecordModel: Model<AttendanceRecord>,
     @Inject(getModelToken(AttendanceCorrection.name)) private readonly attCorrectionModel: Model<AttendanceCorrection>,
     @Inject(getModelToken(AttendanceOvertime.name)) private readonly attOvertimeModel: Model<AttendanceOvertime>,
+    @Inject(getModelToken(ProcurementSettings.name)) private readonly procSettingsModel: Model<ProcurementSettings>,
+    @Inject(getModelToken(PurchaseRequisition.name)) private readonly prModel: Model<PurchaseRequisition>,
+    @Inject(getModelToken(SupplierCatalogItem.name)) private readonly supCatalogModel: Model<SupplierCatalogItem>,
+    @Inject(getModelToken(SupplierInvoice.name)) private readonly supInvoiceModel: Model<SupplierInvoice>,
+    @Inject(getModelToken(PurchaseReturn.name)) private readonly purchaseReturnModel: Model<PurchaseReturn>,
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -2666,6 +2676,542 @@ export class SeedService implements OnModuleInit {
           approvedBy: 'Elena Vance',
           approvedAt: new Date(Date.now() - 1000 * 60 * 60 * 24),
           reviewNote: 'Approved for Cycle 1 payroll inclusion.',
+        },
+      ]);
+    }
+
+    // 21. PROCUREMENT & VENDOR SUPPLY SEED DATA
+    const invItemsT1 = await this.invModel.find({ tenantId: tenant1._id }).exec();
+    const whT1 = await this.warehouseModel.find({ tenantId: tenant1._id }).exec();
+    const defaultWh = whT1.find((w) => w.isDefault) ?? whT1[0];
+    let suppliersT1 = await this.supplierModel.find({ tenantId: tenant1._id }).exec();
+
+    const supplierPresets: Record<string, { code: string; city: string; address: string; taxId: string; lead: number; rating: number; onTime: number; credit: number }> = {
+      'Golden Gate Meats': { code: 'SUP-001', city: 'San Francisco, CA', address: '552 8th St Cold Logistics Park', taxId: 'TIN-94-88210', lead: 1, rating: 4.9, onTime: 98, credit: 40000 },
+      'Central Milling Co.': { code: 'SUP-002', city: 'Petaluma, CA', address: '1120 Grain Mill Way', taxId: 'TIN-77-31904', lead: 2, rating: 4.8, onTime: 96, credit: 30000 },
+      'Pacific Origins Roasters': { code: 'SUP-003', city: 'Oakland, CA', address: '420 Embarcadero West', taxId: 'TIN-61-44291', lead: 3, rating: 4.9, onTime: 97, credit: 25000 },
+      'Bay Craft Spirits': { code: 'SUP-004', city: 'San Francisco, CA', address: '910 Alabama St Warehouse B', taxId: 'TIN-52-19043', lead: 2, rating: 4.6, onTime: 93, credit: 35000 },
+      'Marin Creamery': { code: 'SUP-005', city: 'Point Reyes, CA', address: '88 Coastal Dairy Rd', taxId: 'TIN-83-77412', lead: 1, rating: 4.9, onTime: 99, credit: 20000 },
+    };
+
+    for (let idx = 0; idx < suppliersT1.length; idx++) {
+      const s = suppliersT1[idx]!;
+      const preset = supplierPresets[s.name];
+      let dirty = false;
+      if (!s.supplierCode) { s.supplierCode = preset?.code ?? `SUP-00${idx + 1}`; dirty = true; }
+      if (!s.city) { s.city = preset?.city ?? 'San Francisco, CA'; dirty = true; }
+      if (!s.address) { s.address = preset?.address ?? 'Commerce Logistics District'; dirty = true; }
+      if (!s.taxId) { s.taxId = preset?.taxId ?? `TIN-90-100${idx}`; dirty = true; }
+      if (!s.country) { s.country = 'USA'; dirty = true; }
+      if (!s.leadTimeDays) { s.leadTimeDays = preset?.lead ?? 2; dirty = true; }
+      if (!s.rating) { s.rating = preset?.rating ?? 4.7; dirty = true; }
+      if (!s.onTimeDeliveryRate) { s.onTimeDeliveryRate = preset?.onTime ?? 96; dirty = true; }
+      if (!s.creditLimit) { s.creditLimit = preset?.credit ?? 25000; dirty = true; }
+      if (!s.notes) { s.notes = 'Preferred hospitality contract vendor with temperature-monitored fleet.'; dirty = true; }
+      if (dirty) await s.save();
+    }
+
+    if (!suppliersT1.some((s) => s.name === 'Marin Creamery')) {
+      const mc = await this.supplierModel.create({
+        tenantId: tenant1._id,
+        supplierCode: 'SUP-005',
+        name: 'Marin Creamery',
+        contactPerson: 'Sophie Gallagher',
+        email: 'orders@marincreamery.com',
+        phone: '+1 (415) 663-9100',
+        category: 'Dairy',
+        paymentTerms: 'Net 15',
+        address: '88 Coastal Dairy Rd',
+        city: 'Point Reyes, CA',
+        country: 'USA',
+        taxId: 'TIN-83-77412',
+        leadTimeDays: 1,
+        rating: 4.9,
+        creditLimit: 20000,
+        onTimeDeliveryRate: 99,
+        notes: 'Morning chilled delivery before 07:00 AM.',
+        status: 'Active',
+      });
+      suppliersT1.push(mc);
+    }
+
+    if ((await this.procSettingsModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0) {
+      await this.procSettingsModel.create({
+        tenantId: tenant1._id,
+        autoApproveLimit: 1200,
+        requireRequisitionApproval: true,
+        requireGrnBeforeInvoice: true,
+        threeWayMatchTolerancePct: 2.5,
+        defaultPaymentTerms: 'Net 15',
+        defaultTaxRatePct: 13,
+        defaultWarehouseId: defaultWh ? String(defaultWh._id) : '',
+        defaultWarehouseName: defaultWh?.name ?? 'Main Walk-In Cooler',
+        enableQcInspection: true,
+        workflowStages: [
+          { stageKey: 'requisition', stageName: 'Purchase Requisition', ownerRole: 'Kitchen / Department Lead', slaHours: 12, isRequired: true },
+          { stageKey: 'approval', stageName: 'Budget & Manager Approval', ownerRole: 'General Manager', slaHours: 24, isRequired: true },
+          { stageKey: 'po', stageName: 'Purchase Order Dispatch', ownerRole: 'Procurement Desk', slaHours: 8, isRequired: true },
+          { stageKey: 'grn', stageName: 'Goods Receipt & QC Inspection', ownerRole: 'Receiving Clerk / Chef', slaHours: 4, isRequired: true },
+          { stageKey: 'invoice', stageName: '3-Way Invoice Match & AP Settlement', ownerRole: 'Finance / Accountant', slaHours: 48, isRequired: true },
+          { stageKey: 'return', stageName: 'Purchase Returns & Debit Notes', ownerRole: 'Storekeeper / Vendor Desk', slaHours: 24, isRequired: false },
+        ],
+      });
+    }
+
+    const posT1 = await this.poModel.find({ tenantId: tenant1._id }).exec();
+    for (const po of posT1) {
+      let dirty = false;
+      const matchedSup = suppliersT1.find((s) => s.name === po.supplierName);
+      if (!po.supplierId && matchedSup) { po.supplierId = String(matchedSup._id); dirty = true; }
+      if (!po.warehouseName) { po.warehouseName = defaultWh?.name ?? 'Main Walk-In Cooler'; dirty = true; }
+      if (!po.paymentTerms) { po.paymentTerms = matchedSup?.paymentTerms ?? 'Net 15'; dirty = true; }
+      if (!po.subtotal) { po.subtotal = po.totalAmount; dirty = true; }
+      for (const l of po.lines) {
+        if (!l.unit) { l.unit = 'kg'; dirty = true; }
+        if (l.receivedQty === undefined) {
+          l.receivedQty = po.status === 'Received' ? l.qty : 0;
+          dirty = true;
+        }
+      }
+      if (dirty) await po.save();
+    }
+
+    if (posT1.length <= 2 && suppliersT1.length > 0 && invItemsT1.length > 0) {
+      const ggMeats = suppliersT1.find((s) => s.name === 'Golden Gate Meats') ?? suppliersT1[0]!;
+      const pacOrigins = suppliersT1.find((s) => s.name === 'Pacific Origins Roasters') ?? suppliersT1[0]!;
+      const marin = suppliersT1.find((s) => s.name === 'Marin Creamery') ?? suppliersT1[0]!;
+      const ribeye = invItemsT1.find((i) => i.sku === 'INV-PRO-01') ?? invItemsT1[0]!;
+      const coffee = invItemsT1.find((i) => i.sku === 'INV-COF-03') ?? invItemsT1[0]!;
+      const butter = invItemsT1.find((i) => i.sku === 'INV-DRY-05') ?? invItemsT1[0]!;
+
+      const extraPos = await this.poModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          poNumber: 'PO-2026-083',
+          supplierId: String(ggMeats._id),
+          supplierName: ggMeats.name,
+          requisitionNumber: 'PR-2026-101',
+          warehouseId: defaultWh?._id,
+          warehouseName: defaultWh?.name ?? 'Main Walk-In Cooler',
+          paymentTerms: 'Net 15',
+          lines: [{ inventoryItemId: String(ribeye._id), itemName: ribeye.name, sku: ribeye.sku, unit: ribeye.unit, qty: 40, receivedQty: 40, unitCost: 34.5 }],
+          subtotal: 1380,
+          taxAmount: 0,
+          shippingFee: 0,
+          totalAmount: 1380,
+          expectedDate: '2026-11-28',
+          notes: 'Weekend dinner service dry-aged ribeye replenishment',
+          approvedBy: 'Elena Vance',
+          approvedAt: new Date(Date.now() - 86400000 * 5),
+          status: 'Received',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          poNumber: 'PO-2026-084',
+          supplierId: String(pacOrigins._id),
+          supplierName: pacOrigins.name,
+          warehouseId: defaultWh?._id,
+          warehouseName: defaultWh?.name ?? 'Dry Pantry Store',
+          paymentTerms: 'Net 15',
+          lines: [{ inventoryItemId: String(coffee._id), itemName: coffee.name, sku: coffee.sku, unit: coffee.unit, qty: 60, receivedQty: 30, unitCost: 16.0 }],
+          subtotal: 960,
+          taxAmount: 48,
+          shippingFee: 20,
+          totalAmount: 1028,
+          expectedDate: tomorrowStr,
+          notes: 'Split shipment — batch 1 delivered to roastery',
+          approvedBy: 'Elena Vance',
+          approvedAt: new Date(Date.now() - 86400000 * 2),
+          status: 'Partially Received',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          poNumber: 'PO-2026-085',
+          supplierId: String(marin._id),
+          supplierName: marin.name,
+          warehouseId: defaultWh?._id,
+          warehouseName: defaultWh?.name ?? 'Main Walk-In Cooler',
+          paymentTerms: 'Net 15',
+          lines: [{ inventoryItemId: String(butter._id), itemName: butter.name, sku: butter.sku, unit: butter.unit, qty: 110, receivedQty: 0, unitCost: 12.4 }],
+          subtotal: 1364,
+          taxAmount: 0,
+          shippingFee: 0,
+          totalAmount: 1364,
+          expectedDate: nextDayStr,
+          notes: 'Requires GM approval (exceeds $1,200 auto-approve limit)',
+          status: 'Pending Approval',
+        },
+      ]);
+      posT1.push(...extraPos);
+    }
+
+    if ((await this.supCatalogModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && suppliersT1.length > 0 && invItemsT1.length > 0) {
+      const catDocs: Array<Record<string, unknown>> = [];
+      for (const inv of invItemsT1) {
+        const sup = suppliersT1.find((s) => s.name === inv.supplierName) ?? suppliersT1[0]!;
+        catDocs.push({
+          tenantId: tenant1._id,
+          supplierId: String(sup._id),
+          supplierName: sup.name,
+          inventoryItemId: String(inv._id),
+          inventorySku: inv.sku,
+          vendorSku: `VND-${inv.sku.replace('INV-', '')}`,
+          itemName: inv.name,
+          category: inv.category,
+          unit: inv.unit,
+          unitPrice: inv.unitCost,
+          moq: inv.unit === 'kg' ? 10 : 6,
+          leadTimeDays: sup.leadTimeDays || 2,
+          lastQuotedDate: todayStr,
+          isPreferred: true,
+          isActive: true,
+          notes: `Contract rate synced with ${sup.name}`,
+        });
+      }
+      const milling = suppliersT1.find((s) => s.name === 'Central Milling Co.') ?? suppliersT1[0]!;
+      const spirits = suppliersT1.find((s) => s.name === 'Bay Craft Spirits') ?? suppliersT1[0]!;
+      catDocs.push(
+        {
+          tenantId: tenant1._id,
+          supplierId: String(milling._id),
+          supplierName: milling.name,
+          inventoryItemId: '',
+          inventorySku: '',
+          vendorSku: 'CM-RYE-009',
+          itemName: 'Organic Dark Rye Pastry Flour (25kg Sack)',
+          category: 'Dry Goods',
+          unit: 'bag',
+          unitPrice: 44.5,
+          moq: 4,
+          leadTimeDays: 2,
+          lastQuotedDate: todayStr,
+          isPreferred: false,
+          isActive: true,
+          notes: 'Seasonal heritage rye blend for sourdough.',
+        },
+        {
+          tenantId: tenant1._id,
+          supplierId: String(spirits._id),
+          supplierName: spirits.name,
+          inventoryItemId: '',
+          inventorySku: '',
+          vendorSku: 'BCS-VER-14',
+          itemName: 'Carpano Antica Formula Vermouth (1L)',
+          category: 'Spirits & Wine',
+          unit: 'btl',
+          unitPrice: 31.0,
+          moq: 6,
+          leadTimeDays: 2,
+          lastQuotedDate: todayStr,
+          isPreferred: true,
+          isActive: true,
+          notes: 'Allocated bar program pricing.',
+        },
+      );
+      await this.supCatalogModel.create(catDocs);
+    }
+
+    if ((await this.prModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && invItemsT1.length > 0) {
+      const ribeye = invItemsT1.find((i) => i.sku === 'INV-PRO-01') ?? invItemsT1[0]!;
+      const flour = invItemsT1.find((i) => i.sku === 'INV-BAK-02') ?? invItemsT1[0]!;
+      const bourbon = invItemsT1.find((i) => i.sku === 'INV-SPR-04') ?? invItemsT1[0]!;
+      const butter = invItemsT1.find((i) => i.sku === 'INV-DRY-05') ?? invItemsT1[0]!;
+
+      await this.prModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          prNumber: 'PR-2026-101',
+          departmentName: 'Culinary & Hot Line',
+          requestedBy: 'Marcus Chen',
+          neededByDate: '2026-11-28',
+          priority: 'High',
+          purpose: 'Fintech Summit pre-prep dry-aged ribeye allocation',
+          lines: [{ inventoryItemId: String(ribeye._id), itemName: ribeye.name, sku: ribeye.sku, unit: ribeye.unit, qty: 40, estimatedUnitCost: 34.5 }],
+          estimatedTotal: 1380,
+          status: 'Converted',
+          convertedPoNumber: 'PO-2026-083',
+          reviewedBy: 'Elena Vance',
+          reviewedAt: new Date(Date.now() - 86400000 * 5),
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          prNumber: 'PR-2026-102',
+          departmentName: 'Skyline Craft Bar',
+          requestedBy: 'Julian Ross',
+          neededByDate: tomorrowStr,
+          priority: 'Urgent',
+          purpose: 'Bourbon par stock dropped below minimum threshold (6 btl left)',
+          lines: [{ inventoryItemId: String(bourbon._id), itemName: bourbon.name, sku: bourbon.sku, unit: bourbon.unit, qty: 18, estimatedUnitCost: 38.0 }],
+          estimatedTotal: 684,
+          status: 'Submitted',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: t1Branches[1]?._id ?? flagshipBranch?._id,
+          prNumber: 'PR-2026-103',
+          departmentName: 'Bakery & Pastry Lab',
+          requestedBy: 'Claire Moreau',
+          neededByDate: nextDayStr,
+          priority: 'Normal',
+          purpose: 'Croissant lamination butter & artisan flour top-up',
+          lines: [
+            { inventoryItemId: String(flour._id), itemName: flour.name, sku: flour.sku, unit: flour.unit, qty: 50, estimatedUnitCost: 3.1 },
+            { inventoryItemId: String(butter._id), itemName: butter.name, sku: butter.sku, unit: butter.unit, qty: 25, estimatedUnitCost: 12.4 },
+          ],
+          estimatedTotal: 465,
+          status: 'Approved',
+          reviewedBy: 'Elena Vance',
+          reviewedAt: new Date(Date.now() - 86400000),
+          reviewNote: 'Approved for immediate PO dispatch.',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          prNumber: 'PR-2026-104',
+          departmentName: 'Catering & Events',
+          requestedBy: 'Hannah Kim',
+          neededByDate: nextDayStr,
+          priority: 'Low',
+          purpose: 'Draft buffer stock check for mid-month banquets',
+          lines: [{ inventoryItemId: String(ribeye._id), itemName: ribeye.name, sku: ribeye.sku, unit: ribeye.unit, qty: 15, estimatedUnitCost: 34.5 }],
+          estimatedTotal: 517.5,
+          status: 'Draft',
+        },
+      ]);
+    }
+
+    let receiptsT1 = await this.stockReceiptModel.find({ tenantId: tenant1._id }).exec();
+    if (receiptsT1.length === 0 && invItemsT1.length > 0) {
+      const ribeye = invItemsT1.find((i) => i.sku === 'INV-PRO-01') ?? invItemsT1[0]!;
+      const coffee = invItemsT1.find((i) => i.sku === 'INV-COF-03') ?? invItemsT1[0]!;
+      const po83 = posT1.find((p) => p.poNumber === 'PO-2026-083');
+      const po84 = posT1.find((p) => p.poNumber === 'PO-2026-084');
+      receiptsT1 = await this.stockReceiptModel.create([
+        {
+          tenantId: tenant1._id,
+          warehouseId: defaultWh?._id,
+          warehouseName: defaultWh?.name ?? 'Main Walk-In Cooler',
+          receiptNumber: 'GRN-2026-401',
+          poId: po83 ? String(po83._id) : '',
+          poNumber: 'PO-2026-083',
+          supplierId: po83?.supplierId ?? '',
+          supplierName: 'Golden Gate Meats',
+          receivedDate: '2026-11-28',
+          items: [
+            {
+              inventoryItemId: String(ribeye._id),
+              itemName: ribeye.name,
+              sku: ribeye.sku,
+              qty: 40,
+              rejectedQty: 0,
+              unit: ribeye.unit,
+              unitCost: 34.5,
+              batchNumber: 'LOT-GGM-1128',
+              expiryDate: '2026-12-18',
+              qcNote: 'Core temp 2.1°C verified on dock',
+            },
+          ],
+          totalValue: 1380,
+          receivedBy: 'Marcus Chen',
+          qcStatus: 'Passed',
+          invoiceLinked: true,
+          notes: 'Full quantity accepted in cold storage.',
+          status: 'Received',
+        },
+        {
+          tenantId: tenant1._id,
+          warehouseId: defaultWh?._id,
+          warehouseName: defaultWh?.name ?? 'Main Walk-In Cooler',
+          receiptNumber: 'GRN-2026-402',
+          poId: po84 ? String(po84._id) : '',
+          poNumber: 'PO-2026-084',
+          supplierId: po84?.supplierId ?? '',
+          supplierName: 'Pacific Origins Roasters',
+          receivedDate: todayStr,
+          items: [
+            {
+              inventoryItemId: String(coffee._id),
+              itemName: coffee.name,
+              sku: coffee.sku,
+              qty: 30,
+              rejectedQty: 2,
+              unit: coffee.unit,
+              unitCost: 16.0,
+              batchNumber: 'LOT-POR-1201',
+              expiryDate: '2027-06-01',
+              qcNote: '2 bags torn in transit — flagged for RTV',
+            },
+          ],
+          totalValue: 480,
+          receivedBy: 'Claire Moreau',
+          qcStatus: 'Partial Hold',
+          invoiceLinked: false,
+          notes: 'Remaining 30kg expected tomorrow.',
+          status: 'Received',
+        },
+      ]);
+    }
+
+    if ((await this.supInvoiceModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && suppliersT1.length > 0) {
+      const ggMeats = suppliersT1.find((s) => s.name === 'Golden Gate Meats') ?? suppliersT1[0]!;
+      const milling = suppliersT1.find((s) => s.name === 'Central Milling Co.') ?? suppliersT1[0]!;
+      const pacOrigins = suppliersT1.find((s) => s.name === 'Pacific Origins Roasters') ?? suppliersT1[0]!;
+      const spirits = suppliersT1.find((s) => s.name === 'Bay Craft Spirits') ?? suppliersT1[0]!;
+      const po83 = posT1.find((p) => p.poNumber === 'PO-2026-083');
+      const po81 = posT1.find((p) => p.poNumber === 'PO-2026-081');
+      const po82 = posT1.find((p) => p.poNumber === 'PO-2026-082');
+      const po84 = posT1.find((p) => p.poNumber === 'PO-2026-084');
+      const grn401 = receiptsT1.find((g) => g.receiptNumber === 'GRN-2026-401');
+      const grn402 = receiptsT1.find((g) => g.receiptNumber === 'GRN-2026-402');
+
+      await this.supInvoiceModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          invoiceNumber: 'INV-AP-8801',
+          vendorInvoiceRef: 'GGM-99412',
+          supplierId: String(ggMeats._id),
+          supplierName: ggMeats.name,
+          poId: po83 ? String(po83._id) : '',
+          poNumber: 'PO-2026-083',
+          grnId: grn401 ? String(grn401._id) : '',
+          grnNumber: 'GRN-2026-401',
+          invoiceDate: '2026-11-28',
+          dueDate: '2026-12-13',
+          lines: [{ itemName: 'Prime Grass-Fed Ribeye', sku: 'INV-PRO-01', qty: 40, unitCost: 34.5 }],
+          subtotal: 1380,
+          taxAmount: 0,
+          totalAmount: 1380,
+          paidAmount: 1380,
+          balanceDue: 0,
+          matchStatus: 'Matched',
+          status: 'Paid',
+          paymentMethod: 'ACH / Bank Transfer',
+          paidAt: new Date(Date.now() - 86400000 * 2),
+          notes: '3-way matched PO-2026-083 & GRN-2026-401.',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          invoiceNumber: 'INV-AP-8802',
+          vendorInvoiceRef: 'CM-40182',
+          supplierId: String(milling._id),
+          supplierName: milling.name,
+          poId: po81 ? String(po81._id) : '',
+          poNumber: 'PO-2026-081',
+          grnId: '',
+          grnNumber: '',
+          invoiceDate: '2026-11-15',
+          dueDate: '2026-11-29',
+          lines: [{ itemName: 'Organic Stone-Milled Bread Flour', sku: 'INV-BAK-02', qty: 100, unitCost: 3.1 }],
+          subtotal: 310,
+          taxAmount: 0,
+          totalAmount: 310,
+          paidAmount: 0,
+          balanceDue: 310,
+          matchStatus: 'Unmatched',
+          status: 'Overdue',
+          notes: 'Awaiting GRN confirmation from Harbor Bakery.',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          invoiceNumber: 'INV-AP-8803',
+          vendorInvoiceRef: 'BCS-22901',
+          supplierId: String(spirits._id),
+          supplierName: spirits.name,
+          poId: po82 ? String(po82._id) : '',
+          poNumber: 'PO-2026-082',
+          grnId: '',
+          grnNumber: '',
+          invoiceDate: '2026-11-30',
+          dueDate: nextDayStr,
+          lines: [{ itemName: 'Small-Batch Kentucky Bourbon', sku: 'INV-SPR-04', qty: 12, unitCost: 38.0 }],
+          subtotal: 403.54,
+          taxAmount: 52.46,
+          totalAmount: 456,
+          paidAmount: 200,
+          balanceDue: 256,
+          matchStatus: 'Matched',
+          status: 'Partially Paid',
+          paymentMethod: 'Corporate Card',
+          notes: 'COD partial deposit paid upon dispatch.',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          invoiceNumber: 'INV-AP-8804',
+          vendorInvoiceRef: 'POR-77120',
+          supplierId: String(pacOrigins._id),
+          supplierName: pacOrigins.name,
+          poId: po84 ? String(po84._id) : '',
+          poNumber: 'PO-2026-084',
+          grnId: grn402 ? String(grn402._id) : '',
+          grnNumber: 'GRN-2026-402',
+          invoiceDate: todayStr,
+          dueDate: '2026-12-16',
+          lines: [{ itemName: 'Ethiopian Yirgacheffe Green Bean', sku: 'INV-COF-03', qty: 30, unitCost: 16.0 }],
+          subtotal: 480,
+          taxAmount: 32,
+          totalAmount: 512,
+          paidAmount: 0,
+          balanceDue: 512,
+          matchStatus: 'Variance',
+          status: 'Pending Approval',
+          notes: '2kg transit damage variance pending RTV credit note.',
+        },
+      ]);
+    }
+
+    if ((await this.purchaseReturnModel.countDocuments({ tenantId: tenant1._id }).exec()) === 0 && suppliersT1.length > 0 && invItemsT1.length > 0) {
+      const pacOrigins = suppliersT1.find((s) => s.name === 'Pacific Origins Roasters') ?? suppliersT1[0]!;
+      const ggMeats = suppliersT1.find((s) => s.name === 'Golden Gate Meats') ?? suppliersT1[0]!;
+      const coffee = invItemsT1.find((i) => i.sku === 'INV-COF-03') ?? invItemsT1[0]!;
+      const ribeye = invItemsT1.find((i) => i.sku === 'INV-PRO-01') ?? invItemsT1[0]!;
+
+      await this.purchaseReturnModel.create([
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          returnNumber: 'RTV-2026-201',
+          supplierId: String(pacOrigins._id),
+          supplierName: pacOrigins.name,
+          poNumber: 'PO-2026-084',
+          grnNumber: 'GRN-2026-402',
+          warehouseId: defaultWh?._id,
+          warehouseName: defaultWh?.name ?? 'Main Walk-In Cooler',
+          returnDate: todayStr,
+          reason: 'Transit Packaging Tear / Moisture Exposure',
+          lines: [{ inventoryItemId: String(coffee._id), itemName: coffee.name, sku: coffee.sku, unit: coffee.unit, qty: 2, unitCost: 16.0 }],
+          totalAmount: 32,
+          creditNoteRef: '',
+          deductedFromStock: false,
+          status: 'Issued',
+          notes: 'Rejected during GRN-2026-402 dock QC inspection.',
+        },
+        {
+          tenantId: tenant1._id,
+          branchId: flagshipBranch?._id,
+          returnNumber: 'RTV-2026-200',
+          supplierId: String(ggMeats._id),
+          supplierName: ggMeats.name,
+          poNumber: 'PO-2026-079',
+          grnNumber: 'GRN-2026-394',
+          warehouseId: defaultWh?._id,
+          warehouseName: defaultWh?.name ?? 'Main Walk-In Cooler',
+          returnDate: '2026-11-21',
+          reason: 'Vacuum Seal Broken on Arrival',
+          lines: [{ inventoryItemId: String(ribeye._id), itemName: ribeye.name, sku: ribeye.sku, unit: ribeye.unit, qty: 3, unitCost: 34.5 }],
+          totalAmount: 103.5,
+          creditNoteRef: 'CN-GGM-1121',
+          deductedFromStock: true,
+          status: 'Credited',
+          notes: 'Credit applied directly against AP ledger.',
         },
       ]);
     }
