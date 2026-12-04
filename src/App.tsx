@@ -33,6 +33,7 @@ import { ReportsPage } from './pages/ReportsPage';
 import { ReservationsPage } from './pages/ReservationsPage';
 import { RetailPage } from './pages/RetailPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { useAppSelector } from './store';
 import { selectIsAuthenticated } from './store/selectors';
 
@@ -51,6 +52,7 @@ export default function App() {
     <Routes>
       <Route path="/login" element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route path="/reset-password" element={isAuthenticated ? <Navigate to="/" replace /> : <ResetPasswordPage />} />
+      <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/" element={<ProtectedShell><DashboardPage /></ProtectedShell>} />
       <Route path="/pos" element={<ProtectedShell><PosTerminalPage /></ProtectedShell>} />
       <Route path="/menu-management" element={<ProtectedShell><MenuManagementPage /></ProtectedShell>} />

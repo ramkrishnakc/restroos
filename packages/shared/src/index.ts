@@ -250,6 +250,7 @@ export interface AuthUserDTO {
   designationTitle?: string;
   departmentName?: string;
   isTwoFactorEnabled?: boolean;
+  isEmailVerified?: boolean;
 }
 
 export interface OfflineSyncMutation {

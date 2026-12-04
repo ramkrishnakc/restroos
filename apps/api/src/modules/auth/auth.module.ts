@@ -7,6 +7,7 @@ import {
   Module,
   Patch,
   Post,
+  Req,
   UnauthorizedException,
   UploadedFile,
   UseGuards,
@@ -27,10 +28,58 @@ import {
   signAuthToken,
   verifyPassword,
 } from '../../common/security.ts';
-import { sendEmail } from '../../common/mailer.ts';
+import { isGmailMailerConfigured, sendEmail } from '../../common/mailer.ts';
+import {
+  passwordResetSuccessTemplate,
+  resetPasswordTemplate,
+  twoFactorCodeTemplate,
+  verifyEmailTemplate,
+  welcomeAccountTemplate,
+} from '../../common/email-templates.ts';
 import { Branch, Department, Designation, Role, Tenant, User, Employee } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
 import { ImageCompressionPipe } from '../../common/sharp.pipe.ts';
+
+type HeaderRequest = { protocol?: string; get?: (name: string) => string | undefined };
+
+function resolveAppBaseUrl(req?: HeaderRequest): string {
+  const configured = process.env.APP_URL?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore invalid APP_URL
+    }
+  }
+
+  const origin = req?.get?.('origin')?.trim();
+  if (origin) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // ignore invalid origin
+    }
+  }
+
+  const host = req?.get?.('host')?.trim();
+  if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
+    const forwardedProto = req?.get?.('x-forwarded-proto')?.split(',')[0]?.trim();
+    const proto = forwardedProto === 'https' || forwardedProto === 'http'
+      ? forwardedProto
+      : req?.protocol === 'https'
+        ? 'https'
+        : 'http';
+    return `${proto}://${host}`;
+  }
+
+  return '';
+}
 
 @Controller('api/auth')
 export class AuthController {
@@ -59,7 +108,8 @@ export class AuthController {
 
   @Post('claim-owner')
   async claimOwner(
-    @Body() body: { name?: string; email?: string; password?: string; workspaceName?: string }
+    @Body() body: { name?: string; email?: string; password?: string; workspaceName?: string },
+    @Req() req: HeaderRequest,
   ) {
     const password = typeof body?.password === 'string' ? body.password : '';
     if (password.length < 6) {
@@ -96,6 +146,10 @@ export class AuthController {
     ownerUser.lastLoginAt = new Date();
     const refreshToken = crypto.randomBytes(32).toString('hex');
     ownerUser.refreshToken = refreshToken;
+    const verificationToken = crypto.randomBytes(32).toString('hex');
+    ownerUser.isEmailVerified = false;
+    ownerUser.emailVerificationToken = verificationToken;
+    ownerUser.emailVerificationExpires = new Date(Date.now() + 24 * 3600 * 1000);
     await ownerUser.save();
 
     const role = await this.roleModel
@@ -106,6 +160,21 @@ export class AuthController {
       sub: String(ownerUser._id),
       tenantId: String(ownerUser.tenantId),
       roleKey: ownerUser.roleKey,
+    });
+
+    const baseUrl = resolveAppBaseUrl(req);
+    const verifyLink = `${baseUrl}/verify-email?token=${verificationToken}&email=${encodeURIComponent(ownerUser.email)}`;
+    const welcomeMail = welcomeAccountTemplate({
+      recipientName: ownerUser.name,
+      workspaceName: ownerTenant.name,
+      roleName: role?.name ?? ownerUser.roleKey,
+      email: ownerUser.email,
+      loginLink: `${baseUrl}/login`,
+      verifyLink,
+    });
+    await sendEmail({
+      to: ownerUser.email,
+      ...welcomeMail,
     });
 
     await this.governanceService.recordAudit({
@@ -133,6 +202,7 @@ export class AuthController {
         avatarUrl: ownerUser.avatarUrl,
         phone: ownerUser.phone,
         isTwoFactorEnabled: ownerUser.isTwoFactorEnabled,
+        isEmailVerified: Boolean(ownerUser.isEmailVerified),
       },
     };
   }
@@ -160,17 +230,21 @@ export class AuthController {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
-    // If 2FA is enabled, generate code and send via SendGrid
+    // If 2FA is enabled, generate code and send via Nodemailer
     if (user.isTwoFactorEnabled && !matchesEnvPasscode) {
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
+      const code = crypto.randomInt(100000, 1000000).toString();
       user.twoFactorCode = code;
       user.twoFactorExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
       await user.save();
 
+      const twoFaMail = twoFactorCodeTemplate({
+        recipientName: user.name,
+        code,
+        expiresInMinutes: 10,
+      });
       await sendEmail({
         to: user.email,
-        subject: 'RestroOS Two-Factor Authentication Code',
-        html: `<div style="font-family:sans-serif;padding:20px;"><h2>Two-Factor Authentication</h2><p>Your verification code is: <b style="font-size:24px;color:#059669;">${code}</b></p><p>This code expires in 10 minutes.</p></div>`,
+        ...twoFaMail,
       });
 
       return {
@@ -218,6 +292,7 @@ export class AuthController {
         avatarUrl: user.avatarUrl,
         phone: user.phone,
         isTwoFactorEnabled: user.isTwoFactorEnabled,
+        isEmailVerified: Boolean(user.isEmailVerified),
       },
     };
   }
@@ -271,6 +346,7 @@ export class AuthController {
         avatarUrl: user.avatarUrl,
         phone: user.phone,
         isTwoFactorEnabled: user.isTwoFactorEnabled,
+        isEmailVerified: Boolean(user.isEmailVerified),
       },
     };
   }
@@ -303,7 +379,10 @@ export class AuthController {
   }
 
   @Post('forgot-password')
-  async forgotPassword(@Body() body: { email?: string }) {
+  async forgotPassword(
+    @Body() body: { email?: string },
+    @Req() req: HeaderRequest,
+  ) {
     const email = asCleanString(body?.email, 120).toLowerCase();
     if (!email || !email.includes('@')) {
       throw new BadRequestException('Valid email address is required.');
@@ -316,11 +395,16 @@ export class AuthController {
       user.resetPasswordExpires = new Date(Date.now() + 3600 * 1000); // 1 hour
       await user.save();
 
-      const resetLink = `https://ais-dev-sqhawapqms5o4gdhriadx7-30783724537.asia-east1.run.app/reset-password?token=${resetToken}&email=${encodeURIComponent(email)}`;
+      const baseUrl = resolveAppBaseUrl(req);
+      const resetLink = `${baseUrl}/reset-password?token=${resetToken}&email=${encodeURIComponent(email)}`;
+      const resetMail = resetPasswordTemplate({
+        recipientName: user.name,
+        resetLink,
+        expiresInMinutes: 60,
+      });
       await sendEmail({
         to: email,
-        subject: 'Reset Your RestroOS Password',
-        html: `<div style="font-family:sans-serif;padding:20px;"><h2>Password Reset Request</h2><p>Click the link below to reset your password:</p><p><a href="${resetLink}" style="background:#059669;color:#fff;padding:10px 20px;text-decoration:none;border-radius:4px;">Reset Password</a></p><p>If you didn't request this, please ignore this email.</p></div>`,
+        ...resetMail,
       });
     }
 
@@ -328,7 +412,10 @@ export class AuthController {
   }
 
   @Post('reset-password')
-  async resetPassword(@Body() body: { email?: string; token?: string; newPassword?: string }) {
+  async resetPassword(
+    @Body() body: { email?: string; token?: string; newPassword?: string },
+    @Req() req: HeaderRequest,
+  ) {
     const email = asCleanString(body?.email, 120).toLowerCase();
     const token = asCleanString(body?.token, 128);
     const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
@@ -353,13 +440,111 @@ export class AuthController {
     user.resetPasswordExpires = undefined;
     await user.save();
 
+    const baseUrl = resolveAppBaseUrl(req);
+    const successMail = passwordResetSuccessTemplate({
+      recipientName: user.name,
+      loginLink: baseUrl ? `${baseUrl}/login` : undefined,
+    });
     await sendEmail({
       to: email,
-      subject: 'Your RestroOS Password Was Reset',
-      html: `<div style="font-family:sans-serif;padding:20px;"><h2>Password Successfully Reset</h2><p>Your RestroOS account password has been changed successfully.</p></div>`,
+      ...successMail,
     });
 
     return { ok: true, message: 'Password has been successfully reset. You can now log in.' };
+  }
+
+  @Post('send-verification')
+  @UseGuards(AuthGuard)
+  async sendEmailVerification(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Req() req: HeaderRequest,
+  ) {
+    const user = await this.userModel.findById(auth.userId).exec();
+    if (!user) throw new UnauthorizedException('Account not found.');
+
+    if (user.isEmailVerified) {
+      return {
+        ok: true,
+        isEmailVerified: true,
+        message: 'Your email address is already verified.',
+      };
+    }
+
+    const verificationToken = crypto.randomBytes(32).toString('hex');
+    user.emailVerificationToken = verificationToken;
+    user.emailVerificationExpires = new Date(Date.now() + 24 * 3600 * 1000); // 24 hours
+    await user.save();
+
+    const tenant = await this.tenantModel.findById(user.tenantId).lean().exec();
+    const baseUrl = resolveAppBaseUrl(req);
+    const verifyLink = `${baseUrl}/verify-email?token=${verificationToken}&email=${encodeURIComponent(user.email)}`;
+    const verificationMail = verifyEmailTemplate({
+      recipientName: user.name,
+      verifyLink,
+      workspaceName: tenant?.name ?? 'RestroOS',
+      expiresInHours: 24,
+    });
+
+    const sent = await sendEmail({
+      to: user.email,
+      ...verificationMail,
+    });
+
+    if (!sent) {
+      throw new BadRequestException(
+        isGmailMailerConfigured()
+          ? 'Failed to send verification email via Gmail SMTP. Check your Gmail credentials.'
+          : 'Gmail SMTP is not configured. Set GMAIL_USER and GMAIL_APP_PASSWORD environment variables.'
+      );
+    }
+
+    return {
+      ok: true,
+      isEmailVerified: false,
+      message: `Verification link sent to ${user.email}.`,
+    };
+  }
+
+  @Post('verify-email')
+  async verifyEmail(@Body() body: { email?: string; token?: string }) {
+    const email = asCleanString(body?.email, 120).toLowerCase();
+    const token = asCleanString(body?.token, 128);
+
+    if (!email || !token) {
+      throw new BadRequestException('Email and verification token are required.');
+    }
+
+    const user = await this.userModel.findOne({
+      email,
+      emailVerificationToken: token,
+      emailVerificationExpires: { $gt: new Date() },
+      isActive: true,
+    }).exec();
+
+    if (!user) {
+      throw new BadRequestException('Invalid or expired email verification token.');
+    }
+
+    user.isEmailVerified = true;
+    user.emailVerificationToken = '';
+    user.emailVerificationExpires = undefined;
+    await user.save();
+
+    await this.governanceService.recordAudit({
+      tenantId: String(user.tenantId),
+      actorName: user.name,
+      actorRole: user.roleKey,
+      action: 'VERIFY',
+      resource: 'UserEmail',
+      resourceId: String(user._id),
+      summary: `Verified email address for ${user.email}`,
+    });
+
+    return {
+      ok: true,
+      isEmailVerified: true,
+      message: 'Your email address has been verified successfully.',
+    };
   }
 
   @Patch('2fa-toggle')
@@ -371,7 +556,11 @@ export class AuthController {
     user.isTwoFactorEnabled = Boolean(body?.enabled);
     await user.save();
 
-    return { ok: true, isTwoFactorEnabled: user.isTwoFactorEnabled };
+    return {
+      ok: true,
+      isTwoFactorEnabled: user.isTwoFactorEnabled,
+      mailerConfigured: isGmailMailerConfigured(),
+    };
   }
 
   @Post('switch-branch')
@@ -447,6 +636,7 @@ export class AuthController {
         avatarUrl: user?.avatarUrl ?? '',
         phone: user?.phone ?? '',
         isTwoFactorEnabled: user?.isTwoFactorEnabled ?? false,
+        isEmailVerified: user?.isEmailVerified ?? false,
       },
       tenant,
       branches,

@@ -125,7 +125,7 @@ export function LoginPage() {
 
       if (res.data?.requires2fa) {
         setRequires2fa(true);
-        setMessage('A 6-digit verification code has been sent to your email via SendGrid.');
+        setMessage('A 6-digit verification code has been sent to your email.');
         setSubmitting(false);
         return;
       }
@@ -187,7 +187,7 @@ export function LoginPage() {
             <span aria-hidden="true">·</span>
             <span>Role Dashboards</span>
             <span aria-hidden="true">·</span>
-            <span>SendGrid 2FA</span>
+            <span>Email 2FA</span>
           </div>
         </div>
       </div>
@@ -211,7 +211,7 @@ export function LoginPage() {
             </h2>
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
               {requires2fa
-                ? 'Enter the 6-digit code sent to your email inbox via SendGrid.'
+                ? 'Enter the 6-digit code sent to your email inbox.'
                 : showForgot
                   ? 'Enter your account email to receive a secure password reset link.'
                   : initialized

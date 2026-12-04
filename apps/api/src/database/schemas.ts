@@ -225,6 +225,15 @@ export class User extends Document {
 
   @Prop({ type: Boolean, default: false })
   isTwoFactorEnabled!: boolean;
+
+  @Prop({ type: Boolean, default: false })
+  isEmailVerified!: boolean;
+
+  @Prop({ type: String, default: '' })
+  emailVerificationToken!: string;
+
+  @Prop({ type: Date })
+  emailVerificationExpires?: Date;
 }
 export const UserSchema = SchemaFactory.createForClass(User);
 

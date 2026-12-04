@@ -13,6 +13,7 @@ import {
   Post,
   Put,
   Query,
+  Req,
   UnauthorizedException,
   UploadedFile,
   UseGuards,
@@ -22,6 +23,7 @@ import { getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ALL_PERMISSIONS, PERMISSION_CATALOG } from '@restro/shared';
 import { Model, Types } from 'mongoose';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
@@ -31,6 +33,8 @@ import {
   RequirePermissions,
 } from '../../common/auth.guard.ts';
 import { imageMulterOptions, MEDIA_ROOT } from '../../common/media.ts';
+import { sendEmail } from '../../common/mailer.ts';
+import { welcomeAccountTemplate } from '../../common/email-templates.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -1123,6 +1127,7 @@ export class OrganizationController {
   @RequirePermissions('users:write')
   async createUser(
     @CurrentUser() auth: AuthenticatedContext,
+    @Req() req: { protocol?: string; get?: (name: string) => string | undefined },
     @Body()
     body: {
       name?: string;
@@ -1142,10 +1147,11 @@ export class OrganizationController {
     }
 
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const [exists, sub, currentUsersCount] = await Promise.all([
+    const [exists, sub, currentUsersCount, tenant] = await Promise.all([
       this.userModel.findOne({ email }).lean().exec(),
       this.subModel.findOne({ tenantId: tenantObj }).lean().exec(),
       this.userModel.countDocuments({ tenantId: tenantObj }).exec(),
+      this.tenantModel.findById(tenantObj).lean().exec(),
     ]);
     if (exists) throw new BadRequestException('A user with this email already exists.');
     if (sub && currentUsersCount >= (sub.maxUsers || 150)) {
@@ -1181,6 +1187,7 @@ export class OrganizationController {
       if (br) validBranchId = br._id as Types.ObjectId;
     }
 
+    const verificationToken = crypto.randomBytes(32).toString('hex');
     const created = await this.userModel.create({
       tenantId: tenantObj,
       branchId: validBranchId,
@@ -1190,6 +1197,32 @@ export class OrganizationController {
       roleKey: targetRole.key,
       phone: asCleanString(body?.phone, 40),
       isActive: body?.isActive !== false,
+      isEmailVerified: false,
+      emailVerificationToken: verificationToken,
+      emailVerificationExpires: new Date(Date.now() + 24 * 3600 * 1000),
+    });
+
+    const configuredAppUrl = process.env.APP_URL?.trim();
+    const originHeader = req?.get?.('origin')?.trim();
+    const hostHeader = req?.get?.('host')?.trim();
+    const baseUrl =
+      configuredAppUrl ||
+      originHeader ||
+      (hostHeader && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(hostHeader)
+        ? `${req?.protocol === 'https' ? 'https' : 'http'}://${hostHeader}`
+        : '');
+
+    const welcomeMail = welcomeAccountTemplate({
+      recipientName: created.name,
+      workspaceName: tenant?.name ?? 'RestroOS',
+      roleName: targetRole.name ?? created.roleKey,
+      email: created.email,
+      loginLink: `${baseUrl}/login`,
+      verifyLink: `${baseUrl}/verify-email?token=${verificationToken}&email=${encodeURIComponent(created.email)}`,
+    });
+    await sendEmail({
+      to: created.email,
+      ...welcomeMail,
     });
 
     await this.governanceService.recordAudit({
