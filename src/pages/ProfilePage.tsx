@@ -1,4 +1,4 @@
-import { Camera, Loader2 } from 'lucide-react';
+import { Camera, Loader2, ShieldCheck } from 'lucide-react';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
@@ -16,10 +16,12 @@ export function ProfilePage() {
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [is2faEnabled, setIs2faEnabled] = useState(user?.isTwoFactorEnabled ?? false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const [toggling2fa, setToggling2fa] = useState(false);
 
   const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -43,6 +45,23 @@ export function ProfilePage() {
     } finally {
       setUploadingAvatar(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  const handleToggle2fa = async (enabled: boolean) => {
+    setMessage('');
+    setError('');
+    setToggling2fa(true);
+    try {
+      const res = await apiClient.patch('/auth/2fa-toggle', { enabled });
+      setIs2faEnabled(res.data.isTwoFactorEnabled);
+      dispatch(updateUserAction({ isTwoFactorEnabled: res.data.isTwoFactorEnabled }));
+      setMessage(res.data.isTwoFactorEnabled ? 'Two-factor authentication enabled successfully.' : 'Two-factor authentication disabled.');
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(msg || 'Failed to update two-factor authentication.');
+    } finally {
+      setToggling2fa(false);
     }
   };
 
@@ -79,7 +98,7 @@ export function ProfilePage() {
     <div className="space-y-6">
       <PageHeader
         title="Profile & Security Settings"
-        subtitle="Manage your personal profile picture, contact details, role overview, and scrypt-hashed account password."
+        subtitle="Manage your personal profile picture, contact details, SendGrid 2FA security, and account password."
       />
 
       <div className="max-w-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6">
@@ -138,6 +157,30 @@ export function ProfilePage() {
             {error}
           </div>
         )}
+
+        <div className="p-4 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 rounded-lg">
+              <ShieldCheck className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">Two-Factor Authentication (SendGrid 2FA)</div>
+              <div className="text-[11px] text-slate-500">Require 6-digit email verification code upon login</div>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={toggling2fa}
+            onClick={() => handleToggle2fa(!is2faEnabled)}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-lg transition-colors ${
+              is2faEnabled
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-300'
+            }`}
+          >
+            {toggling2fa ? 'Updating...' : is2faEnabled ? 'Enabled' : 'Disabled'}
+          </button>
+        </div>
 
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

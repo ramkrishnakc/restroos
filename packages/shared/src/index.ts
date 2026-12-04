@@ -249,6 +249,7 @@ export interface AuthUserDTO {
   phone?: string;
   designationTitle?: string;
   departmentName?: string;
+  isTwoFactorEnabled?: boolean;
 }
 
 export interface OfflineSyncMutation {

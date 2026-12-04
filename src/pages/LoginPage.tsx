@@ -69,16 +69,6 @@ const slideArray: CarouselSlide[] = [
   },
 ];
 
-const getText = (str: string, initialized: boolean) => {
-  if (str === 'title') {
-    return initialized ? 'Sign in to your workspace' : 'Initialize workspace owner account';
-  }
-  if (str === 'button') {
-    return initialized ? 'Sign In' : 'Claim Owner Account & Launch RestroOS';
-  }
-  return '';
-};
-
 export function LoginPage() {
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
@@ -89,7 +79,17 @@ export function LoginPage() {
   const [email, setEmail] = useState('owner@saffronhearth.com');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  // 2FA state
+  const [requires2fa, setRequires2fa] = useState(false);
+  const [twoFactorCode, setTwoFactorCode] = useState('');
+
+  // Forgot password state
+  const [showForgot, setShowForgot] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotSubmitting, setForgotSubmitting] = useState(false);
 
   useEffect(() => {
     apiClient
@@ -108,11 +108,28 @@ export function LoginPage() {
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
+    setMessage('');
     setSubmitting(true);
     try {
+      if (requires2fa) {
+        const res = await apiClient.post('/auth/verify-2fa', { email, code: twoFactorCode });
+        dispatch(loginSuccessAction(res.data.token, res.data.user));
+        await dispatch(fetchWorkspaceContext() as never);
+        await dispatch(fetchUnreadNotificationsThunk() as never);
+        return navigate('/', { replace: true });
+      }
+
       const endpoint = initialized ? '/auth/login' : '/auth/claim-owner';
       const payload = initialized ? { email, password } : { name, email, password, workspaceName };
       const res = await apiClient.post(endpoint, payload);
+
+      if (res.data?.requires2fa) {
+        setRequires2fa(true);
+        setMessage('A 6-digit verification code has been sent to your email via SendGrid.');
+        setSubmitting(false);
+        return;
+      }
+
       dispatch(loginSuccessAction(res.data.token, res.data.user));
       await dispatch(fetchWorkspaceContext() as never);
       await dispatch(fetchUnreadNotificationsThunk() as never);
@@ -122,6 +139,23 @@ export function LoginPage() {
       setError(msg || 'Authentication failed. Please check your credentials.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleForgotSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setError('');
+    setMessage('');
+    setForgotSubmitting(true);
+    try {
+      const res = await apiClient.post('/auth/forgot-password', { email: forgotEmail });
+      setMessage(res.data?.message || 'Password reset link sent to your email.');
+      setShowForgot(false);
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setError(msg || 'Failed to send password reset email.');
+    } finally {
+      setForgotSubmitting(false);
     }
   };
 
@@ -153,7 +187,7 @@ export function LoginPage() {
             <span aria-hidden="true">·</span>
             <span>Role Dashboards</span>
             <span aria-hidden="true">·</span>
-            <span>Offline Queue</span>
+            <span>SendGrid 2FA</span>
           </div>
         </div>
       </div>
@@ -165,12 +199,24 @@ export function LoginPage() {
               RestroOS
             </div>
             <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-slate-100">
-              {checking ? 'Connecting to RestroOS...' : getText('title', initialized)}
+              {checking
+                ? 'Connecting to RestroOS...'
+                : requires2fa
+                  ? 'Two-Factor Authentication'
+                  : showForgot
+                    ? 'Reset Your Password'
+                    : initialized
+                      ? 'Sign in to your workspace'
+                      : 'Initialize workspace owner account'}
             </h2>
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-              {initialized
-                ? 'Enter your hospitality staff or owner credentials to access operations.'
-                : 'First-time setup: claim the primary owner account and set your password.'}
+              {requires2fa
+                ? 'Enter the 6-digit code sent to your email inbox via SendGrid.'
+                : showForgot
+                  ? 'Enter your account email to receive a secure password reset link.'
+                  : initialized
+                    ? 'Enter your hospitality staff or owner credentials to access operations.'
+                    : 'First-time setup: claim the primary owner account and set your password.'}
             </p>
           </div>
 
@@ -179,8 +225,75 @@ export function LoginPage() {
               {error}
             </div>
           )}
+          {message && (
+            <div className="px-4 py-3 text-sm text-emerald-700 dark:text-emerald-300 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900 rounded-lg">
+              {message}
+            </div>
+          )}
 
-          {!checking && (
+          {!checking && showForgot ? (
+            <form onSubmit={handleForgotSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="forgotEmail"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  Account Work Email
+                </label>
+                <input
+                  id="forgotEmail"
+                  type="email"
+                  required
+                  value={forgotEmail}
+                  onChange={e => setForgotEmail(e.target.value)}
+                  placeholder="name@restaurant.com"
+                  className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={forgotSubmitting}
+                className="w-full btn-accent py-2.5 px-4 text-sm font-medium rounded-lg transition-colors disabled:opacity-60"
+              >
+                {forgotSubmitting ? 'Sending Reset Link...' : 'Send Password Reset Link'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowForgot(false)}
+                className="w-full py-2 text-xs font-medium text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+              >
+                Back to Sign In
+              </button>
+            </form>
+          ) : !checking && requires2fa ? (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="twoFactorCode"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
+                  6-Digit Verification Code
+                </label>
+                <input
+                  id="twoFactorCode"
+                  type="text"
+                  required
+                  maxLength={6}
+                  value={twoFactorCode}
+                  onChange={e => setTwoFactorCode(e.target.value)}
+                  placeholder="123456"
+                  className="w-full px-3.5 py-2.5 text-base font-mono tracking-widest text-center bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full btn-accent py-2.5 px-4 text-sm font-medium rounded-lg transition-colors disabled:opacity-60"
+              >
+                {submitting ? 'Verifying...' : 'Verify & Sign In'}
+              </button>
+            </form>
+          ) : !checking ? (
             <form onSubmit={handleSubmit} className="space-y-4">
               {!initialized && (
                 <>
@@ -238,12 +351,26 @@ export function LoginPage() {
               </div>
 
               <div>
-                <label
-                  htmlFor="password"
-                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
-                >
-                  {initialized ? 'Password' : 'Create Owner Password (min 6 chars)'}
-                </label>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label
+                    htmlFor="password"
+                    className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+                  >
+                    {initialized ? 'Password' : 'Create Owner Password (min 6 chars)'}
+                  </label>
+                  {initialized && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowForgot(true);
+                        setForgotEmail(email);
+                      }}
+                      className="text-[11px] text-emerald-600 dark:text-emerald-400 hover:underline"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
                 <input
                   id="password"
                   type="password"
@@ -261,10 +388,10 @@ export function LoginPage() {
                 disabled={submitting}
                 className="w-full btn-accent py-2.5 px-4 text-sm font-medium rounded-lg transition-colors disabled:opacity-60"
               >
-                {submitting ? 'Authenticating...' : getText('button', initialized)}
+                {submitting ? 'Authenticating...' : initialized ? 'Sign In' : 'Claim Owner Account & Launch RestroOS'}
               </button>
             </form>
-          )}
+          ) : null}
         </div>
       </div>
     </div>

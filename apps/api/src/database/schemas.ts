@@ -178,6 +178,9 @@ export class User extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Branch' })
   branchId?: Types.ObjectId;
 
+  @Prop({ type: Types.ObjectId, ref: 'Employee' })
+  employeeId?: Types.ObjectId;
+
   @Prop({ type: String, required: true, trim: true })
   name!: string;
 
@@ -204,6 +207,24 @@ export class User extends Document {
 
   @Prop({ type: Date })
   lastLoginAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  refreshToken!: string;
+
+  @Prop({ type: String, default: '' })
+  resetPasswordToken!: string;
+
+  @Prop({ type: Date })
+  resetPasswordExpires?: Date;
+
+  @Prop({ type: String, default: '' })
+  twoFactorCode!: string;
+
+  @Prop({ type: Date })
+  twoFactorExpires?: Date;
+
+  @Prop({ type: Boolean, default: false })
+  isTwoFactorEnabled!: boolean;
 }
 export const UserSchema = SchemaFactory.createForClass(User);
 
@@ -214,6 +235,9 @@ export class Employee extends Document {
 
   @Prop({ type: Types.ObjectId, ref: 'Branch', index: true })
   branchId?: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'User', unique: true, sparse: true })
+  userId?: Types.ObjectId;
 
   @Prop({ type: String, default: '' })
   branchName!: string;

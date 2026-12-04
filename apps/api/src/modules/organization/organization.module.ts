@@ -13,6 +13,7 @@ import {
   Post,
   Put,
   Query,
+  UnauthorizedException,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -539,6 +540,167 @@ export class OrganizationController {
       .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
       .exec();
     return { ok: true };
+  }
+
+  @Get('branches')
+  async listBranches(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['name', 'code', 'address', 'managerName', 'seatingCapacity', 'status', 'isFlagship', 'createdAt'],
+      'isFlagship',
+      'desc'
+    );
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const filter: Record<string, unknown> = { tenantId: tenantObj };
+    const status = asCleanString(query.status, 30);
+    if (status && status !== 'All') filter.status = status;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ name: rx }, { code: rx }, { address: rx }, { managerName: rx }, { phone: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.branchModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.branchModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
+  }
+
+  @Post('branches')
+  @RequirePermissions('branch:manage')
+  async createBranch(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body()
+    body: {
+      name?: string;
+      code?: string;
+      address?: string;
+      phone?: string;
+      managerName?: string;
+      seatingCapacity?: number;
+      isFlagship?: boolean;
+    }
+  ) {
+    const name = asCleanString(body?.name, 100);
+    const address = asCleanString(body?.address, 200);
+    if (!name || !address) throw new BadRequestException('Branch name and address are required.');
+
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const isFlagship = Boolean(body?.isFlagship);
+    if (isFlagship) {
+      await this.branchModel.updateMany({ tenantId: tenantObj }, { $set: { isFlagship: false } }).exec();
+    }
+
+    const branch = await this.branchModel.create({
+      tenantId: tenantObj,
+      name,
+      code: asCleanString(body?.code, 20) || `BR-${Date.now().toString().slice(-4)}`,
+      address,
+      phone: asCleanString(body?.phone, 40),
+      managerName: asCleanString(body?.managerName, 80),
+      seatingCapacity: asPositiveNumber(body?.seatingCapacity, 40),
+      isFlagship,
+      status: 'Open',
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'Branch',
+      resourceId: String(branch._id),
+      summary: `Created branch ${branch.name} (${branch.code})${isFlagship ? ' as Main Flagship' : ''}`,
+    });
+    return branch;
+  }
+
+  @Patch('branches/:id')
+  @RequirePermissions('branch:manage')
+  async updateBranch(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid branch id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const update: Record<string, unknown> = {};
+    if (body.status && ['Open', 'Closed', 'Maintenance'].includes(String(body.status))) {
+      update.status = String(body.status);
+    }
+    if (body.name !== undefined) {
+      const cleanName = asCleanString(body.name, 100);
+      if (!cleanName) throw new BadRequestException('Branch name cannot be empty.');
+      update.name = cleanName;
+    }
+    if (body.code !== undefined) update.code = asCleanString(body.code, 20);
+    if (body.address !== undefined) update.address = asCleanString(body.address, 200);
+    if (body.phone !== undefined) update.phone = asCleanString(body.phone, 40);
+    if (body.managerName !== undefined) update.managerName = asCleanString(body.managerName, 80);
+    if (body.seatingCapacity !== undefined)
+      update.seatingCapacity = asPositiveNumber(body.seatingCapacity, 40);
+    if (body.isFlagship !== undefined) {
+      const isFlagship = Boolean(body.isFlagship);
+      if (isFlagship) {
+        await this.branchModel.updateMany({ tenantId: tenantObj }, { $set: { isFlagship: false } }).exec();
+      }
+      update.isFlagship = isFlagship;
+    }
+
+    const updated = await this.branchModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: tenantObj },
+        { $set: update },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Branch not found.');
+    return updated;
+  }
+
+  @Delete('branches/:id')
+  @RequirePermissions('branch:manage')
+  async deleteBranch(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid branch id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const count = await this.branchModel.countDocuments({ tenantId: tenantObj }).exec();
+    if (count <= 1) {
+      throw new BadRequestException('Cannot delete the only remaining branch in a workspace.');
+    }
+    const existing = await this.branchModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec();
+    if (!existing) throw new NotFoundException('Branch not found.');
+    if (existing.isFlagship) {
+      throw new BadRequestException('Cannot delete the main flagship branch. Assign another branch as flagship first.');
+    }
+    await this.branchModel.deleteOne({ _id: existing._id, tenantId: tenantObj }).exec();
+    return { ok: true };
+  }
+
+  @Post('branches/switch')
+  async switchBranch(@CurrentUser() auth: AuthenticatedContext, @Body() body: { branchId?: string }) {
+    const branchId = asCleanString(body?.branchId, 64);
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const user = await this.userModel.findById(auth.userId).exec();
+    if (!user) throw new UnauthorizedException('Account not found.');
+
+    let targetBranchId: Types.ObjectId | undefined;
+    if (branchId && Types.ObjectId.isValid(branchId)) {
+      const branch = await this.branchModel.findOne({ _id: new Types.ObjectId(branchId), tenantId: tenantObj }).lean().exec();
+      if (!branch) throw new BadRequestException('Branch not found.');
+
+      const canSwitchAny = auth.permissions.includes('platform:manage') || auth.permissions.includes('branches:manage') || user.isOwner || auth.roleKey === 'SUPER_ADMIN' || auth.roleKey === 'GENERAL_MANAGER';
+      if (!canSwitchAny && user.branchId && String(user.branchId) !== String(branch._id)) {
+        throw new BadRequestException('Branch selection is restricted by your role permissions.');
+      }
+      targetBranchId = branch._id as Types.ObjectId;
+    }
+
+    user.branchId = targetBranchId;
+    await user.save();
+    return { ok: true, branchId: targetBranchId ? String(targetBranchId) : null };
   }
 
   @Get('roles')
@@ -1247,13 +1409,31 @@ export class OrganizationController {
     const fullName = asCleanString(body?.fullName, 100);
     const email = asCleanString(body?.email, 120).toLowerCase();
     if (!fullName || !email) throw new BadRequestException('Full name and email are required.');
+
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const existingUser = await this.userModel.findOne({ tenantId: tenantObj, email }).exec();
+    if (existingUser) {
+      const userRole = await this.roleModel.findOne({ tenantId: tenantObj, key: existingUser.roleKey }).lean().exec();
+      const isSuperAdminOrPlatform = existingUser.isOwner || existingUser.roleKey === 'SUPER_ADMIN' || userRole?.permissions?.includes('platform:manage');
+      if (isSuperAdminOrPlatform) {
+        throw new BadRequestException('Platform Admin or Super Admin cannot have records in the Employee table.');
+      }
+      if (existingUser.employeeId) {
+        throw new BadRequestException('This user account is already linked to another employee record. An employee can have only one user account.');
+      }
+      const existingEmp = await this.empModel.findOne({ tenantId: tenantObj, userId: existingUser._id }).lean().exec();
+      if (existingEmp) {
+        throw new BadRequestException('An employee can have only one user account.');
+      }
+    }
+
     const branchIdStr = asCleanString(body?.branchId, 64);
     const branch =
       branchIdStr && Types.ObjectId.isValid(branchIdStr)
         ? await this.branchModel
             .findOne({
               _id: new Types.ObjectId(branchIdStr),
-              tenantId: new Types.ObjectId(auth.activeTenantId),
+              tenantId: tenantObj,
             })
             .lean()
             .exec()
@@ -1265,16 +1445,17 @@ export class OrganizationController {
         ? await this.salaryStructModel
             .findOne({
               _id: new Types.ObjectId(structId),
-              tenantId: new Types.ObjectId(auth.activeTenantId),
+              tenantId: tenantObj,
             })
             .lean()
             .exec()
         : null;
 
     const created = await this.empModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
+      tenantId: tenantObj,
       branchId: branch?._id,
       branchName: branch?.name ?? 'Unassigned',
+      userId: existingUser ? existingUser._id : undefined,
       employeeCode:
         asCleanString(body?.employeeCode, 20) || `EMP-${Math.floor(1000 + Math.random() * 9000)}`,
       fullName,
@@ -1300,6 +1481,11 @@ export class OrganizationController {
       salaryStructureName: struct?.name ?? '',
       bioNotes: asCleanString(body?.bioNotes, 400),
     });
+
+    if (existingUser) {
+      existingUser.employeeId = created._id as Types.ObjectId;
+      await existingUser.save();
+    }
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,

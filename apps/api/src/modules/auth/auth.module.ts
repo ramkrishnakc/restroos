@@ -17,6 +17,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 import { Model, Types } from 'mongoose';
 import path from 'node:path';
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 
 import { AuthGuard, type AuthenticatedContext, CurrentUser } from '../../common/auth.guard.ts';
 import { imageMulterOptions, MEDIA_ROOT, MediaController } from '../../common/media.ts';
@@ -26,7 +27,8 @@ import {
   signAuthToken,
   verifyPassword,
 } from '../../common/security.ts';
-import { Branch, Department, Designation, Role, Tenant, User } from '../../database/schemas.ts';
+import { sendEmail } from '../../common/mailer.ts';
+import { Branch, Department, Designation, Role, Tenant, User, Employee } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
 import { ImageCompressionPipe } from '../../common/sharp.pipe.ts';
 
@@ -39,6 +41,7 @@ export class AuthController {
     @Inject(getModelToken(Role.name)) private readonly roleModel: Model<Role>,
     @Inject(getModelToken(Department.name)) private readonly deptModel: Model<Department>,
     @Inject(getModelToken(Designation.name)) private readonly desigModel: Model<Designation>,
+    @Inject(getModelToken(Employee.name)) private readonly empModel: Model<Employee>,
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
@@ -91,6 +94,8 @@ export class AuthController {
     ownerUser.email = email;
     ownerUser.passwordHash = hashPassword(password);
     ownerUser.lastLoginAt = new Date();
+    const refreshToken = crypto.randomBytes(32).toString('hex');
+    ownerUser.refreshToken = refreshToken;
     await ownerUser.save();
 
     const role = await this.roleModel
@@ -115,6 +120,7 @@ export class AuthController {
 
     return {
       token,
+      refreshToken,
       user: {
         id: String(ownerUser._id),
         tenantId: String(ownerUser.tenantId),
@@ -126,6 +132,7 @@ export class AuthController {
         permissions: role?.permissions ?? [],
         avatarUrl: ownerUser.avatarUrl,
         phone: ownerUser.phone,
+        isTwoFactorEnabled: ownerUser.isTwoFactorEnabled,
       },
     };
   }
@@ -153,7 +160,29 @@ export class AuthController {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
+    // If 2FA is enabled, generate code and send via SendGrid
+    if (user.isTwoFactorEnabled && !matchesEnvPasscode) {
+      const code = Math.floor(100000 + Math.random() * 900000).toString();
+      user.twoFactorCode = code;
+      user.twoFactorExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
+      await user.save();
+
+      await sendEmail({
+        to: user.email,
+        subject: 'RestroOS Two-Factor Authentication Code',
+        html: `<div style="font-family:sans-serif;padding:20px;"><h2>Two-Factor Authentication</h2><p>Your verification code is: <b style="font-size:24px;color:#059669;">${code}</b></p><p>This code expires in 10 minutes.</p></div>`,
+      });
+
+      return {
+        requires2fa: true,
+        email: user.email,
+        message: 'Verification code sent to your email address.',
+      };
+    }
+
     user.lastLoginAt = new Date();
+    const refreshToken = crypto.randomBytes(32).toString('hex');
+    user.refreshToken = refreshToken;
     await user.save();
 
     const role = await this.roleModel
@@ -176,6 +205,7 @@ export class AuthController {
 
     return {
       token,
+      refreshToken,
       user: {
         id: String(user._id),
         tenantId: String(user.tenantId),
@@ -187,7 +217,199 @@ export class AuthController {
         permissions: role?.permissions ?? [],
         avatarUrl: user.avatarUrl,
         phone: user.phone,
+        isTwoFactorEnabled: user.isTwoFactorEnabled,
       },
+    };
+  }
+
+  @Post('verify-2fa')
+  async verify2fa(@Body() body: { email?: string; code?: string }) {
+    const email = asCleanString(body?.email, 120).toLowerCase();
+    const code = asCleanString(body?.code, 10);
+    if (!email || !code) {
+      throw new BadRequestException('Email and verification code are required.');
+    }
+
+    const user = await this.userModel.findOne({ email }).exec();
+    if (!user || !user.isActive) {
+      throw new UnauthorizedException('Invalid verification request.');
+    }
+
+    if (!user.twoFactorCode || user.twoFactorCode !== code || !user.twoFactorExpires || user.twoFactorExpires < new Date()) {
+      throw new BadRequestException('Invalid or expired verification code.');
+    }
+
+    user.twoFactorCode = '';
+    user.twoFactorExpires = undefined;
+    user.lastLoginAt = new Date();
+    const refreshToken = crypto.randomBytes(32).toString('hex');
+    user.refreshToken = refreshToken;
+    await user.save();
+
+    const role = await this.roleModel
+      .findOne({ tenantId: user.tenantId, key: user.roleKey })
+      .lean()
+      .exec();
+    const token = signAuthToken({
+      sub: String(user._id),
+      tenantId: String(user.tenantId),
+      roleKey: user.roleKey,
+    });
+
+    return {
+      token,
+      refreshToken,
+      user: {
+        id: String(user._id),
+        tenantId: String(user.tenantId),
+        branchId: user.branchId ? String(user.branchId) : undefined,
+        name: user.name,
+        email: user.email,
+        roleKey: user.roleKey,
+        roleName: role?.name ?? user.roleKey,
+        permissions: role?.permissions ?? [],
+        avatarUrl: user.avatarUrl,
+        phone: user.phone,
+        isTwoFactorEnabled: user.isTwoFactorEnabled,
+      },
+    };
+  }
+
+  @Post('refresh')
+  async refreshAccessToken(@Body() body: { refreshToken?: string }) {
+    const refreshToken = asCleanString(body?.refreshToken, 256);
+    if (!refreshToken) {
+      throw new UnauthorizedException('Refresh token required.');
+    }
+
+    const user = await this.userModel.findOne({ refreshToken, isActive: true }).exec();
+    if (!user) {
+      throw new UnauthorizedException('Invalid or expired refresh token.');
+    }
+
+    const newAccessToken = signAuthToken({
+      sub: String(user._id),
+      tenantId: String(user.tenantId),
+      roleKey: user.roleKey,
+    });
+    const newRefreshToken = crypto.randomBytes(32).toString('hex');
+    user.refreshToken = newRefreshToken;
+    await user.save();
+
+    return {
+      token: newAccessToken,
+      refreshToken: newRefreshToken,
+    };
+  }
+
+  @Post('forgot-password')
+  async forgotPassword(@Body() body: { email?: string }) {
+    const email = asCleanString(body?.email, 120).toLowerCase();
+    if (!email || !email.includes('@')) {
+      throw new BadRequestException('Valid email address is required.');
+    }
+
+    const user = await this.userModel.findOne({ email, isActive: true }).exec();
+    if (user) {
+      const resetToken = crypto.randomBytes(32).toString('hex');
+      user.resetPasswordToken = resetToken;
+      user.resetPasswordExpires = new Date(Date.now() + 3600 * 1000); // 1 hour
+      await user.save();
+
+      const resetLink = `https://ais-dev-sqhawapqms5o4gdhriadx7-30783724537.asia-east1.run.app/reset-password?token=${resetToken}&email=${encodeURIComponent(email)}`;
+      await sendEmail({
+        to: email,
+        subject: 'Reset Your RestroOS Password',
+        html: `<div style="font-family:sans-serif;padding:20px;"><h2>Password Reset Request</h2><p>Click the link below to reset your password:</p><p><a href="${resetLink}" style="background:#059669;color:#fff;padding:10px 20px;text-decoration:none;border-radius:4px;">Reset Password</a></p><p>If you didn't request this, please ignore this email.</p></div>`,
+      });
+    }
+
+    return { ok: true, message: 'If an account with that email exists, a password reset link has been sent.' };
+  }
+
+  @Post('reset-password')
+  async resetPassword(@Body() body: { email?: string; token?: string; newPassword?: string }) {
+    const email = asCleanString(body?.email, 120).toLowerCase();
+    const token = asCleanString(body?.token, 128);
+    const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
+
+    if (!email || !token || newPassword.length < 6) {
+      throw new BadRequestException('Email, reset token, and new password (min 6 chars) are required.');
+    }
+
+    const user = await this.userModel.findOne({
+      email,
+      resetPasswordToken: token,
+      resetPasswordExpires: { $gt: new Date() },
+      isActive: true,
+    }).exec();
+
+    if (!user) {
+      throw new BadRequestException('Invalid or expired password reset token.');
+    }
+
+    user.passwordHash = hashPassword(newPassword);
+    user.resetPasswordToken = '';
+    user.resetPasswordExpires = undefined;
+    await user.save();
+
+    await sendEmail({
+      to: email,
+      subject: 'Your RestroOS Password Was Reset',
+      html: `<div style="font-family:sans-serif;padding:20px;"><h2>Password Successfully Reset</h2><p>Your RestroOS account password has been changed successfully.</p></div>`,
+    });
+
+    return { ok: true, message: 'Password has been successfully reset. You can now log in.' };
+  }
+
+  @Patch('2fa-toggle')
+  @UseGuards(AuthGuard)
+  async toggle2fa(@CurrentUser() auth: AuthenticatedContext, @Body() body: { enabled?: boolean }) {
+    const user = await this.userModel.findById(auth.userId).exec();
+    if (!user) throw new UnauthorizedException('Account not found.');
+
+    user.isTwoFactorEnabled = Boolean(body?.enabled);
+    await user.save();
+
+    return { ok: true, isTwoFactorEnabled: user.isTwoFactorEnabled };
+  }
+
+  @Post('switch-branch')
+  @UseGuards(AuthGuard)
+  async switchBranch(@CurrentUser() auth: AuthenticatedContext, @Body() body: { branchId?: string }) {
+    const branchId = asCleanString(body?.branchId, 64);
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+
+    const user = await this.userModel.findById(auth.userId).exec();
+    if (!user) throw new UnauthorizedException('Account not found.');
+
+    let targetBranchId: Types.ObjectId | undefined;
+    if (branchId && Types.ObjectId.isValid(branchId)) {
+      const branch = await this.branchModel.findOne({ _id: new Types.ObjectId(branchId), tenantId: tenantObj }).lean().exec();
+      if (!branch) throw new BadRequestException('Branch not found.');
+
+      // Check role permissions: Platform admin, owner, manager can switch anywhere.
+      // Other roles can only switch if assigned or permitted.
+      const canSwitchAny = auth.permissions.includes('platform:manage') || auth.permissions.includes('branches:manage') || user.isOwner || auth.roleKey === 'SUPER_ADMIN' || auth.roleKey === 'GENERAL_MANAGER';
+      if (!canSwitchAny && user.branchId && String(user.branchId) !== String(branch._id)) {
+        throw new BadRequestException('You do not have permission to switch to this branch.');
+      }
+      targetBranchId = branch._id as Types.ObjectId;
+    }
+
+    user.branchId = targetBranchId;
+    await user.save();
+
+    const newToken = signAuthToken({
+      sub: String(user._id),
+      tenantId: String(user.tenantId),
+      roleKey: user.roleKey,
+    });
+
+    return {
+      token: newToken,
+      branchId: targetBranchId ? String(targetBranchId) : null,
+      message: 'Branch switched successfully.',
     };
   }
 
@@ -216,7 +438,7 @@ export class AuthController {
         id: auth.userId,
         tenantId: auth.tenantId,
         activeTenantId: auth.activeTenantId,
-        branchId: auth.branchId,
+        branchId: user?.branchId ? String(user.branchId) : auth.branchId,
         name: user?.name ?? auth.name,
         email: user?.email ?? auth.email,
         roleKey: auth.roleKey,
@@ -224,6 +446,7 @@ export class AuthController {
         permissions: auth.permissions,
         avatarUrl: user?.avatarUrl ?? '',
         phone: user?.phone ?? '',
+        isTwoFactorEnabled: user?.isTwoFactorEnabled ?? false,
       },
       tenant,
       branches,
@@ -302,7 +525,6 @@ export class AuthController {
     const user = await this.userModel.findById(auth.userId).exec();
     if (!user) throw new UnauthorizedException('Account not found.');
 
-    // Remove old avatar file if it exists and is stored in the media folder
     const oldFileName = user.avatarUrl ? user.avatarUrl.split('/').pop() : null;
     if (oldFileName && user.avatarUrl.includes('/api/')) {
       const oldFilePath = path.join(MEDIA_ROOT, oldFileName);
@@ -314,16 +536,6 @@ export class AuthController {
     const avatarUrl = `/api/media/${savedFilename}`;
     user.avatarUrl = avatarUrl;
     await user.save();
-
-    await this.governanceService.recordAudit({
-      tenantId: auth.activeTenantId,
-      actorName: user.name,
-      actorRole: auth.roleName,
-      action: 'UPLOAD',
-      resource: 'UserAvatar',
-      resourceId: String(user._id),
-      summary: 'Uploaded new profile avatar',
-    });
 
     return {
       avatarUrl,

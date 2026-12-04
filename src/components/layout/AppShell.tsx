@@ -38,6 +38,7 @@ import { useState, type ReactNode } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import { useAppDispatch, useAppSelector } from '../../store';
 import { logoutAction, setActiveBranchAction, switchTenantThunk } from '../../store/actions';
+import { apiClient } from '../../services/api';
 import {
   selectActiveBranchId,
   selectActiveTenant,
@@ -138,6 +139,15 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const handleTenantChange = async (tenantId: string) => {
     await dispatch(switchTenantThunk(tenantId) as never);
+  };
+
+  const handleBranchChange = async (branchId: string) => {
+    dispatch(setActiveBranchAction(branchId));
+    try {
+      await apiClient.post('/auth/switch-branch', { branchId });
+    } catch (err) {
+      console.error('Branch switch failed:', err);
+    }
   };
 
   return (
@@ -245,7 +255,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
             <select
               value={activeBranchId}
-              onChange={(e) => dispatch(setActiveBranchAction(e.target.value))}
+              onChange={(e) => handleBranchChange(e.target.value)}
               aria-label="Select active branch"
               className="hidden sm:block max-w-[210px] px-2.5 py-1.5 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-slate-700 dark:text-slate-300 truncate"
             >
