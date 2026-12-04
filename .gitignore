@@ -8,3 +8,5 @@ coverage/
 !.env.example
 dist-api/
 .mongo-data/
+uploads/
+upload/

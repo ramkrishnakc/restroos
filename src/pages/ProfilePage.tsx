@@ -1,10 +1,11 @@
 import { Camera, Loader2 } from 'lucide-react';
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
 import { updateUserAction } from '../store/actions';
 import { selectAuthUser } from '../store/selectors';
+import { DEFAULT_AVATAR } from '../types';
 
 export function ProfilePage() {
   const dispatch = useAppDispatch();
@@ -38,14 +39,14 @@ export function ProfilePage() {
       }
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      setError(msg || 'Failed to upload profile picture. Use PNG, JPG, or WebP under 5 MB.');
+      setError(msg || 'Failed to upload profile picture. Use PNG, JPG, or JPEG under 5 MB.');
     } finally {
       setUploadingAvatar(false);
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
-  const handleSave = async (e: FormEvent) => {
+  const handleSave = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     setMessage('');
     setError('');
@@ -56,7 +57,13 @@ export function ProfilePage() {
         phone,
         ...(newPassword ? { currentPassword, newPassword } : {}),
       });
-      dispatch(updateUserAction({ name: res.data.name, phone: res.data.phone, avatarUrl: res.data.avatarUrl }));
+      dispatch(
+        updateUserAction({
+          name: res.data.name,
+          phone: res.data.phone,
+          avatarUrl: res.data.avatarUrl,
+        })
+      );
       setCurrentPassword('');
       setNewPassword('');
       setMessage('Profile updated and verified.');
@@ -80,7 +87,7 @@ export function ProfilePage() {
           <div className="flex items-center gap-4">
             <div className="relative">
               <img
-                src={user?.avatarUrl || '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg'}
+                src={user?.avatarUrl || DEFAULT_AVATAR}
                 alt={user?.name}
                 referrerPolicy="no-referrer"
                 className="w-16 h-16 rounded-full object-cover border border-slate-200 dark:border-slate-700"
@@ -92,8 +99,12 @@ export function ProfilePage() {
               )}
             </div>
             <div>
-              <div className="text-base font-semibold text-slate-900 dark:text-slate-100">{user?.name}</div>
-              <div className="text-xs text-slate-500">{user?.email} · {user?.roleName}</div>
+              <div className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                {user?.name}
+              </div>
+              <div className="text-xs text-slate-500">
+                {user?.email} · {user?.roleName}
+              </div>
             </div>
           </div>
 
@@ -117,37 +128,85 @@ export function ProfilePage() {
           </div>
         </div>
 
-        {message && <div className="px-4 py-2.5 text-xs text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 rounded-lg">{message}</div>}
-        {error && <div className="px-4 py-2.5 text-xs text-red-700 bg-red-50 dark:bg-red-950/40 dark:text-red-300 rounded-lg">{error}</div>}
+        {message && (
+          <div className="px-4 py-2.5 text-xs text-emerald-700 bg-emerald-50 dark:bg-emerald-950/40 dark:text-emerald-300 rounded-lg">
+            {message}
+          </div>
+        )}
+        {error && (
+          <div className="px-4 py-2.5 text-xs text-red-700 bg-red-50 dark:bg-red-950/40 dark:text-red-300 rounded-lg">
+            {error}
+          </div>
+        )}
 
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-medium mb-1">Full Name</label>
-              <input type="text" required value={name} onChange={(e) => setName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="full-name" className="block text-xs font-medium mb-1">
+                Full Name
+              </label>
+              <input
+                id="full-name"
+                type="text"
+                required
+                value={name}
+                onChange={e => setName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Phone Number</label>
-              <input type="text" value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="phone" className="block text-xs font-medium mb-1">
+                Phone Number
+              </label>
+              <input
+                id="phone"
+                type="text"
+                value={phone}
+                onChange={e => setPhone(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
 
           <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
-            <div className="text-xs font-medium text-slate-600 dark:text-slate-400">Change Password (optional)</div>
+            <div className="text-xs font-medium text-slate-600 dark:text-slate-400">
+              Change Password (optional)
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-medium mb-1">Current Password</label>
-                <input type="password" value={currentPassword} onChange={(e) => setCurrentPassword(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+                <label htmlFor="current-password" className="block text-xs font-medium mb-1">
+                  Current Password
+                </label>
+                <input
+                  id="current-password"
+                  type="password"
+                  value={currentPassword}
+                  onChange={e => setCurrentPassword(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">New Password</label>
-                <input type="password" minLength={6} value={newPassword} onChange={(e) => setNewPassword(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+                <label htmlFor="new-password" className="block text-xs font-medium mb-1">
+                  New Password
+                </label>
+                <input
+                  id="new-password"
+                  type="password"
+                  minLength={6}
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
               </div>
             </div>
           </div>
 
           <div className="flex justify-end pt-2">
-            <button type="submit" disabled={saving} className="btn-accent px-5 py-2 text-xs font-medium rounded-lg">
+            <button
+              type="submit"
+              disabled={saving}
+              className="btn-accent px-5 py-2 text-xs font-medium rounded-lg"
+            >
               {saving ? 'Saving...' : 'Save Changes'}
             </button>
           </div>

@@ -3,19 +3,21 @@ import { useRef, useState, type ChangeEvent } from 'react';
 import { apiClient } from '../../services/api';
 
 interface ImageUploadFieldProps {
-  label?: string;
-  value: string;
-  onChange: (url: string) => void;
-  endpoint?: string;
-  fallbackImage?: string;
-  compact?: boolean;
+  readonly label?: string;
+  readonly value: string;
+  readonly onChange: (url: string) => void;
+  readonly endpoint: string;
+  readonly fallbackImage?: string;
+  readonly compact?: boolean;
 }
+
+const getText = (v: string) => (v ? 'Change Picture' : 'Upload Picture');
 
 export function ImageUploadField({
   label = 'Product Picture',
   value,
   onChange,
-  endpoint = '/operations/upload-image',
+  endpoint,
   fallbackImage = '/src/assets/images/restro_woodfired_bistro_1796012070925.jpg',
   compact = false,
 }: ImageUploadFieldProps) {
@@ -38,7 +40,7 @@ export function ImageUploadField({
       if (url) onChange(url);
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
-      setError(msg || 'Failed to upload image. Use PNG, JPG, or WebP under 5MB.');
+      setError(msg || 'Failed to upload image. Use PNG, JPG, or JPEG under 5MB.');
     } finally {
       setUploading(false);
       if (inputRef.current) inputRef.current.value = '';
@@ -70,8 +72,12 @@ export function ImageUploadField({
               onClick={() => inputRef.current?.click()}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md disabled:opacity-50"
             >
-              {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImagePlus className="w-3.5 h-3.5" />}
-              <span>{uploading ? 'Uploading...' : value ? 'Change Picture' : 'Upload Picture'}</span>
+              {uploading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <ImagePlus className="w-3.5 h-3.5" />
+              )}
+              <span>{uploading ? 'Uploading...' : getText(value)}</span>
             </button>
             {value && (
               <button
@@ -85,7 +91,7 @@ export function ImageUploadField({
             )}
           </div>
           <div className="text-[11px] text-slate-500 truncate">
-            {value ? value : 'PNG, JPG, WebP or GIF up to 5 MB'}
+            {value || 'PNG, JPG or JPEG up to 5 MB'}
           </div>
           {error && <div className="text-[11px] text-red-600">{error}</div>}
         </div>

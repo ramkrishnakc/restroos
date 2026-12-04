@@ -14,7 +14,12 @@ import {
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
+import {
+  AuthGuard,
+  type AuthenticatedContext,
+  CurrentUser,
+  RequirePermissions,
+} from '../../common/auth.guard.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -36,13 +41,16 @@ import { GovernanceService } from '../governance/governance.module.ts';
 @UseGuards(AuthGuard)
 export class ProductionController {
   constructor(
-    @Inject(getModelToken(ProductionBatch.name)) private readonly batchModel: Model<ProductionBatch>,
-    @Inject(getModelToken(ProductionRecipe.name)) private readonly recipeModel: Model<ProductionRecipe>,
+    @Inject(getModelToken(ProductionBatch.name))
+    private readonly batchModel: Model<ProductionBatch>,
+    @Inject(getModelToken(ProductionRecipe.name))
+    private readonly recipeModel: Model<ProductionRecipe>,
     @Inject(getModelToken(ProductionPlan.name)) private readonly planModel: Model<ProductionPlan>,
     @Inject(getModelToken(InventoryItem.name)) private readonly invModel: Model<InventoryItem>,
-    @Inject(getModelToken(InventoryLedgerEntry.name)) private readonly ledgerModel: Model<InventoryLedgerEntry>,
+    @Inject(getModelToken(InventoryLedgerEntry.name))
+    private readonly ledgerModel: Model<InventoryLedgerEntry>,
     @Inject(getModelToken(MenuItem.name)) private readonly menuModel: Model<MenuItem>,
-    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
   @Get('dashboard')
@@ -57,18 +65,37 @@ export class ProductionController {
     const totalPlannedQty = batches.reduce((s, b) => s + (b.plannedQty || 0), 0);
     const totalProducedQty = batches.reduce((s, b) => s + (b.producedQty || 0), 0);
     const totalWasteQty = batches.reduce((s, b) => s + (b.wasteQty || 0), 0);
-    const completedBatches = batches.filter((b) => b.status === 'Completed');
+    const completedBatches = batches.filter(b => b.status === 'Completed');
     const completedPlanned = completedBatches.reduce((s, b) => s + (b.plannedQty || 0), 0);
     const completedProduced = completedBatches.reduce((s, b) => s + (b.producedQty || 0), 0);
-    const yieldPct = completedPlanned > 0 ? Number(((completedProduced / completedPlanned) * 100).toFixed(1)) : 100;
-    const wastePct = totalProducedQty + totalWasteQty > 0
-      ? Number(((totalWasteQty / (totalProducedQty + totalWasteQty)) * 100).toFixed(1))
-      : 0;
+    const yieldPct =
+      completedPlanned > 0
+        ? Number(((completedProduced / completedPlanned) * 100).toFixed(1))
+        : 100;
+    const wastePct =
+      totalProducedQty + totalWasteQty > 0
+        ? Number(((totalWasteQty / (totalProducedQty + totalWasteQty)) * 100).toFixed(1))
+        : 0;
 
-    const deptMap = new Map<string, { department: string; batches: number; plannedQty: number; producedQty: number; wasteQty: number }>();
+    const deptMap = new Map<
+      string,
+      {
+        department: string;
+        batches: number;
+        plannedQty: number;
+        producedQty: number;
+        wasteQty: number;
+      }
+    >();
     for (const b of batches) {
       const dept = b.department || 'General Prep';
-      const entry = deptMap.get(dept) ?? { department: dept, batches: 0, plannedQty: 0, producedQty: 0, wasteQty: 0 };
+      const entry = deptMap.get(dept) ?? {
+        department: dept,
+        batches: 0,
+        plannedQty: 0,
+        producedQty: 0,
+        wasteQty: 0,
+      };
       entry.batches += 1;
       entry.plannedQty += b.plannedQty || 0;
       entry.producedQty += b.producedQty || 0;
@@ -79,16 +106,16 @@ export class ProductionController {
     return {
       summary: {
         totalBatches: batches.length,
-        plannedCount: batches.filter((b) => b.status === 'Planned').length,
-        inProgressCount: batches.filter((b) => b.status === 'In Progress').length,
+        plannedCount: batches.filter(b => b.status === 'Planned').length,
+        inProgressCount: batches.filter(b => b.status === 'In Progress').length,
         completedCount: completedBatches.length,
         totalPlannedQty,
         totalProducedQty,
         totalWasteQty,
         yieldPct,
         wastePct,
-        activeRecipes: recipes.filter((r) => r.isActive).length,
-        activePlans: plans.filter((p) => p.status !== 'Completed').length,
+        activeRecipes: recipes.filter(r => r.isActive).length,
+        activePlans: plans.filter(p => p.status !== 'Completed').length,
       },
       departmentBreakdown: Array.from(deptMap.values()),
       recentBatches: batches.slice(0, 6),
@@ -98,12 +125,24 @@ export class ProductionController {
 
   // --- RECIPES (BILL OF MATERIALS) ---
   @Get('recipes')
-  async listRecipes(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listRecipes(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['name', 'recipeCode', 'outputItemName', 'department', 'yieldQty', 'prepTimeMinutes', 'isActive', 'createdAt'],
+      [
+        'name',
+        'recipeCode',
+        'outputItemName',
+        'department',
+        'yieldQty',
+        'prepTimeMinutes',
+        'isActive',
+        'createdAt',
+      ],
       'name',
-      'asc',
+      'asc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
@@ -122,13 +161,16 @@ export class ProductionController {
 
   @Post('recipes')
   @RequirePermissions('production:write')
-  async createRecipe(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createRecipe(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 100);
     const outputItemName = asCleanString(body?.outputItemName, 100) || name;
     if (!name) throw new BadRequestException('Recipe name is required.');
 
     const rawIngredients = Array.isArray(body?.ingredients) ? body.ingredients : [];
-    const ingredients = rawIngredients.map((raw) => {
+    const ingredients = rawIngredients.map(raw => {
       const r = raw as Record<string, unknown>;
       return {
         inventoryItemId: asCleanString(r.inventoryItemId, 64),
@@ -160,21 +202,31 @@ export class ProductionController {
 
   @Patch('recipes/:id')
   @RequirePermissions('production:write')
-  async updateRecipe(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateRecipe(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid recipe id');
     const update: Record<string, unknown> = {};
     if (body.name !== undefined) update.name = asCleanString(body.name, 100);
-    if (body.outputItemName !== undefined) update.outputItemName = asCleanString(body.outputItemName, 100);
+    if (body.outputItemName !== undefined)
+      update.outputItemName = asCleanString(body.outputItemName, 100);
     if (body.department !== undefined) update.department = asCleanString(body.department, 60);
-    if (body.yieldQty !== undefined) update.yieldQty = Math.max(1, asPositiveNumber(body.yieldQty, 12));
+    if (body.yieldQty !== undefined)
+      update.yieldQty = Math.max(1, asPositiveNumber(body.yieldQty, 12));
     if (body.yieldUnit !== undefined) update.yieldUnit = asCleanString(body.yieldUnit, 20);
-    if (body.prepTimeMinutes !== undefined) update.prepTimeMinutes = Math.max(1, asPositiveNumber(body.prepTimeMinutes, 45));
-    if (body.laborCostPerBatch !== undefined) update.laborCostPerBatch = asPositiveNumber(body.laborCostPerBatch, 0);
-    if (body.overheadCostPerBatch !== undefined) update.overheadCostPerBatch = asPositiveNumber(body.overheadCostPerBatch, 0);
-    if (body.instructions !== undefined) update.instructions = asCleanString(body.instructions, 600);
+    if (body.prepTimeMinutes !== undefined)
+      update.prepTimeMinutes = Math.max(1, asPositiveNumber(body.prepTimeMinutes, 45));
+    if (body.laborCostPerBatch !== undefined)
+      update.laborCostPerBatch = asPositiveNumber(body.laborCostPerBatch, 0);
+    if (body.overheadCostPerBatch !== undefined)
+      update.overheadCostPerBatch = asPositiveNumber(body.overheadCostPerBatch, 0);
+    if (body.instructions !== undefined)
+      update.instructions = asCleanString(body.instructions, 600);
     if (body.isActive !== undefined) update.isActive = Boolean(body.isActive);
     if (Array.isArray(body.ingredients)) {
-      update.ingredients = body.ingredients.map((raw) => {
+      update.ingredients = body.ingredients.map(raw => {
         const r = raw as Record<string, unknown>;
         return {
           inventoryItemId: asCleanString(r.inventoryItemId, 64),
@@ -186,28 +238,43 @@ export class ProductionController {
         };
       });
     }
-    return this.recipeModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: update },
-      { new: true },
-    ).lean().exec();
+    return this.recipeModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: update },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Delete('recipes/:id')
   @RequirePermissions('production:write')
   async deleteRecipe(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid recipe id');
-    await this.recipeModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.recipeModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 
   // --- PRODUCTION PLANS ---
   @Get('plans')
-  async listPlans(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['planDate', 'planCode', 'title', 'shift', 'department', 'assignedLead', 'priority', 'status', 'createdAt'],
-    );
+  async listPlans(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'planDate',
+      'planCode',
+      'title',
+      'shift',
+      'department',
+      'assignedLead',
+      'priority',
+      'status',
+      'createdAt',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -224,11 +291,14 @@ export class ProductionController {
 
   @Post('plans')
   @RequirePermissions('production:write')
-  async createPlan(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createPlan(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const title = asCleanString(body?.title, 120);
     if (!title) throw new BadRequestException('Plan title is required.');
     const rawItems = Array.isArray(body?.items) ? body.items : [];
-    const items = rawItems.map((raw) => {
+    const items = rawItems.map(raw => {
       const r = raw as Record<string, unknown>;
       return {
         recipeId: asCleanString(r.recipeId, 64),
@@ -241,7 +311,10 @@ export class ProductionController {
     });
     return this.planModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId: body?.branchId && Types.ObjectId.isValid(String(body.branchId)) ? new Types.ObjectId(String(body.branchId)) : undefined,
+      branchId:
+        body?.branchId && Types.ObjectId.isValid(String(body.branchId))
+          ? new Types.ObjectId(String(body.branchId))
+          : undefined,
       planCode: asCleanString(body?.planCode, 30) || `PLN-${Date.now().toString().slice(-5)}`,
       title,
       planDate: asCleanString(body?.planDate, 20) || new Date().toISOString().slice(0, 10),
@@ -257,53 +330,67 @@ export class ProductionController {
 
   @Patch('plans/:id')
   @RequirePermissions('production:write')
-  async updatePlan(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: { status?: 'Draft' | 'Scheduled' | 'In Execution' | 'Completed' }) {
+  async updatePlan(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { status?: 'Draft' | 'Scheduled' | 'In Execution' | 'Completed' }
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid plan id');
-    return this.planModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: { ...(body.status ? { status: body.status } : {}) } },
-      { new: true },
-    ).lean().exec();
+    return this.planModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: { ...(body.status ? { status: body.status } : {}) } },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Post('plans/:id/generate-batches')
   @RequirePermissions('production:write')
-  async generateBatchesFromPlan(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+  async generateBatchesFromPlan(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid plan id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const plan = await this.planModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    const plan = await this.planModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .exec();
     if (!plan) throw new NotFoundException('Production plan not found.');
 
-    const createdBatches = [];
-    for (let idx = 0; idx < plan.items.length; idx++) {
-      const line = plan.items[idx]!;
-      const recipe = line.recipeId && Types.ObjectId.isValid(line.recipeId)
-        ? await this.recipeModel.findById(line.recipeId).lean().exec()
-        : null;
-      const ingCost = recipe
-        ? recipe.ingredients.reduce((s, ing) => s + ing.qty * ing.unitCost, 0) + (recipe.laborCostPerBatch || 0) + (recipe.overheadCostPerBatch || 0)
-        : 0;
+    const createdBatches = await Promise.all(
+      plan.items.map(async (line, idx) => {
+        const recipe =
+          line.recipeId && Types.ObjectId.isValid(line.recipeId)
+            ? await this.recipeModel.findById(line.recipeId).lean().exec()
+            : null;
+        const ingCost = recipe
+          ? recipe.ingredients.reduce((s, ing) => s + ing.qty * ing.unitCost, 0) +
+            (recipe.laborCostPerBatch || 0) +
+            (recipe.overheadCostPerBatch || 0)
+          : 0;
 
-      const batch = await this.batchModel.create({
-        tenantId: tenantObj,
-        branchId: plan.branchId,
-        batchCode: `BCH-${plan.planCode.replace('PLN-', '')}-${idx + 1}`,
-        productName: line.productName,
-        department: plan.department,
-        plannedQty: line.targetQty,
-        producedQty: 0,
-        wasteQty: 0,
-        unit: line.unit || 'units',
-        leadChef: plan.assignedLead || auth.name,
-        status: 'Planned',
-        recipeId: line.recipeId,
-        recipeCode: line.recipeCode,
-        planId: String(plan._id),
-        batchCost: Number((ingCost * line.targetBatches).toFixed(2)),
-        notes: `Generated from ${plan.planCode}`,
-      });
-      createdBatches.push(batch);
-    }
+        return this.batchModel.create({
+          tenantId: tenantObj,
+          branchId: plan.branchId,
+          batchCode: `BCH-${plan.planCode.replace('PLN-', '')}-${idx + 1}`,
+          productName: line.productName,
+          department: plan.department,
+          plannedQty: line.targetQty,
+          producedQty: 0,
+          wasteQty: 0,
+          unit: line.unit || 'units',
+          leadChef: plan.assignedLead || auth.name,
+          status: 'Planned',
+          recipeId: line.recipeId,
+          recipeCode: line.recipeCode,
+          planId: String(plan._id),
+          batchCost: Number((ingCost * line.targetBatches).toFixed(2)),
+          notes: `Generated from ${plan.planCode}`,
+        });
+      })
+    );
 
     plan.status = 'In Execution';
     await plan.save();
@@ -314,7 +401,7 @@ export class ProductionController {
   @Post('simulate')
   async simulateProduction(
     @CurrentUser() auth: AuthenticatedContext,
-    @Body() body: { scenarios?: Array<{ recipeId?: string; batchMultiplier?: number }> },
+    @Body() body: { scenarios?: Array<{ recipeId?: string; batchMultiplier?: number }> }
   ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const scenarios = Array.isArray(body?.scenarios) ? body.scenarios : [];
@@ -328,10 +415,10 @@ export class ProductionController {
       this.menuModel.find({ tenantId: tenantObj }).lean().exec(),
     ]);
 
-    const recipeMap = new Map(recipes.map((r) => [String(r._id), r]));
-    const invMap = new Map(inventory.map((i) => [String(i._id), i]));
-    const invBySku = new Map(inventory.map((i) => [i.sku, i]));
-    const menuMap = new Map(menuItems.map((m) => [String(m._id), m]));
+    const recipeMap = new Map(recipes.map(r => [String(r._id), r]));
+    const invMap = new Map(inventory.map(i => [String(i._id), i]));
+    const invBySku = new Map(inventory.map(i => [i.sku, i]));
+    const menuMap = new Map(menuItems.map(m => [String(m._id), m]));
 
     const ingredientReqMap = new Map<
       string,
@@ -380,7 +467,9 @@ export class ProductionController {
           sku: invDoc?.sku ?? ing.sku,
           unit: invDoc?.unit ?? ing.unit,
           requiredQty: 0,
-          availableStock: invDoc ? Math.max(0, (invDoc.currentStock || 0) - (invDoc.reservedQty || 0)) : 0,
+          availableStock: invDoc
+            ? Math.max(0, (invDoc.currentStock || 0) - (invDoc.reservedQty || 0))
+            : 0,
           unitCost,
           totalCost: 0,
           shortageQty: 0,
@@ -388,12 +477,15 @@ export class ProductionController {
         };
         existing.requiredQty = Number((existing.requiredQty + needed).toFixed(3));
         existing.totalCost = Number((existing.requiredQty * existing.unitCost).toFixed(2));
-        existing.shortageQty = Number(Math.max(0, existing.requiredQty - existing.availableStock).toFixed(3));
-        existing.status = existing.shortageQty > 0
-          ? 'Shortage'
-          : existing.availableStock - existing.requiredQty < existing.requiredQty * 0.25
-            ? 'Low Margin'
-            : 'Sufficient';
+        existing.shortageQty = Number(
+          Math.max(0, existing.requiredQty - existing.availableStock).toFixed(3)
+        );
+        existing.status =
+          existing.shortageQty > 0
+            ? 'Shortage'
+            : existing.availableStock - existing.requiredQty < existing.requiredQty * 0.25
+              ? 'Low Margin'
+              : 'Sufficient';
         ingredientReqMap.set(key, existing);
       }
 
@@ -428,11 +520,14 @@ export class ProductionController {
     }
 
     const ingredients = Array.from(ingredientReqMap.values());
-    const shortagesCount = ingredients.filter((i) => i.shortageQty > 0).length;
-    const totalProductionCost = Number((totalMaterialCost + totalLaborCost + totalOverheadCost).toFixed(2));
-    const projectedMarginPct = totalOutputValue > 0
-      ? Number((((totalOutputValue - totalProductionCost) / totalOutputValue) * 100).toFixed(1))
-      : 0;
+    const shortagesCount = ingredients.filter(i => i.shortageQty > 0).length;
+    const totalProductionCost = Number(
+      (totalMaterialCost + totalLaborCost + totalOverheadCost).toFixed(2)
+    );
+    const projectedMarginPct =
+      totalOutputValue > 0
+        ? Number((((totalOutputValue - totalProductionCost) / totalOutputValue) * 100).toFixed(1))
+        : 0;
 
     return {
       feasible: shortagesCount === 0,

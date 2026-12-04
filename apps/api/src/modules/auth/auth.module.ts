@@ -15,11 +15,20 @@ import {
 import { getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Model, Types } from 'mongoose';
+import path from 'node:path';
+import fs from 'node:fs';
+
 import { AuthGuard, type AuthenticatedContext, CurrentUser } from '../../common/auth.guard.ts';
-import { imageMulterOptions, MediaController } from '../../common/media.ts';
-import { asCleanString, hashPassword, signAuthToken, verifyPassword } from '../../common/security.ts';
+import { imageMulterOptions, MEDIA_ROOT, MediaController } from '../../common/media.ts';
+import {
+  asCleanString,
+  hashPassword,
+  signAuthToken,
+  verifyPassword,
+} from '../../common/security.ts';
 import { Branch, Department, Designation, Role, Tenant, User } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
+import { ImageCompressionPipe } from '../../common/sharp.pipe.ts';
 
 @Controller('api/auth')
 export class AuthController {
@@ -30,7 +39,7 @@ export class AuthController {
     @Inject(getModelToken(Role.name)) private readonly roleModel: Model<Role>,
     @Inject(getModelToken(Department.name)) private readonly deptModel: Model<Department>,
     @Inject(getModelToken(Designation.name)) private readonly desigModel: Model<Designation>,
-    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
   @Get('status')
@@ -46,7 +55,9 @@ export class AuthController {
   }
 
   @Post('claim-owner')
-  async claimOwner(@Body() body: { name?: string; email?: string; password?: string; workspaceName?: string }) {
+  async claimOwner(
+    @Body() body: { name?: string; email?: string; password?: string; workspaceName?: string }
+  ) {
     const password = typeof body?.password === 'string' ? body.password : '';
     if (password.length < 6) {
       throw new BadRequestException('Choose a password with at least 6 characters.');
@@ -70,7 +81,9 @@ export class AuthController {
     ownerTenant.isClaimed = true;
     await ownerTenant.save();
 
-    const ownerUser = await this.userModel.findOne({ tenantId: ownerTenant._id, isOwner: true }).exec();
+    const ownerUser = await this.userModel
+      .findOne({ tenantId: ownerTenant._id, isOwner: true })
+      .exec();
     if (!ownerUser) {
       throw new BadRequestException('Owner account not found.');
     }
@@ -80,7 +93,10 @@ export class AuthController {
     ownerUser.lastLoginAt = new Date();
     await ownerUser.save();
 
-    const role = await this.roleModel.findOne({ tenantId: ownerTenant._id, key: ownerUser.roleKey }).lean().exec();
+    const role = await this.roleModel
+      .findOne({ tenantId: ownerTenant._id, key: ownerUser.roleKey })
+      .lean()
+      .exec();
     const token = signAuthToken({
       sub: String(ownerUser._id),
       tenantId: String(ownerUser.tenantId),
@@ -123,9 +139,7 @@ export class AuthController {
     }
 
     const user = await this.userModel.findOne({ email }).exec();
-    if (!user || !user.isActive) {
-      throw new UnauthorizedException('Invalid credentials.');
-    }
+    if (!user?.isActive) throw new UnauthorizedException('Invalid credentials.');
 
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
     const tenant = await this.tenantModel.findById(user.tenantId).lean().exec();
@@ -142,7 +156,10 @@ export class AuthController {
     user.lastLoginAt = new Date();
     await user.save();
 
-    const role = await this.roleModel.findOne({ tenantId: user.tenantId, key: user.roleKey }).lean().exec();
+    const role = await this.roleModel
+      .findOne({ tenantId: user.tenantId, key: user.roleKey })
+      .lean()
+      .exec();
     const token = signAuthToken({
       sub: String(user._id),
       tenantId: String(user.tenantId),
@@ -180,9 +197,19 @@ export class AuthController {
     const user = await this.userModel.findById(auth.userId).lean().exec();
     const [tenant, branches, departments, designations] = await Promise.all([
       this.tenantModel.findById(auth.activeTenantId).lean().exec(),
-      this.branchModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).sort({ isFlagship: -1, name: 1 }).lean().exec(),
-      this.deptModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).lean().exec(),
-      this.desigModel.find({ tenantId: new Types.ObjectId(auth.activeTenantId) }).lean().exec(),
+      this.branchModel
+        .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
+        .sort({ isFlagship: -1, name: 1 })
+        .lean()
+        .exec(),
+      this.deptModel
+        .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
+        .lean()
+        .exec(),
+      this.desigModel
+        .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
+        .lean()
+        .exec(),
     ]);
     return {
       user: {
@@ -209,7 +236,14 @@ export class AuthController {
   @UseGuards(AuthGuard)
   async updateProfile(
     @CurrentUser() auth: AuthenticatedContext,
-    @Body() body: { name?: string; phone?: string; avatarUrl?: string; currentPassword?: string; newPassword?: string },
+    @Body()
+    body: {
+      name?: string;
+      phone?: string;
+      avatarUrl?: string;
+      currentPassword?: string;
+      newPassword?: string;
+    }
   ) {
     const user = await this.userModel.findById(auth.userId).exec();
     if (!user) throw new UnauthorizedException('Account not found.');
@@ -259,13 +293,25 @@ export class AuthController {
   @UseInterceptors(FileInterceptor('file', imageMulterOptions))
   async uploadAvatar(
     @CurrentUser() auth: AuthenticatedContext,
-    @UploadedFile() file: Express.Multer.File | undefined,
+    @UploadedFile(ImageCompressionPipe) savedFilename: string
   ) {
-    if (!file) throw new BadRequestException('Please choose a valid image file (PNG, JPG, WebP, or GIF).');
+    if (!savedFilename) {
+      throw new BadRequestException('Please choose a valid image file (PNG, JPG, or JPEG).');
+    }
+
     const user = await this.userModel.findById(auth.userId).exec();
     if (!user) throw new UnauthorizedException('Account not found.');
 
-    const avatarUrl = `/api/media/${file.filename}`;
+    // Remove old avatar file if it exists and is stored in the media folder
+    const oldFileName = user.avatarUrl ? user.avatarUrl.split('/').pop() : null;
+    if (oldFileName && user.avatarUrl.includes('/api/')) {
+      const oldFilePath = path.join(MEDIA_ROOT, oldFileName);
+      if (fs.existsSync(oldFilePath)) {
+        fs.unlinkSync(oldFilePath);
+      }
+    }
+
+    const avatarUrl = `/api/media/${savedFilename}`;
     user.avatarUrl = avatarUrl;
     await user.save();
 
@@ -276,7 +322,7 @@ export class AuthController {
       action: 'UPLOAD',
       resource: 'UserAvatar',
       resourceId: String(user._id),
-      summary: `Uploaded new profile avatar (${file.filename})`,
+      summary: 'Uploaded new profile avatar',
     });
 
     return {

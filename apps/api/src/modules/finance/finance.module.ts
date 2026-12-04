@@ -13,7 +13,12 @@ import {
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
+import {
+  AuthGuard,
+  type AuthenticatedContext,
+  CurrentUser,
+  RequirePermissions,
+} from '../../common/auth.guard.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -47,10 +52,13 @@ import { GovernanceService } from '../governance/governance.module.ts';
 export class FinanceController {
   constructor(
     @Inject(getModelToken(PaymentRecord.name)) private readonly paymentModel: Model<PaymentRecord>,
-    @Inject(getModelToken(FinancialAccount.name)) private readonly accountModel: Model<FinancialAccount>,
-    @Inject(getModelToken(ReconciliationRecord.name)) private readonly reconModel: Model<ReconciliationRecord>,
+    @Inject(getModelToken(FinancialAccount.name))
+    private readonly accountModel: Model<FinancialAccount>,
+    @Inject(getModelToken(ReconciliationRecord.name))
+    private readonly reconModel: Model<ReconciliationRecord>,
     @Inject(getModelToken(Customer.name)) private readonly customerModel: Model<Customer>,
-    @Inject(getModelToken(MarketingCampaign.name)) private readonly campaignModel: Model<MarketingCampaign>,
+    @Inject(getModelToken(MarketingCampaign.name))
+    private readonly campaignModel: Model<MarketingCampaign>,
     @Inject(getModelToken(PosOrder.name)) private readonly orderModel: Model<PosOrder>,
     @Inject(getModelToken(DiningTable.name)) private readonly tableModel: Model<DiningTable>,
     @Inject(getModelToken(KitchenTicket.name)) private readonly ticketModel: Model<KitchenTicket>,
@@ -60,20 +68,24 @@ export class FinanceController {
     @Inject(getModelToken(LeaveRequest.name)) private readonly leaveModel: Model<LeaveRequest>,
     @Inject(getModelToken(PayrollRun.name)) private readonly payrollModel: Model<PayrollRun>,
     @Inject(getModelToken(DeliveryJob.name)) private readonly deliveryModel: Model<DeliveryJob>,
-    @Inject(getModelToken(ProductionBatch.name)) private readonly batchModel: Model<ProductionBatch>,
+    @Inject(getModelToken(ProductionBatch.name))
+    private readonly batchModel: Model<ProductionBatch>,
     @Inject(getModelToken(Reservation.name)) private readonly resModel: Model<Reservation>,
     @Inject(getModelToken(Branch.name)) private readonly branchModel: Model<Branch>,
-    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
   @Get('dashboard')
   async getRoleDashboard(
     @CurrentUser() auth: AuthenticatedContext,
     @Query('branchId') branchId?: string,
-    @Query('perspective') perspective?: string,
+    @Query('perspective') perspective?: string
   ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const branchMatch = branchId && Types.ObjectId.isValid(branchId) ? { branchId: new Types.ObjectId(branchId) } : {};
+    const branchMatch =
+      branchId && Types.ObjectId.isValid(branchId)
+        ? { branchId: new Types.ObjectId(branchId) }
+        : {};
 
     const [
       orders,
@@ -91,34 +103,76 @@ export class FinanceController {
       branches,
       accounts,
     ] = await Promise.all([
-      this.orderModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ createdAt: -1 }).limit(50).lean().exec(),
-      this.paymentModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ createdAt: -1 }).limit(50).lean().exec(),
-      this.tableModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-      this.ticketModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ createdAt: -1 }).limit(25).lean().exec(),
-      this.invModel.find({ tenantId: tenantObj, ...branchMatch, status: 'Low Stock' }).lean().exec(),
+      this.orderModel
+        .find({ tenantId: tenantObj, ...branchMatch })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .lean()
+        .exec(),
+      this.paymentModel
+        .find({ tenantId: tenantObj, ...branchMatch })
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .lean()
+        .exec(),
+      this.tableModel
+        .find({ tenantId: tenantObj, ...branchMatch })
+        .lean()
+        .exec(),
+      this.ticketModel
+        .find({ tenantId: tenantObj, ...branchMatch })
+        .sort({ createdAt: -1 })
+        .limit(25)
+        .lean()
+        .exec(),
+      this.invModel
+        .find({ tenantId: tenantObj, ...branchMatch, status: 'Low Stock' })
+        .lean()
+        .exec(),
       this.poModel.find({ tenantId: tenantObj, status: 'Ordered' }).lean().exec(),
-      this.empModel.find({ tenantId: tenantObj, ...branchMatch, status: 'Active' }).lean().exec(),
+      this.empModel
+        .find({ tenantId: tenantObj, ...branchMatch, status: 'Active' })
+        .lean()
+        .exec(),
       this.leaveModel.find({ tenantId: tenantObj, status: 'Pending' }).lean().exec(),
       this.payrollModel.find({ tenantId: tenantObj, status: 'Pending' }).lean().exec(),
-      this.deliveryModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ createdAt: -1 }).limit(20).lean().exec(),
-      this.batchModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-      this.resModel.find({ tenantId: tenantObj, ...branchMatch, status: { $in: ['Confirmed', 'Seated'] } }).lean().exec(),
+      this.deliveryModel
+        .find({ tenantId: tenantObj, ...branchMatch })
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean()
+        .exec(),
+      this.batchModel
+        .find({ tenantId: tenantObj, ...branchMatch })
+        .lean()
+        .exec(),
+      this.resModel
+        .find({ tenantId: tenantObj, ...branchMatch, status: { $in: ['Confirmed', 'Seated'] } })
+        .lean()
+        .exec(),
       this.branchModel.find({ tenantId: tenantObj }).lean().exec(),
       this.accountModel.find({ tenantId: tenantObj }).lean().exec(),
     ]);
 
     const totalRevenue = Number(orders.reduce((acc, o) => acc + o.totalAmount, 0).toFixed(2));
     const avgTicket = orders.length ? Number((totalRevenue / orders.length).toFixed(2)) : 0;
-    const occupiedTables = tables.filter((t) => t.status === 'Occupied').length;
-    const activeKdsTickets = tickets.filter((t) => t.status !== 'Served').length;
-    const activeDeliveries = deliveries.filter((d) => d.status !== 'Delivered' && d.status !== 'Cancelled').length;
-    const totalPayrollPending = Number(pendingPayroll.reduce((acc, p) => acc + p.netPay, 0).toFixed(2));
+    const occupiedTables = tables.filter(t => t.status === 'Occupied').length;
+    const activeKdsTickets = tickets.filter(t => t.status !== 'Served').length;
+    const activeDeliveries = deliveries.filter(
+      d => d.status !== 'Delivered' && d.status !== 'Cancelled'
+    ).length;
+    const totalPayrollPending = Number(
+      pendingPayroll.reduce((acc, p) => acc + p.netPay, 0).toFixed(2)
+    );
 
     // Aggregate channel split and top items from real orders
     const channelTotals = new Map<string, number>();
     const itemStats = new Map<string, { name: string; qty: number; revenue: number }>();
     for (const order of orders) {
-      channelTotals.set(order.channel, Number(((channelTotals.get(order.channel) ?? 0) + order.totalAmount).toFixed(2)));
+      channelTotals.set(
+        order.channel,
+        Number(((channelTotals.get(order.channel) ?? 0) + order.totalAmount).toFixed(2))
+      );
       for (const line of order.items) {
         const cur = itemStats.get(line.name) ?? { name: line.name, qty: 0, revenue: 0 };
         cur.qty += line.qty;
@@ -129,7 +183,10 @@ export class FinanceController {
 
     const paymentMethodSplit = new Map<string, number>();
     for (const p of payments) {
-      paymentMethodSplit.set(p.method, Number(((paymentMethodSplit.get(p.method) ?? 0) + p.amount).toFixed(2)));
+      paymentMethodSplit.set(
+        p.method,
+        Number(((paymentMethodSplit.get(p.method) ?? 0) + p.amount).toFixed(2))
+      );
     }
 
     return {
@@ -150,11 +207,19 @@ export class FinanceController {
         upcomingReservations: reservations.length,
         branchCount: branches.length,
       },
-      channelBreakdown: Array.from(channelTotals.entries()).map(([channel, amount]) => ({ channel, amount })),
-      paymentSplit: Array.from(paymentMethodSplit.entries()).map(([method, amount]) => ({ method, amount })),
-      topItems: Array.from(itemStats.values()).sort((a, b) => b.revenue - a.revenue).slice(0, 6),
+      channelBreakdown: Array.from(channelTotals.entries()).map(([channel, amount]) => ({
+        channel,
+        amount,
+      })),
+      paymentSplit: Array.from(paymentMethodSplit.entries()).map(([method, amount]) => ({
+        method,
+        amount,
+      })),
+      topItems: Array.from(itemStats.values())
+        .sort((a, b) => b.revenue - a.revenue)
+        .slice(0, 6),
       recentOrders: orders.slice(0, 6),
-      kdsQueue: tickets.filter((t) => t.status !== 'Served').slice(0, 6),
+      kdsQueue: tickets.filter(t => t.status !== 'Served').slice(0, 6),
       lowStockAlerts: lowStockItems.slice(0, 5),
       activeBatches: batches.slice(0, 5),
       pendingLeaves: pendingLeaves.slice(0, 5),
@@ -165,11 +230,20 @@ export class FinanceController {
 
   @Get('payments')
   @RequirePermissions('finance:read')
-  async listPayments(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'referenceNumber', 'orderNumber', 'amount', 'tipAmount', 'method', 'gateway', 'status'],
-    );
+  async listPayments(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'referenceNumber',
+      'orderNumber',
+      'amount',
+      'tipAmount',
+      'method',
+      'gateway',
+      'status',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -188,17 +262,22 @@ export class FinanceController {
   @RequirePermissions('finance:write')
   async refundPayment(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid payment id');
-    const payment = await this.paymentModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: { status: 'Refunded' } },
-      { new: true },
-    ).lean().exec();
+    const payment = await this.paymentModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: { status: 'Refunded' } },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
 
     if (payment) {
-      await this.accountModel.findOneAndUpdate(
-        { tenantId: new Types.ObjectId(auth.activeTenantId), code: '4000' },
-        { $inc: { balance: -payment.amount } },
-      ).exec();
+      await this.accountModel
+        .findOneAndUpdate(
+          { tenantId: new Types.ObjectId(auth.activeTenantId), code: '4000' },
+          { $inc: { balance: -payment.amount } }
+        )
+        .exec();
       await this.governanceService.recordAudit({
         tenantId: auth.activeTenantId,
         actorName: auth.name,
@@ -214,11 +293,14 @@ export class FinanceController {
 
   @Get('accounts')
   @RequirePermissions('finance:read')
-  async listAccounts(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listAccounts(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
       ['code', 'name', 'accountType', 'balance', 'status', 'createdAt'],
-      'code',
+      'code'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const accountType = asCleanString(query.category, 30);
@@ -236,14 +318,19 @@ export class FinanceController {
 
   @Post('accounts')
   @RequirePermissions('finance:write')
-  async createAccount(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createAccount(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 100);
     const code = asCleanString(body?.code, 20);
     if (!name || !code) throw new BadRequestException('Account code and name are required.');
     const allowed = ['Asset', 'Liability', 'Revenue', 'Expense', 'Equity'] as const;
     type AccountKind = (typeof allowed)[number];
     const rawType = String(body?.accountType);
-    const accountType: AccountKind = (allowed as readonly string[]).includes(rawType) ? (rawType as AccountKind) : 'Asset';
+    const accountType: AccountKind = (allowed as readonly string[]).includes(rawType)
+      ? (rawType as AccountKind)
+      : 'Asset';
     return this.accountModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
       code,
@@ -256,11 +343,22 @@ export class FinanceController {
 
   @Get('reconciliations')
   @RequirePermissions('reconciliation:manage')
-  async listReconciliations(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['shiftDate', 'branchName', 'expectedCash', 'countedCash', 'expectedCard', 'settledCard', 'variance', 'status', 'reconciledBy', 'createdAt'],
-    );
+  async listReconciliations(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'shiftDate',
+      'branchName',
+      'expectedCash',
+      'countedCash',
+      'expectedCard',
+      'settledCard',
+      'variance',
+      'status',
+      'reconciledBy',
+      'createdAt',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -277,17 +375,21 @@ export class FinanceController {
 
   @Post('reconciliations')
   @RequirePermissions('reconciliation:manage')
-  async createReconciliation(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createReconciliation(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const branchIdStr = asCleanString(body?.branchId, 64);
-    const branch = branchIdStr && Types.ObjectId.isValid(branchIdStr)
-      ? await this.branchModel.findById(branchIdStr).lean().exec()
-      : null;
+    const branch =
+      branchIdStr && Types.ObjectId.isValid(branchIdStr)
+        ? await this.branchModel.findById(branchIdStr).lean().exec()
+        : null;
 
     const expectedCash = asPositiveNumber(body?.expectedCash, 0);
     const countedCash = asPositiveNumber(body?.countedCash, 0);
     const expectedCard = asPositiveNumber(body?.expectedCard, 0);
     const settledCard = asPositiveNumber(body?.settledCard, 0);
-    const variance = Number(((countedCash - expectedCash) + (settledCard - expectedCard)).toFixed(2));
+    const variance = Number((countedCash - expectedCash + (settledCard - expectedCard)).toFixed(2));
     const status = Math.abs(variance) > 25 ? 'Flagged' : 'Reconciled';
 
     const created = await this.reconModel.create({
@@ -321,20 +423,32 @@ export class FinanceController {
   @RequirePermissions('reconciliation:manage')
   async approveReconciliation(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reconciliation id');
-    return this.reconModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: { status: 'Reconciled', reconciledBy: auth.name } },
-      { new: true },
-    ).lean().exec();
+    return this.reconModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: { status: 'Reconciled', reconciledBy: auth.name } },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Get('customers')
   @RequirePermissions('customers:read')
-  async listCustomers(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['name', 'email', 'phone', 'tier', 'lifetimeSpend', 'loyaltyPoints', 'visitsCount', 'createdAt'],
-    );
+  async listCustomers(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'name',
+      'email',
+      'phone',
+      'tier',
+      'lifetimeSpend',
+      'loyaltyPoints',
+      'visitsCount',
+      'createdAt',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const tier = asCleanString(query.status, 30);
     if (tier && tier !== 'All') filter.tier = tier;
@@ -351,7 +465,10 @@ export class FinanceController {
 
   @Post('customers')
   @RequirePermissions('customers:write')
-  async createCustomer(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createCustomer(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 100);
     if (!name) throw new BadRequestException('Customer name is required.');
     return this.customerModel.create({
@@ -359,7 +476,10 @@ export class FinanceController {
       name,
       email: asCleanString(body?.email, 120),
       phone: asCleanString(body?.phone, 40),
-      tier: body?.tier === 'VIP' || body?.tier === 'Gold' || body?.tier === 'Silver' ? body.tier : 'Regular',
+      tier:
+        body?.tier === 'VIP' || body?.tier === 'Gold' || body?.tier === 'Silver'
+          ? body.tier
+          : 'Regular',
       loyaltyPoints: asPositiveNumber(body?.loyaltyPoints, 100),
       visitsCount: asPositiveNumber(body?.visitsCount, 1),
       lifetimeSpend: asPositiveNumber(body?.lifetimeSpend, 0),
@@ -369,11 +489,21 @@ export class FinanceController {
 
   @Get('campaigns')
   @RequirePermissions('marketing:read')
-  async listCampaigns(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'name', 'promoCode', 'discountValue', 'targetSegment', 'channel', 'redemptions', 'revenueAttributed', 'status'],
-    );
+  async listCampaigns(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'name',
+      'promoCode',
+      'discountValue',
+      'targetSegment',
+      'channel',
+      'redemptions',
+      'revenueAttributed',
+      'status',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -390,10 +520,14 @@ export class FinanceController {
 
   @Post('campaigns')
   @RequirePermissions('marketing:write')
-  async createCampaign(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createCampaign(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 100);
     const promoCode = asCleanString(body?.promoCode, 30).toUpperCase();
-    if (!name || !promoCode) throw new BadRequestException('Campaign name and promo code are required.');
+    if (!name || !promoCode)
+      throw new BadRequestException('Campaign name and promo code are required.');
     return this.campaignModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
       name,
@@ -411,14 +545,17 @@ export class FinanceController {
   async toggleCampaign(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { status?: 'Active' | 'Paused' | 'Ended' },
+    @Body() body: { status?: 'Active' | 'Paused' | 'Ended' }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid campaign id');
-    return this.campaignModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: { status: body?.status ?? 'Paused' } },
-      { new: true },
-    ).lean().exec();
+    return this.campaignModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: { status: body?.status ?? 'Paused' } },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 }
 

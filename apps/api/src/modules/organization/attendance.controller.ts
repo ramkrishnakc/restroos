@@ -14,7 +14,12 @@ import {
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
+import {
+  AuthGuard,
+  type AuthenticatedContext,
+  CurrentUser,
+  RequirePermissions,
+} from '../../common/auth.guard.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -50,6 +55,13 @@ function nowHHMM(): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+function getState(status: string): any {
+  if (['Absent', 'On Leave'].includes(status)) {
+    return status;
+  }
+  return 'Clocked Out';
+}
+
 function computeAttendanceMetrics(params: {
   clockInTime?: string;
   clockOutTime?: string;
@@ -64,8 +76,8 @@ function computeAttendanceMetrics(params: {
   const schedStartMin = parseHHMM(params.scheduledStart) ?? 540;
   const schedEndMinRaw = parseHHMM(params.scheduledEnd) ?? 1020;
   const breakMin = Math.max(0, Number(params.breakMinutes) || 0);
-  const grace = Math.max(0, Number(params.graceMinutes) ?? 15);
-  const otAfter = Math.max(240, Number(params.overtimeAfterMinutes) ?? 480);
+  const grace = Math.max(0, Number(params.graceMinutes || 15));
+  const otAfter = Math.max(240, Number(params.overtimeAfterMinutes || 480));
 
   let lateMinutes = 0;
   if (inMin !== null && inMin > schedStartMin + grace) {
@@ -108,16 +120,23 @@ function computeAttendanceMetrics(params: {
 @UseGuards(AuthGuard)
 export class AttendanceController {
   constructor(
-    @Inject(getModelToken(AttendanceShift.name)) private readonly shiftModel: Model<AttendanceShift>,
-    @Inject(getModelToken(AttendanceSchedule.name)) private readonly scheduleModel: Model<AttendanceSchedule>,
-    @Inject(getModelToken(AttendanceDevice.name)) private readonly deviceModel: Model<AttendanceDevice>,
-    @Inject(getModelToken(AttendanceEvent.name)) private readonly eventModel: Model<AttendanceEvent>,
-    @Inject(getModelToken(AttendanceRecord.name)) private readonly recordModel: Model<AttendanceRecord>,
-    @Inject(getModelToken(AttendanceCorrection.name)) private readonly correctionModel: Model<AttendanceCorrection>,
-    @Inject(getModelToken(AttendanceOvertime.name)) private readonly overtimeModel: Model<AttendanceOvertime>,
+    @Inject(getModelToken(AttendanceShift.name))
+    private readonly shiftModel: Model<AttendanceShift>,
+    @Inject(getModelToken(AttendanceSchedule.name))
+    private readonly scheduleModel: Model<AttendanceSchedule>,
+    @Inject(getModelToken(AttendanceDevice.name))
+    private readonly deviceModel: Model<AttendanceDevice>,
+    @Inject(getModelToken(AttendanceEvent.name))
+    private readonly eventModel: Model<AttendanceEvent>,
+    @Inject(getModelToken(AttendanceRecord.name))
+    private readonly recordModel: Model<AttendanceRecord>,
+    @Inject(getModelToken(AttendanceCorrection.name))
+    private readonly correctionModel: Model<AttendanceCorrection>,
+    @Inject(getModelToken(AttendanceOvertime.name))
+    private readonly overtimeModel: Model<AttendanceOvertime>,
     @Inject(getModelToken(Employee.name)) private readonly empModel: Model<Employee>,
     @Inject(getModelToken(Branch.name)) private readonly branchModel: Model<Branch>,
-    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
   // =========================================================================
@@ -126,53 +145,110 @@ export class AttendanceController {
 
   @Get('dashboard')
   @RequirePermissions('attendance:read')
-  async getDashboard(@CurrentUser() auth: AuthenticatedContext, @Query('date') dateParam?: string, @Query('branchId') branchId?: string) {
+  async getDashboard(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query('date') dateParam?: string,
+    @Query('branchId') branchId?: string
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const targetDate = asCleanString(dateParam, 20) || new Date().toISOString().slice(0, 10);
-    const branchMatch = branchId && Types.ObjectId.isValid(branchId) ? { branchId: new Types.ObjectId(branchId) } : {};
+    const branchMatch =
+      branchId && Types.ObjectId.isValid(branchId)
+        ? { branchId: new Types.ObjectId(branchId) }
+        : {};
 
-    const [employees, records, corrections, overtimeList, devices, recentEvents, shifts] = await Promise.all([
-      this.empModel.find({ tenantId: tenantObj, status: 'Active', ...branchMatch }).lean().exec(),
-      this.recordModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ date: -1, createdAt: -1 }).limit(300).lean().exec(),
-      this.correctionModel.find({ tenantId: tenantObj, status: 'Pending' }).lean().exec(),
-      this.overtimeModel.find({ tenantId: tenantObj }).lean().exec(),
-      this.deviceModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-      this.eventModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ eventTimestamp: -1 }).limit(8).lean().exec(),
-      this.shiftModel.find({ tenantId: tenantObj, isActive: true }).lean().exec(),
-    ]);
+    const [employees, records, corrections, overtimeList, devices, recentEvents, shifts] =
+      await Promise.all([
+        this.empModel
+          .find({ tenantId: tenantObj, status: 'Active', ...branchMatch })
+          .lean()
+          .exec(),
+        this.recordModel
+          .find({ tenantId: tenantObj, ...branchMatch })
+          .sort({ date: -1, createdAt: -1 })
+          .limit(300)
+          .lean()
+          .exec(),
+        this.correctionModel.find({ tenantId: tenantObj, status: 'Pending' }).lean().exec(),
+        this.overtimeModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.deviceModel
+          .find({ tenantId: tenantObj, ...branchMatch })
+          .lean()
+          .exec(),
+        this.eventModel
+          .find({ tenantId: tenantObj, ...branchMatch })
+          .sort({ eventTimestamp: -1 })
+          .limit(8)
+          .lean()
+          .exec(),
+        this.shiftModel.find({ tenantId: tenantObj, isActive: true }).lean().exec(),
+      ]);
 
-    const todayRecords = records.filter((r) => r.date === targetDate);
-    const referenceRecords = todayRecords.length > 0 ? todayRecords : records.slice(0, Math.max(employees.length, 6));
-    const effectiveDate = todayRecords.length > 0 ? targetDate : (records[0]?.date || targetDate);
+    const todayRecords = records.filter(r => r.date === targetDate);
+    const referenceRecords =
+      todayRecords.length > 0 ? todayRecords : records.slice(0, Math.max(employees.length, 6));
+    const effectiveDate = todayRecords.length > 0 ? targetDate : records[0]?.date || targetDate;
 
-    const presentCount = referenceRecords.filter((r) => r.status === 'Present').length;
-    const lateCount = referenceRecords.filter((r) => r.status === 'Late').length;
-    const absentCount = referenceRecords.filter((r) => r.status === 'Absent').length;
-    const onLeaveCount = referenceRecords.filter((r) => r.status === 'On Leave').length;
-    const clockedInLive = records.filter((r) => r.isLive && r.currentState === 'Clocked In').length;
-    const onBreakLive = records.filter((r) => r.isLive && r.currentState === 'On Break').length;
+    const presentCount = referenceRecords.filter(r => r.status === 'Present').length;
+    const lateCount = referenceRecords.filter(r => r.status === 'Late').length;
+    const absentCount = referenceRecords.filter(r => r.status === 'Absent').length;
+    const onLeaveCount = referenceRecords.filter(r => r.status === 'On Leave').length;
+    const clockedInLive = records.filter(r => r.isLive && r.currentState === 'Clocked In').length;
+    const onBreakLive = records.filter(r => r.isLive && r.currentState === 'On Break').length;
 
     const totalStaff = employees.length;
     const attended = presentCount + lateCount;
     const punctualityRate = attended > 0 ? Math.round((presentCount / attended) * 100) : 100;
-    const totalWorkedHours = Number((referenceRecords.reduce((s, r) => s + (r.workedMinutes || 0), 0) / 60).toFixed(1));
+    const totalWorkedHours = Number(
+      (referenceRecords.reduce((s, r) => s + (r.workedMinutes || 0), 0) / 60).toFixed(1)
+    );
     const pendingOvertimeHours = Number(
-      overtimeList.filter((o) => o.status === 'Pending').reduce((s, o) => s + (o.hours || 0), 0).toFixed(1),
+      overtimeList
+        .filter(o => o.status === 'Pending')
+        .reduce((s, o) => s + (o.hours || 0), 0)
+        .toFixed(1)
     );
     const approvedOvertimeHours = Number(
-      overtimeList.filter((o) => o.status === 'Approved' || o.status === 'Paid').reduce((s, o) => s + (o.hours || 0), 0).toFixed(1),
+      overtimeList
+        .filter(o => o.status === 'Approved' || o.status === 'Paid')
+        .reduce((s, o) => s + (o.hours || 0), 0)
+        .toFixed(1)
     );
 
-    const deptMap = new Map<string, { department: string; staffCount: number; present: number; late: number; absent: number; workedHours: number }>();
+    const deptMap = new Map<
+      string,
+      {
+        department: string;
+        staffCount: number;
+        present: number;
+        late: number;
+        absent: number;
+        workedHours: number;
+      }
+    >();
     for (const emp of employees) {
       const dept = emp.departmentName || 'General';
-      const entry = deptMap.get(dept) ?? { department: dept, staffCount: 0, present: 0, late: 0, absent: 0, workedHours: 0 };
+      const entry = deptMap.get(dept) ?? {
+        department: dept,
+        staffCount: 0,
+        present: 0,
+        late: 0,
+        absent: 0,
+        workedHours: 0,
+      };
       entry.staffCount += 1;
       deptMap.set(dept, entry);
     }
     for (const r of referenceRecords) {
       const dept = r.departmentName || 'General';
-      const entry = deptMap.get(dept) ?? { department: dept, staffCount: 0, present: 0, late: 0, absent: 0, workedHours: 0 };
+      const entry = deptMap.get(dept) ?? {
+        department: dept,
+        staffCount: 0,
+        present: 0,
+        late: 0,
+        absent: 0,
+        workedHours: 0,
+      };
       if (r.status === 'Present') entry.present += 1;
       else if (r.status === 'Late') entry.late += 1;
       else if (r.status === 'Absent') entry.absent += 1;
@@ -196,7 +272,7 @@ export class AttendanceController {
         pendingOvertimeHours,
         approvedOvertimeHours,
         devicesTotal: devices.length,
-        devicesOnline: devices.filter((d) => d.status === 'Online').length,
+        devicesOnline: devices.filter(d => d.status === 'Online').length,
         activeShiftsCount: shifts.length,
       },
       departmentBreakdown: Array.from(deptMap.values()),
@@ -210,19 +286,30 @@ export class AttendanceController {
 
   @Get('live')
   @RequirePermissions('attendance:read')
-  async listLiveAttendance(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listLiveAttendance(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search } = parsePaginationAndSort(
       query,
-      ['employeeName', 'employeeCode', 'departmentName', 'currentState', 'clockInTime', 'workedMinutes'],
+      [
+        'employeeName',
+        'employeeCode',
+        'departmentName',
+        'currentState',
+        'clockInTime',
+        'workedMinutes',
+      ],
       'employeeName',
-      'asc',
+      'asc'
     );
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const todayStr = asCleanString(query.date, 20) || new Date().toISOString().slice(0, 10);
     const branchId = asCleanString(query.branchId, 64);
 
     const empFilter: Record<string, unknown> = { tenantId: tenantObj, status: 'Active' };
-    if (branchId && Types.ObjectId.isValid(branchId)) empFilter.branchId = new Types.ObjectId(branchId);
+    if (branchId && Types.ObjectId.isValid(branchId))
+      empFilter.branchId = new Types.ObjectId(branchId);
 
     const [employees, todayRecords, todaySchedules] = await Promise.all([
       this.empModel.find(empFilter).sort({ fullName: 1 }).lean().exec(),
@@ -230,10 +317,10 @@ export class AttendanceController {
       this.scheduleModel.find({ tenantId: tenantObj, date: todayStr }).lean().exec(),
     ]);
 
-    const recordMap = new Map(todayRecords.map((r) => [r.employeeId, r]));
-    const scheduleMap = new Map(todaySchedules.map((s) => [s.employeeId, s]));
+    const recordMap = new Map(todayRecords.map(r => [r.employeeId, r]));
+    const scheduleMap = new Map(todaySchedules.map(s => [s.employeeId, s]));
 
-    let rows = employees.map((emp) => {
+    let rows = employees.map(emp => {
       const empId = String(emp._id);
       const rec = recordMap.get(empId);
       const sched = scheduleMap.get(empId);
@@ -266,20 +353,20 @@ export class AttendanceController {
 
     const stateFilter = asCleanString(query.status, 30);
     if (stateFilter && stateFilter !== 'All') {
-      rows = rows.filter((r) => r.currentState === stateFilter);
+      rows = rows.filter(r => r.currentState === stateFilter);
     }
     const deptFilter = asCleanString(query.category, 80);
     if (deptFilter && deptFilter !== 'All') {
-      rows = rows.filter((r) => r.departmentName === deptFilter);
+      rows = rows.filter(r => r.departmentName === deptFilter);
     }
     if (search) {
       const q = search.toLowerCase();
       rows = rows.filter(
-        (r) =>
+        r =>
           r.employeeName.toLowerCase().includes(q) ||
           r.employeeCode.toLowerCase().includes(q) ||
           r.departmentName.toLowerCase().includes(q) ||
-          r.shiftName.toLowerCase().includes(q),
+          r.shiftName.toLowerCase().includes(q)
       );
     }
 
@@ -289,7 +376,8 @@ export class AttendanceController {
       if (sortBy === 'workedMinutes') return (a.workedMinutes - b.workedMinutes) * sortDir;
       if (sortBy === 'clockInTime') return a.clockInTime.localeCompare(b.clockInTime) * sortDir;
       if (sortBy === 'currentState') return a.currentState.localeCompare(b.currentState) * sortDir;
-      if (sortBy === 'departmentName') return a.departmentName.localeCompare(b.departmentName) * sortDir;
+      if (sortBy === 'departmentName')
+        return a.departmentName.localeCompare(b.departmentName) * sortDir;
       if (sortBy === 'employeeCode') return a.employeeCode.localeCompare(b.employeeCode) * sortDir;
       return a.employeeName.localeCompare(b.employeeName) * sortDir;
     });
@@ -301,9 +389,9 @@ export class AttendanceController {
       meta: buildPaginationMeta(page, limit, total),
       summary: {
         totalStaff: employees.length,
-        clockedIn: rows.filter((r) => r.currentState === 'Clocked In').length,
-        onBreak: rows.filter((r) => r.currentState === 'On Break').length,
-        clockedOut: rows.filter((r) => r.currentState === 'Clocked Out').length,
+        clockedIn: rows.filter(r => r.currentState === 'Clocked In').length,
+        onBreak: rows.filter(r => r.currentState === 'On Break').length,
+        clockedOut: rows.filter(r => r.currentState === 'Clocked Out').length,
       },
     };
   }
@@ -321,14 +409,17 @@ export class AttendanceController {
       time?: string;
       date?: string;
       notes?: string;
-    },
+    }
   ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const empId = asCleanString(body?.employeeId, 64);
     if (!empId || !Types.ObjectId.isValid(empId)) {
       throw new BadRequestException('Valid employeeId is required.');
     }
-    const employee = await this.empModel.findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj }).lean().exec();
+    const employee = await this.empModel
+      .findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj })
+      .lean()
+      .exec();
     if (!employee) throw new NotFoundException('Employee not found.');
 
     const allowedTypes = ['Check-In', 'Break-Start', 'Break-End', 'Check-Out'] as const;
@@ -337,7 +428,9 @@ export class AttendanceController {
       : 'Check-In';
 
     const allowedMethods = ['Face ID', 'Fingerprint', 'RFID Badge', 'PIN', 'Web / GPS'] as const;
-    const verificationMethod = allowedMethods.includes(body?.verificationMethod as (typeof allowedMethods)[number])
+    const verificationMethod = allowedMethods.includes(
+      body?.verificationMethod as (typeof allowedMethods)[number]
+    )
       ? (body.verificationMethod as (typeof allowedMethods)[number])
       : 'Web / GPS';
 
@@ -347,7 +440,10 @@ export class AttendanceController {
     let deviceName = 'Web Supervisor Desk';
     let deviceIdStr = '';
     if (body?.deviceId && Types.ObjectId.isValid(body.deviceId)) {
-      const dev = await this.deviceModel.findOne({ _id: new Types.ObjectId(body.deviceId), tenantId: tenantObj }).lean().exec();
+      const dev = await this.deviceModel
+        .findOne({ _id: new Types.ObjectId(body.deviceId), tenantId: tenantObj })
+        .lean()
+        .exec();
       if (dev) {
         deviceIdStr = String(dev._id);
         deviceName = dev.name;
@@ -374,17 +470,23 @@ export class AttendanceController {
     });
 
     const [sched, defaultShift] = await Promise.all([
-      this.scheduleModel.findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate }).lean().exec(),
+      this.scheduleModel
+        .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate })
+        .lean()
+        .exec(),
       this.shiftModel.findOne({ tenantId: tenantObj, isActive: true }).lean().exec(),
     ]);
 
-    const shiftDoc = sched?.shiftId && Types.ObjectId.isValid(sched.shiftId)
-      ? await this.shiftModel.findById(sched.shiftId).lean().exec()
-      : defaultShift;
+    const shiftDoc =
+      sched?.shiftId && Types.ObjectId.isValid(sched.shiftId)
+        ? await this.shiftModel.findById(sched.shiftId).lean().exec()
+        : defaultShift;
 
-    let record = await this.recordModel.findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate }).exec();
-    if (!record) {
-      record = new this.recordModel({
+    let record =
+      (await this.recordModel
+        .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate })
+        .exec()) ??
+      new this.recordModel({
         tenantId: tenantObj,
         branchId: employee.branchId,
         branchName: employee.branchName || 'Flagship',
@@ -400,7 +502,6 @@ export class AttendanceController {
         breakMinutes: 0,
         source: verificationMethod,
       });
-    }
 
     if (eventType === 'Check-In') {
       record.clockInTime = record.clockInTime || punchTime;
@@ -441,7 +542,9 @@ export class AttendanceController {
 
     if (eventType === 'Check-Out' && record.overtimeMinutes >= 30) {
       const otHours = Number((record.overtimeMinutes / 60).toFixed(2));
-      const existingOt = await this.overtimeModel.findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate }).exec();
+      const existingOt = await this.overtimeModel
+        .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate })
+        .exec();
       if (!existingOt) {
         const hourlyBase = Number(((employee.baseMonthlySalary || 3200) / 176).toFixed(2));
         await this.overtimeModel.create({
@@ -483,16 +586,30 @@ export class AttendanceController {
 
   @Get('events')
   @RequirePermissions('attendance:read')
-  async listEvents(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listEvents(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['eventTimestamp', 'eventDate', 'employeeName', 'employeeCode', 'departmentName', 'deviceName', 'eventType', 'verificationMethod', 'status'],
+      [
+        'eventTimestamp',
+        'eventDate',
+        'employeeName',
+        'employeeCode',
+        'departmentName',
+        'deviceName',
+        'eventType',
+        'verificationMethod',
+        'status',
+      ],
       'eventTimestamp',
-      'desc',
+      'desc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+    if (branchId && Types.ObjectId.isValid(branchId))
+      filter.branchId = new Types.ObjectId(branchId);
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const eventType = asCleanString(query.eventType, 30) || asCleanString(query.category, 30);
@@ -501,7 +618,13 @@ export class AttendanceController {
     if (date) filter.eventDate = date;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ employeeName: rx }, { employeeCode: rx }, { deviceName: rx }, { verificationMethod: rx }, { locationNote: rx }];
+      filter.$or = [
+        { employeeName: rx },
+        { employeeCode: rx },
+        { deviceName: rx },
+        { verificationMethod: rx },
+        { locationNote: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.eventModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -512,12 +635,16 @@ export class AttendanceController {
 
   @Post('events')
   @RequirePermissions('attendance:write')
-  async ingestPunchEvent(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async ingestPunchEvent(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     return this.recordLivePunch(auth, {
       employeeId: asCleanString(body?.employeeId, 64),
       eventType: body?.eventType as 'Check-In' | 'Break-Start' | 'Break-End' | 'Check-Out',
       deviceId: asCleanString(body?.deviceId, 64),
-      verificationMethod: body?.verificationMethod as 'Face ID' | 'Fingerprint' | 'RFID Badge' | 'PIN' | 'Web / GPS',
+      verificationMethod: body?.verificationMethod as
+        'Face ID' | 'Fingerprint' | 'RFID Badge' | 'PIN' | 'Web / GPS',
       time: asCleanString(body?.time, 10),
       date: asCleanString(body?.date, 20),
       notes: asCleanString(body?.notes, 160),
@@ -530,16 +657,33 @@ export class AttendanceController {
 
   @Get('records')
   @RequirePermissions('attendance:read')
-  async listRecords(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listRecords(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['date', 'employeeName', 'employeeCode', 'departmentName', 'shiftName', 'clockInTime', 'clockOutTime', 'workedMinutes', 'overtimeMinutes', 'lateMinutes', 'status', 'createdAt'],
+      [
+        'date',
+        'employeeName',
+        'employeeCode',
+        'departmentName',
+        'shiftName',
+        'clockInTime',
+        'clockOutTime',
+        'workedMinutes',
+        'overtimeMinutes',
+        'lateMinutes',
+        'status',
+        'createdAt',
+      ],
       'date',
-      'desc',
+      'desc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+    if (branchId && Types.ObjectId.isValid(branchId))
+      filter.branchId = new Types.ObjectId(branchId);
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const dept = asCleanString(query.category, 80) || asCleanString(query.departmentName, 80);
@@ -548,7 +692,13 @@ export class AttendanceController {
     if (date) filter.date = date;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ employeeName: rx }, { employeeCode: rx }, { departmentName: rx }, { shiftName: rx }, { notes: rx }];
+      filter.$or = [
+        { employeeName: rx },
+        { employeeCode: rx },
+        { departmentName: rx },
+        { shiftName: rx },
+        { notes: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.recordModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -559,11 +709,18 @@ export class AttendanceController {
 
   @Post('records')
   @RequirePermissions('attendance:write')
-  async createRecord(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createRecord(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const empId = asCleanString(body?.employeeId, 64);
-    if (!empId || !Types.ObjectId.isValid(empId)) throw new BadRequestException('Valid employeeId is required.');
-    const emp = await this.empModel.findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj }).lean().exec();
+    if (!empId || !Types.ObjectId.isValid(empId))
+      throw new BadRequestException('Valid employeeId is required.');
+    const emp = await this.empModel
+      .findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj })
+      .lean()
+      .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
 
     const date = asCleanString(body?.date, 20) || new Date().toISOString().slice(0, 10);
@@ -603,9 +760,10 @@ export class AttendanceController {
       workedMinutes: status === 'Absent' || status === 'On Leave' ? 0 : metrics.workedMinutes,
       overtimeMinutes: status === 'Absent' || status === 'On Leave' ? 0 : metrics.overtimeMinutes,
       lateMinutes: status === 'Absent' || status === 'On Leave' ? 0 : metrics.lateMinutes,
-      earlyLeaveMinutes: status === 'Absent' || status === 'On Leave' ? 0 : metrics.earlyLeaveMinutes,
+      earlyLeaveMinutes:
+        status === 'Absent' || status === 'On Leave' ? 0 : metrics.earlyLeaveMinutes,
       isLive: false,
-      currentState: status === 'Absent' ? 'Absent' : status === 'On Leave' ? 'On Leave' : 'Clocked Out',
+      currentState: getState(status),
       source: 'Manual Entry',
       status,
       notes: asCleanString(body?.notes, 200),
@@ -625,15 +783,23 @@ export class AttendanceController {
 
   @Patch('records/:id')
   @RequirePermissions('attendance:write')
-  async updateRecord(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateRecord(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid attendance record id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const existing = await this.recordModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    const existing = await this.recordModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .exec();
     if (!existing) throw new NotFoundException('Attendance record not found.');
 
     if (body.clockInTime !== undefined) existing.clockInTime = asCleanString(body.clockInTime, 10);
-    if (body.clockOutTime !== undefined) existing.clockOutTime = asCleanString(body.clockOutTime, 10);
-    if (body.breakMinutes !== undefined) existing.breakMinutes = Math.max(0, asPositiveNumber(body.breakMinutes, 0));
+    if (body.clockOutTime !== undefined)
+      existing.clockOutTime = asCleanString(body.clockOutTime, 10);
+    if (body.breakMinutes !== undefined)
+      existing.breakMinutes = Math.max(0, asPositiveNumber(body.breakMinutes, 0));
     if (body.notes !== undefined) existing.notes = asCleanString(body.notes, 200);
     if (body.shiftName !== undefined) existing.shiftName = asCleanString(body.shiftName, 60);
 
@@ -650,9 +816,10 @@ export class AttendanceController {
     existing.earlyLeaveMinutes = metrics.earlyLeaveMinutes;
 
     const allowedStatuses = ['Present', 'Late', 'Half-Day', 'Absent', 'On Leave'] as const;
-    existing.status = body.status && allowedStatuses.includes(body.status as (typeof allowedStatuses)[number])
-      ? (body.status as (typeof allowedStatuses)[number])
-      : metrics.status;
+    existing.status =
+      body.status && allowedStatuses.includes(body.status as (typeof allowedStatuses)[number])
+        ? (body.status as (typeof allowedStatuses)[number])
+        : metrics.status;
 
     await existing.save();
     return existing.toObject();
@@ -662,7 +829,9 @@ export class AttendanceController {
   @RequirePermissions('attendance:write')
   async deleteRecord(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid attendance record id');
-    await this.recordModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.recordModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 
@@ -672,21 +841,39 @@ export class AttendanceController {
 
   @Get('corrections')
   @RequirePermissions('attendance:read')
-  async listCorrections(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listCorrections(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['createdAt', 'requestNumber', 'date', 'employeeName', 'employeeCode', 'correctionType', 'status'],
+      [
+        'createdAt',
+        'requestNumber',
+        'date',
+        'employeeName',
+        'employeeCode',
+        'correctionType',
+        'status',
+      ],
       'createdAt',
-      'desc',
+      'desc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
-    const correctionType = asCleanString(query.category, 40) || asCleanString(query.correctionType, 40);
+    const correctionType =
+      asCleanString(query.category, 40) || asCleanString(query.correctionType, 40);
     if (correctionType && correctionType !== 'All') filter.correctionType = correctionType;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ requestNumber: rx }, { employeeName: rx }, { employeeCode: rx }, { reason: rx }, { date: rx }];
+      filter.$or = [
+        { requestNumber: rx },
+        { employeeName: rx },
+        { employeeCode: rx },
+        { reason: rx },
+        { date: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.correctionModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -697,20 +884,38 @@ export class AttendanceController {
 
   @Post('corrections')
   @RequirePermissions('attendance:write')
-  async createCorrection(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createCorrection(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const empId = asCleanString(body?.employeeId, 64);
-    if (!empId || !Types.ObjectId.isValid(empId)) throw new BadRequestException('Valid employeeId is required.');
-    const emp = await this.empModel.findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj }).lean().exec();
+    if (!empId || !Types.ObjectId.isValid(empId))
+      throw new BadRequestException('Valid employeeId is required.');
+    const emp = await this.empModel
+      .findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj })
+      .lean()
+      .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
 
     const reason = asCleanString(body?.reason, 250);
     if (!reason) throw new BadRequestException('Correction reason is required.');
 
     const date = asCleanString(body?.date, 20) || new Date().toISOString().slice(0, 10);
-    const linkedRecord = await this.recordModel.findOne({ tenantId: tenantObj, employeeId: String(emp._id), date }).lean().exec();
-    const allowedTypes = ['Missed Clock-In', 'Missed Clock-Out', 'Time Adjustment', 'Break Correction', 'Shift Override'] as const;
-    const correctionType = allowedTypes.includes(body?.correctionType as (typeof allowedTypes)[number])
+    const linkedRecord = await this.recordModel
+      .findOne({ tenantId: tenantObj, employeeId: String(emp._id), date })
+      .lean()
+      .exec();
+    const allowedTypes = [
+      'Missed Clock-In',
+      'Missed Clock-Out',
+      'Time Adjustment',
+      'Break Correction',
+      'Shift Override',
+    ] as const;
+    const correctionType = allowedTypes.includes(
+      body?.correctionType as (typeof allowedTypes)[number]
+    )
       ? (body.correctionType as (typeof allowedTypes)[number])
       : 'Time Adjustment';
 
@@ -726,9 +931,14 @@ export class AttendanceController {
       correctionType,
       originalClockIn: linkedRecord?.clockInTime || asCleanString(body?.originalClockIn, 10),
       originalClockOut: linkedRecord?.clockOutTime || asCleanString(body?.originalClockOut, 10),
-      requestedClockIn: asCleanString(body?.requestedClockIn, 10) || linkedRecord?.clockInTime || '09:00',
-      requestedClockOut: asCleanString(body?.requestedClockOut, 10) || linkedRecord?.clockOutTime || '17:30',
-      requestedBreakMinutes: Math.max(0, asPositiveNumber(body?.requestedBreakMinutes, linkedRecord?.breakMinutes ?? 30)),
+      requestedClockIn:
+        asCleanString(body?.requestedClockIn, 10) || linkedRecord?.clockInTime || '09:00',
+      requestedClockOut:
+        asCleanString(body?.requestedClockOut, 10) || linkedRecord?.clockOutTime || '17:30',
+      requestedBreakMinutes: Math.max(
+        0,
+        asPositiveNumber(body?.requestedBreakMinutes, linkedRecord?.breakMinutes ?? 30)
+      ),
       reason,
       status: 'Pending',
     });
@@ -750,11 +960,13 @@ export class AttendanceController {
   async reviewCorrection(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { status?: 'Approved' | 'Rejected'; reviewNote?: string },
+    @Body() body: { status?: 'Approved' | 'Rejected'; reviewNote?: string }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid correction id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const correction = await this.correctionModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    const correction = await this.correctionModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .exec();
     if (!correction) throw new NotFoundException('Correction request not found.');
 
     const nextStatus = body?.status === 'Rejected' ? 'Rejected' : 'Approved';
@@ -765,12 +977,28 @@ export class AttendanceController {
     await correction.save();
 
     if (nextStatus === 'Approved') {
-      let rec = correction.attendanceRecordId && Types.ObjectId.isValid(correction.attendanceRecordId)
-        ? await this.recordModel.findOne({ _id: new Types.ObjectId(correction.attendanceRecordId), tenantId: tenantObj }).exec()
-        : await this.recordModel.findOne({ tenantId: tenantObj, employeeId: correction.employeeId, date: correction.date }).exec();
+      let rec =
+        correction.attendanceRecordId && Types.ObjectId.isValid(correction.attendanceRecordId)
+          ? await this.recordModel
+              .findOne({
+                _id: new Types.ObjectId(correction.attendanceRecordId),
+                tenantId: tenantObj,
+              })
+              .exec()
+          : await this.recordModel
+              .findOne({
+                tenantId: tenantObj,
+                employeeId: correction.employeeId,
+                date: correction.date,
+              })
+              .exec();
 
       if (!rec) {
-        const emp = await this.empModel.findById(correction.employeeId).lean().exec().catch(() => null);
+        const emp = await this.empModel
+          .findById(correction.employeeId)
+          .lean()
+          .exec()
+          .catch(() => null);
         rec = new this.recordModel({
           tenantId: tenantObj,
           branchId: emp?.branchId,
@@ -827,12 +1055,24 @@ export class AttendanceController {
 
   @Get('shifts')
   @RequirePermissions('attendance:read')
-  async listShifts(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listShifts(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['name', 'code', 'startTime', 'endTime', 'breakMinutes', 'graceMinutes', 'isActive', 'createdAt'],
+      [
+        'name',
+        'code',
+        'startTime',
+        'endTime',
+        'breakMinutes',
+        'graceMinutes',
+        'isActive',
+        'createdAt',
+      ],
       'startTime',
-      'asc',
+      'asc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
@@ -851,7 +1091,10 @@ export class AttendanceController {
 
   @Post('shifts')
   @RequirePermissions('attendance:write')
-  async createShift(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createShift(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 80);
     const code = asCleanString(body?.code, 20).toUpperCase();
     if (!name || !code) throw new BadRequestException('Shift name and code are required.');
@@ -875,23 +1118,34 @@ export class AttendanceController {
 
   @Patch('shifts/:id')
   @RequirePermissions('attendance:write')
-  async updateShift(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateShift(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid shift id');
     const update: Record<string, unknown> = {};
     if (body.name !== undefined) update.name = asCleanString(body.name, 80);
     if (body.code !== undefined) update.code = asCleanString(body.code, 20).toUpperCase();
     if (body.startTime !== undefined) update.startTime = asCleanString(body.startTime, 10);
     if (body.endTime !== undefined) update.endTime = asCleanString(body.endTime, 10);
-    if (body.breakMinutes !== undefined) update.breakMinutes = Math.max(0, asPositiveNumber(body.breakMinutes, 30));
-    if (body.graceMinutes !== undefined) update.graceMinutes = Math.max(0, asPositiveNumber(body.graceMinutes, 15));
-    if (body.overtimeAfterMinutes !== undefined) update.overtimeAfterMinutes = Math.max(240, asPositiveNumber(body.overtimeAfterMinutes, 480));
+    if (body.breakMinutes !== undefined)
+      update.breakMinutes = Math.max(0, asPositiveNumber(body.breakMinutes, 30));
+    if (body.graceMinutes !== undefined)
+      update.graceMinutes = Math.max(0, asPositiveNumber(body.graceMinutes, 15));
+    if (body.overtimeAfterMinutes !== undefined)
+      update.overtimeAfterMinutes = Math.max(240, asPositiveNumber(body.overtimeAfterMinutes, 480));
     if (body.isNightShift !== undefined) update.isNightShift = Boolean(body.isNightShift);
     if (body.colorHex !== undefined) update.colorHex = asCleanString(body.colorHex, 20);
     if (body.description !== undefined) update.description = asCleanString(body.description, 200);
     if (body.isActive !== undefined) update.isActive = Boolean(body.isActive);
 
     return this.shiftModel
-      .findOneAndUpdate({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }, { $set: update }, { new: true })
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: update },
+        { returnDocument: 'after' }
+      )
       .lean()
       .exec();
   }
@@ -900,7 +1154,9 @@ export class AttendanceController {
   @RequirePermissions('attendance:write')
   async deleteShift(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid shift id');
-    await this.shiftModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.shiftModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 
@@ -910,16 +1166,29 @@ export class AttendanceController {
 
   @Get('schedules')
   @RequirePermissions('attendance:read')
-  async listSchedules(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listSchedules(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['date', 'employeeName', 'employeeCode', 'departmentName', 'shiftName', 'startTime', 'status', 'createdAt'],
+      [
+        'date',
+        'employeeName',
+        'employeeCode',
+        'departmentName',
+        'shiftName',
+        'startTime',
+        'status',
+        'createdAt',
+      ],
       'date',
-      'asc',
+      'asc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+    if (branchId && Types.ObjectId.isValid(branchId))
+      filter.branchId = new Types.ObjectId(branchId);
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const dept = asCleanString(query.category, 80);
@@ -934,7 +1203,13 @@ export class AttendanceController {
     }
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ employeeName: rx }, { employeeCode: rx }, { shiftName: rx }, { shiftCode: rx }, { departmentName: rx }];
+      filter.$or = [
+        { employeeName: rx },
+        { employeeCode: rx },
+        { shiftName: rx },
+        { shiftCode: rx },
+        { departmentName: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.scheduleModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -945,20 +1220,34 @@ export class AttendanceController {
 
   @Post('schedules')
   @RequirePermissions('attendance:write')
-  async createSchedule(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createSchedule(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const empId = asCleanString(body?.employeeId, 64);
     const shiftId = asCleanString(body?.shiftId, 64);
-    if (!empId || !Types.ObjectId.isValid(empId)) throw new BadRequestException('Valid employeeId is required.');
-    if (!shiftId || !Types.ObjectId.isValid(shiftId)) throw new BadRequestException('Valid shiftId is required.');
+    if (!empId || !Types.ObjectId.isValid(empId))
+      throw new BadRequestException('Valid employeeId is required.');
+    if (!shiftId || !Types.ObjectId.isValid(shiftId))
+      throw new BadRequestException('Valid shiftId is required.');
 
     const [emp, shift] = await Promise.all([
-      this.empModel.findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj }).lean().exec(),
-      this.shiftModel.findOne({ _id: new Types.ObjectId(shiftId), tenantId: tenantObj }).lean().exec(),
+      this.empModel
+        .findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj })
+        .lean()
+        .exec(),
+      this.shiftModel
+        .findOne({ _id: new Types.ObjectId(shiftId), tenantId: tenantObj })
+        .lean()
+        .exec(),
     ]);
     if (!emp || !shift) throw new NotFoundException('Employee or shift not found.');
 
-    const startDate = asCleanString(body?.startDate, 20) || asCleanString(body?.date, 20) || new Date().toISOString().slice(0, 10);
+    const startDate =
+      asCleanString(body?.startDate, 20) ||
+      asCleanString(body?.date, 20) ||
+      new Date().toISOString().slice(0, 10);
     const endDate = asCleanString(body?.endDate, 20) || startDate;
     const allowedStatuses = ['Draft', 'Published', 'Day Off', 'Swapped'] as const;
     const status = allowedStatuses.includes(body?.status as (typeof allowedStatuses)[number])
@@ -978,42 +1267,52 @@ export class AttendanceController {
       dates.push(startDate);
     }
 
-    const createdItems = [];
-    for (const d of dates) {
-      const doc = await this.scheduleModel.findOneAndUpdate(
-        { tenantId: tenantObj, employeeId: String(emp._id), date: d },
-        {
-          $set: {
-            branchId: emp.branchId,
-            branchName: emp.branchName || 'Flagship',
-            employeeName: emp.fullName,
-            employeeCode: emp.employeeCode,
-            departmentName: emp.departmentName,
-            shiftId: String(shift._id),
-            shiftName: shift.name,
-            shiftCode: shift.code,
-            startTime: shift.startTime,
-            endTime: shift.endTime,
-            status,
-            notes: asCleanString(body?.notes, 200),
-          },
-        },
-        { upsert: true, new: true },
-      ).lean().exec();
-      createdItems.push(doc);
-    }
+    const createdItems = await Promise.all(
+      dates.map(d =>
+        this.scheduleModel
+          .findOneAndUpdate(
+            { tenantId: tenantObj, employeeId: String(emp._id), date: d },
+            {
+              $set: {
+                branchId: emp.branchId,
+                branchName: emp.branchName || 'Flagship',
+                employeeName: emp.fullName,
+                employeeCode: emp.employeeCode,
+                departmentName: emp.departmentName,
+                shiftId: String(shift._id),
+                shiftName: shift.name,
+                shiftCode: shift.code,
+                startTime: shift.startTime,
+                endTime: shift.endTime,
+                status,
+                notes: asCleanString(body?.notes, 200),
+              },
+            },
+            { upsert: true, returnDocument: 'after' }
+          )
+          .lean()
+          .exec()
+      )
+    );
 
     return { count: createdItems.length, items: createdItems };
   }
 
   @Patch('schedules/:id')
   @RequirePermissions('attendance:write')
-  async updateSchedule(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateSchedule(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid schedule id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const update: Record<string, unknown> = {};
     if (body.shiftId && Types.ObjectId.isValid(String(body.shiftId))) {
-      const shift = await this.shiftModel.findOne({ _id: new Types.ObjectId(String(body.shiftId)), tenantId: tenantObj }).lean().exec();
+      const shift = await this.shiftModel
+        .findOne({ _id: new Types.ObjectId(String(body.shiftId)), tenantId: tenantObj })
+        .lean()
+        .exec();
       if (shift) {
         update.shiftId = String(shift._id);
         update.shiftName = shift.name;
@@ -1028,7 +1327,11 @@ export class AttendanceController {
     }
     if (body.notes !== undefined) update.notes = asCleanString(body.notes, 200);
     return this.scheduleModel
-      .findOneAndUpdate({ _id: new Types.ObjectId(id), tenantId: tenantObj }, { $set: update }, { new: true })
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: tenantObj },
+        { $set: update },
+        { returnDocument: 'after' }
+      )
       .lean()
       .exec();
   }
@@ -1037,7 +1340,9 @@ export class AttendanceController {
   @RequirePermissions('attendance:write')
   async deleteSchedule(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid schedule id');
-    await this.scheduleModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.scheduleModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 
@@ -1047,12 +1352,27 @@ export class AttendanceController {
 
   @Get('overtime')
   @RequirePermissions('attendance:read')
-  async listOvertime(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listOvertime(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['date', 'overtimeNumber', 'employeeName', 'employeeCode', 'departmentName', 'hours', 'rateMultiplier', 'estimatedPay', 'source', 'status', 'createdAt'],
+      [
+        'date',
+        'overtimeNumber',
+        'employeeName',
+        'employeeCode',
+        'departmentName',
+        'hours',
+        'rateMultiplier',
+        'estimatedPay',
+        'source',
+        'status',
+        'createdAt',
+      ],
       'date',
-      'desc',
+      'desc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
@@ -1061,7 +1381,13 @@ export class AttendanceController {
     if (source && source !== 'All') filter.source = source;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ overtimeNumber: rx }, { employeeName: rx }, { employeeCode: rx }, { departmentName: rx }, { reason: rx }];
+      filter.$or = [
+        { overtimeNumber: rx },
+        { employeeName: rx },
+        { employeeCode: rx },
+        { departmentName: rx },
+        { reason: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.overtimeModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -1072,19 +1398,27 @@ export class AttendanceController {
 
   @Post('overtime')
   @RequirePermissions('attendance:write')
-  async createOvertime(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createOvertime(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const empId = asCleanString(body?.employeeId, 64);
-    if (!empId || !Types.ObjectId.isValid(empId)) throw new BadRequestException('Valid employeeId is required.');
-    const emp = await this.empModel.findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj }).lean().exec();
+    if (!empId || !Types.ObjectId.isValid(empId))
+      throw new BadRequestException('Valid employeeId is required.');
+    const emp = await this.empModel
+      .findOne({ _id: new Types.ObjectId(empId), tenantId: tenantObj })
+      .lean()
+      .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
 
     const hours = Math.max(0.25, Math.min(24, asPositiveNumber(body?.hours, 2)));
     const rateMultiplier = Math.max(1, Math.min(3, asPositiveNumber(body?.rateMultiplier, 1.5)));
     const hourlyBase = Number(((emp.baseMonthlySalary || 3200) / 176).toFixed(2));
-    const estimatedPay = body?.estimatedPay !== undefined
-      ? asPositiveNumber(body.estimatedPay, 0)
-      : Number((hours * hourlyBase * rateMultiplier).toFixed(2));
+    const estimatedPay =
+      body?.estimatedPay !== undefined
+        ? asPositiveNumber(body.estimatedPay, 0)
+        : Number((hours * hourlyBase * rateMultiplier).toFixed(2));
 
     const created = await this.overtimeModel.create({
       tenantId: tenantObj,
@@ -1121,7 +1455,7 @@ export class AttendanceController {
   async reviewOvertime(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { status?: 'Approved' | 'Rejected' | 'Paid'; reviewNote?: string },
+    @Body() body: { status?: 'Approved' | 'Rejected' | 'Paid'; reviewNote?: string }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid overtime id');
     const allowed = ['Approved', 'Rejected', 'Paid'] as const;
@@ -1136,10 +1470,12 @@ export class AttendanceController {
             status: nextStatus,
             approvedBy: auth.name,
             approvedAt: new Date(),
-            ...(body.reviewNote !== undefined ? { reviewNote: asCleanString(body.reviewNote, 200) } : {}),
+            ...(body.reviewNote !== undefined
+              ? { reviewNote: asCleanString(body.reviewNote, 200) }
+              : {}),
           },
         },
-        { new: true },
+        { returnDocument: 'after' }
       )
       .lean()
       .exec();
@@ -1163,23 +1499,43 @@ export class AttendanceController {
 
   @Get('devices')
   @RequirePermissions('attendance:read')
-  async listDevices(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listDevices(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['deviceCode', 'name', 'branchName', 'location', 'deviceType', 'status', 'enrolledUsersCount', 'lastSyncAt', 'createdAt'],
+      [
+        'deviceCode',
+        'name',
+        'branchName',
+        'location',
+        'deviceType',
+        'status',
+        'enrolledUsersCount',
+        'lastSyncAt',
+        'createdAt',
+      ],
       'name',
-      'asc',
+      'asc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+    if (branchId && Types.ObjectId.isValid(branchId))
+      filter.branchId = new Types.ObjectId(branchId);
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const deviceType = asCleanString(query.category, 40) || asCleanString(query.deviceType, 40);
     if (deviceType && deviceType !== 'All') filter.deviceType = deviceType;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ deviceCode: rx }, { name: rx }, { location: rx }, { branchName: rx }, { ipAddress: rx }];
+      filter.$or = [
+        { deviceCode: rx },
+        { name: rx },
+        { location: rx },
+        { branchName: rx },
+        { ipAddress: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.deviceModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -1190,24 +1546,37 @@ export class AttendanceController {
 
   @Post('devices')
   @RequirePermissions('attendance:write')
-  async createDevice(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createDevice(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const name = asCleanString(body?.name, 80);
     const deviceCode = asCleanString(body?.deviceCode, 30).toUpperCase();
-    if (!name || !deviceCode) throw new BadRequestException('Device name and device code are required.');
+    if (!name || !deviceCode)
+      throw new BadRequestException('Device name and device code are required.');
 
     let branchObj: Types.ObjectId | undefined;
     let branchName = 'Flagship';
     const bId = asCleanString(body?.branchId, 64) || auth.branchId;
     if (bId && Types.ObjectId.isValid(bId)) {
-      const br = await this.branchModel.findOne({ _id: new Types.ObjectId(bId), tenantId: tenantObj }).lean().exec();
+      const br = await this.branchModel
+        .findOne({ _id: new Types.ObjectId(bId), tenantId: tenantObj })
+        .lean()
+        .exec();
       if (br) {
         branchObj = br._id as Types.ObjectId;
         branchName = br.name;
       }
     }
 
-    const allowedTypes = ['Face ID Terminal', 'Fingerprint Scanner', 'RFID Badge Reader', 'POS Kiosk', 'Mobile Geofence'] as const;
+    const allowedTypes = [
+      'Face ID Terminal',
+      'Fingerprint Scanner',
+      'RFID Badge Reader',
+      'POS Kiosk',
+      'Mobile Geofence',
+    ] as const;
     const deviceType = allowedTypes.includes(body?.deviceType as (typeof allowedTypes)[number])
       ? (body.deviceType as (typeof allowedTypes)[number])
       : 'Face ID Terminal';
@@ -1241,18 +1610,29 @@ export class AttendanceController {
 
   @Patch('devices/:id')
   @RequirePermissions('attendance:write')
-  async updateDevice(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateDevice(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid device id');
     const update: Record<string, unknown> = {};
     if (body.name !== undefined) update.name = asCleanString(body.name, 80);
     if (body.location !== undefined) update.location = asCleanString(body.location, 80);
     if (body.ipAddress !== undefined) update.ipAddress = asCleanString(body.ipAddress, 45);
-    if (body.firmwareVersion !== undefined) update.firmwareVersion = asCleanString(body.firmwareVersion, 30);
-    if (body.enrolledUsersCount !== undefined) update.enrolledUsersCount = Math.max(0, asPositiveNumber(body.enrolledUsersCount, 0));
-    if (body.status === 'Online' || body.status === 'Offline' || body.status === 'Maintenance') update.status = body.status;
+    if (body.firmwareVersion !== undefined)
+      update.firmwareVersion = asCleanString(body.firmwareVersion, 30);
+    if (body.enrolledUsersCount !== undefined)
+      update.enrolledUsersCount = Math.max(0, asPositiveNumber(body.enrolledUsersCount, 0));
+    if (body.status === 'Online' || body.status === 'Offline' || body.status === 'Maintenance')
+      update.status = body.status;
 
     return this.deviceModel
-      .findOneAndUpdate({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }, { $set: update }, { new: true })
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: update },
+        { returnDocument: 'after' }
+      )
       .lean()
       .exec();
   }
@@ -1265,7 +1645,7 @@ export class AttendanceController {
       .findOneAndUpdate(
         { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
         { $set: { lastSyncAt: new Date(), status: 'Online' } },
-        { new: true },
+        { returnDocument: 'after' }
       )
       .lean()
       .exec();
@@ -1277,7 +1657,9 @@ export class AttendanceController {
   @RequirePermissions('attendance:write')
   async deleteDevice(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid device id');
-    await this.deviceModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.deviceModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 }

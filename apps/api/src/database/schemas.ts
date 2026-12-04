@@ -193,7 +193,7 @@ export class User extends Document {
   @Prop({ type: String, default: '' })
   phone!: string;
 
-  @Prop({ type: String, default: '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg' })
+  @Prop({ type: String, default: '/src/assets/images/avatar.jpg' })
   avatarUrl!: string;
 
   @Prop({ type: Boolean, default: true })
@@ -251,7 +251,7 @@ export class Employee extends Document {
   @Prop({ type: Date, default: () => new Date() })
   hiredAt!: Date;
 
-  @Prop({ type: String, default: '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg' })
+  @Prop({ type: String, default: '/src/assets/images/avatar.jpg' })
   avatarUrl!: string;
 
   @Prop({ type: String, default: '' })
@@ -649,7 +649,17 @@ export class TableSettings extends Document {
   @Prop({ type: [String], default: ['Ground Floor', 'Garden & Terrace', 'Rooftop & Lounge'] })
   floors!: string[];
 
-  @Prop({ type: [String], default: ['Main Dining', 'Bar Counter', 'Garden Patio', 'Private Lounge', 'Cafe Counter', 'Rooftop Deck'] })
+  @Prop({
+    type: [String],
+    default: [
+      'Main Dining',
+      'Bar Counter',
+      'Garden Patio',
+      'Private Lounge',
+      'Cafe Counter',
+      'Rooftop Deck',
+    ],
+  })
   zones!: string[];
 }
 export const TableSettingsSchema = SchemaFactory.createForClass(TableSettings);
@@ -856,7 +866,15 @@ export class PosOrder extends Document {
   lastPrintedAt?: Date;
 
   @Prop({ type: String, default: 'Completed' })
-  orderStatus!: 'Pending' | 'Confirmed' | 'Preparing' | 'Ready' | 'Served' | 'Completed' | 'Cancelled' | 'Refunded';
+  orderStatus!:
+    | 'Pending'
+    | 'Confirmed'
+    | 'Preparing'
+    | 'Ready'
+    | 'Served'
+    | 'Completed'
+    | 'Cancelled'
+    | 'Refunded';
 
   @Prop({ type: String, default: 'Paid' })
   paymentStatus!: 'Paid' | 'Pending' | 'Refunded' | 'Partial';
@@ -893,7 +911,13 @@ export class KitchenTicket extends Document {
     type: [{ name: String, qty: Number, notes: String, modifiers: [String], completed: Boolean }],
     default: [],
   })
-  items!: Array<{ name: string; qty: number; notes?: string; modifiers?: string[]; completed?: boolean }>;
+  items!: Array<{
+    name: string;
+    qty: number;
+    notes?: string;
+    modifiers?: string[];
+    completed?: boolean;
+  }>;
 
   @Prop({ type: String, default: 'Normal' })
   priority!: 'Normal' | 'Rush';
@@ -1253,7 +1277,13 @@ export class PurchaseOrder extends Document {
   approvedAt?: Date;
 
   @Prop({ type: String, default: 'Ordered' })
-  status!: 'Draft' | 'Pending Approval' | 'Ordered' | 'Partially Received' | 'Received' | 'Cancelled';
+  status!:
+    | 'Draft'
+    | 'Pending Approval'
+    | 'Ordered'
+    | 'Partially Received'
+    | 'Received'
+    | 'Cancelled';
 }
 export const PurchaseOrderSchema = SchemaFactory.createForClass(PurchaseOrder);
 
@@ -1664,7 +1694,12 @@ export class MenuDefinition extends Document {
     type: [{ title: String, categoryName: String, itemIds: [String], displayOrder: Number }],
     default: [],
   })
-  sections!: Array<{ title: string; categoryName: string; itemIds: string[]; displayOrder: number }>;
+  sections!: Array<{
+    title: string;
+    categoryName: string;
+    itemIds: string[];
+    displayOrder: number;
+  }>;
 }
 export const MenuDefinitionSchema = SchemaFactory.createForClass(MenuDefinition);
 
@@ -1689,10 +1724,18 @@ export class ModifierGroup extends Document {
   maxSelect!: number;
 
   @Prop({
-    type: [{ name: String, priceDelta: Number, isDefault: Boolean, isAvailable: Boolean, sku: String }],
+    type: [
+      { name: String, priceDelta: Number, isDefault: Boolean, isAvailable: Boolean, sku: String },
+    ],
     default: [],
   })
-  options!: Array<{ name: string; priceDelta: number; isDefault: boolean; isAvailable: boolean; sku?: string }>;
+  options!: Array<{
+    name: string;
+    priceDelta: number;
+    isDefault: boolean;
+    isAvailable: boolean;
+    sku?: string;
+  }>;
 
   @Prop({ type: Boolean, default: true })
   isActive!: boolean;
@@ -1885,7 +1928,13 @@ export class Warehouse extends Document {
   name!: string;
 
   @Prop({ type: String, default: 'Dry Store' })
-  warehouseType!: 'Cold Storage' | 'Dry Store' | 'Freezer' | 'Bar Cellar' | 'Commissary' | 'Branch Store';
+  warehouseType!:
+    | 'Cold Storage'
+    | 'Dry Store'
+    | 'Freezer'
+    | 'Bar Cellar'
+    | 'Commissary'
+    | 'Branch Store';
 
   @Prop({ type: String, default: 'Ambient (18°C)' })
   temperatureRange!: string;
@@ -2135,10 +2184,26 @@ export class StockIssue extends Document {
   issuedToPerson!: string;
 
   @Prop({
-    type: [{ inventoryItemId: String, itemName: String, sku: String, qty: Number, unit: String, unitCost: Number }],
+    type: [
+      {
+        inventoryItemId: String,
+        itemName: String,
+        sku: String,
+        qty: Number,
+        unit: String,
+        unitCost: Number,
+      },
+    ],
     default: [],
   })
-  items!: Array<{ inventoryItemId: string; itemName: string; sku: string; qty: number; unit: string; unitCost: number }>;
+  items!: Array<{
+    inventoryItemId: string;
+    itemName: string;
+    sku: string;
+    qty: number;
+    unit: string;
+    unitCost: number;
+  }>;
 
   @Prop({ type: Number, default: 0 })
   totalValue!: number;
@@ -2297,7 +2362,13 @@ export class StockTransfer extends Document {
     type: [{ inventoryItemId: String, itemName: String, sku: String, qty: Number, unit: String }],
     default: [],
   })
-  items!: Array<{ inventoryItemId: string; itemName: string; sku: string; qty: number; unit: string }>;
+  items!: Array<{
+    inventoryItemId: string;
+    itemName: string;
+    sku: string;
+    qty: number;
+    unit: string;
+  }>;
 
   @Prop({ type: String, default: '' })
   requestedBy!: string;
@@ -2389,7 +2460,12 @@ export class RetailLayoutZone extends Document {
   zoneCode!: string;
 
   @Prop({ type: String, default: 'Wall Bay' })
-  zoneType!: 'Wall Bay' | 'Island Gondola' | 'Checkout Counter' | 'Chiller Display' | 'Service Desk';
+  zoneType!:
+    | 'Wall Bay'
+    | 'Island Gondola'
+    | 'Checkout Counter'
+    | 'Chiller Display'
+    | 'Service Desk';
 
   @Prop({ type: String, default: 'Aisle 1' })
   aisle!: string;
@@ -2475,10 +2551,26 @@ export class RetailReturn extends Document {
   customerName!: string;
 
   @Prop({
-    type: [{ menuItemId: String, itemName: String, sku: String, serialNumber: String, qty: Number, unitPrice: Number }],
+    type: [
+      {
+        menuItemId: String,
+        itemName: String,
+        sku: String,
+        serialNumber: String,
+        qty: Number,
+        unitPrice: Number,
+      },
+    ],
     default: [],
   })
-  items!: Array<{ menuItemId: string; itemName: string; sku: string; serialNumber?: string; qty: number; unitPrice: number }>;
+  items!: Array<{
+    menuItemId: string;
+    itemName: string;
+    sku: string;
+    serialNumber?: string;
+    qty: number;
+    unitPrice: number;
+  }>;
 
   @Prop({ type: String, default: 'Customer Return' })
   returnReason!: string;
@@ -2524,7 +2616,13 @@ export class RetailServiceTicket extends Document {
   serialNumber!: string;
 
   @Prop({ type: String, default: 'Calibration & Setup' })
-  serviceType!: 'Calibration & Setup' | 'Repair' | 'Gift Wrapping' | 'Custom Grinding' | 'Engraving' | 'Warranty Inspection';
+  serviceType!:
+    | 'Calibration & Setup'
+    | 'Repair'
+    | 'Gift Wrapping'
+    | 'Custom Grinding'
+    | 'Engraving'
+    | 'Warranty Inspection';
 
   @Prop({ type: Number, default: 0 })
   fee!: number;
@@ -2615,7 +2713,10 @@ export class RetailSetting extends Document {
   @Prop({ type: String, default: 'EAN-13' })
   barcodeFormat!: 'EAN-13' | 'UPC-A' | 'CODE-128' | 'QR';
 
-  @Prop({ type: String, default: 'Thank you for shopping with us. Keep receipt for warranty & returns.' })
+  @Prop({
+    type: String,
+    default: 'Thank you for shopping with us. Keep receipt for warranty & returns.',
+  })
   receiptFooterNote!: string;
 
   @Prop({ type: Boolean, default: false })
@@ -2667,10 +2768,26 @@ export class ProductionRecipe extends Document {
   overheadCostPerBatch!: number;
 
   @Prop({
-    type: [{ inventoryItemId: String, itemName: String, sku: String, qty: Number, unit: String, unitCost: Number }],
+    type: [
+      {
+        inventoryItemId: String,
+        itemName: String,
+        sku: String,
+        qty: Number,
+        unit: String,
+        unitCost: Number,
+      },
+    ],
     default: [],
   })
-  ingredients!: Array<{ inventoryItemId: string; itemName: string; sku: string; qty: number; unit: string; unitCost: number }>;
+  ingredients!: Array<{
+    inventoryItemId: string;
+    itemName: string;
+    sku: string;
+    qty: number;
+    unit: string;
+    unitCost: number;
+  }>;
 
   @Prop({ type: String, default: '' })
   instructions!: string;
@@ -2707,10 +2824,26 @@ export class ProductionPlan extends Document {
   assignedLead!: string;
 
   @Prop({
-    type: [{ recipeId: String, recipeCode: String, productName: String, targetBatches: Number, targetQty: Number, unit: String }],
+    type: [
+      {
+        recipeId: String,
+        recipeCode: String,
+        productName: String,
+        targetBatches: Number,
+        targetQty: Number,
+        unit: String,
+      },
+    ],
     default: [],
   })
-  items!: Array<{ recipeId: string; recipeCode: string; productName: string; targetBatches: number; targetQty: number; unit: string }>;
+  items!: Array<{
+    recipeId: string;
+    recipeCode: string;
+    productName: string;
+    targetBatches: number;
+    targetQty: number;
+    unit: string;
+  }>;
 
   @Prop({ type: String, default: 'Normal' })
   priority!: 'Normal' | 'High';
@@ -3091,7 +3224,13 @@ export class HrBenefit extends Document {
   code!: string;
 
   @Prop({ type: String, default: 'Health & Medical' })
-  category!: 'Health & Medical' | 'Retirement & PF' | 'Meal & Hospitality' | 'Wellness' | 'Transport & Housing' | 'Insurance';
+  category!:
+    | 'Health & Medical'
+    | 'Retirement & PF'
+    | 'Meal & Hospitality'
+    | 'Wellness'
+    | 'Transport & Housing'
+    | 'Insurance';
 
   @Prop({ type: String, default: '' })
   provider!: string;
@@ -3140,7 +3279,12 @@ export class HrGoal extends Document {
   title!: string;
 
   @Prop({ type: String, default: 'Service Quality' })
-  category!: 'Revenue & Upsell' | 'Service Quality' | 'Culinary & Kitchen' | 'Cost & Waste' | 'Leadership';
+  category!:
+    | 'Revenue & Upsell'
+    | 'Service Quality'
+    | 'Culinary & Kitchen'
+    | 'Cost & Waste'
+    | 'Leadership';
 
   @Prop({ type: String, default: '' })
   metricTarget!: string;
@@ -3235,7 +3379,13 @@ export class HrPolicy extends Document {
   policyCode!: string;
 
   @Prop({ type: String, default: 'Code of Conduct' })
-  category!: 'Code of Conduct' | 'Food Safety & Hygiene' | 'Attendance & Leave' | 'Compensation & Tips' | 'Data Privacy' | 'Uniform & Grooming';
+  category!:
+    | 'Code of Conduct'
+    | 'Food Safety & Hygiene'
+    | 'Attendance & Leave'
+    | 'Compensation & Tips'
+    | 'Data Privacy'
+    | 'Uniform & Grooming';
 
   @Prop({ type: String, default: '1.0' })
   version!: string;
@@ -3377,7 +3527,12 @@ export class AttendanceDevice extends Document {
   location!: string;
 
   @Prop({ type: String, default: 'Face ID Terminal' })
-  deviceType!: 'Face ID Terminal' | 'Fingerprint Scanner' | 'RFID Badge Reader' | 'POS Kiosk' | 'Mobile Geofence';
+  deviceType!:
+    | 'Face ID Terminal'
+    | 'Fingerprint Scanner'
+    | 'RFID Badge Reader'
+    | 'POS Kiosk'
+    | 'Mobile Geofence';
 
   @Prop({ type: String, default: '192.168.10.20' })
   ipAddress!: string;
@@ -3551,7 +3706,12 @@ export class AttendanceCorrection extends Document {
   date!: string;
 
   @Prop({ type: String, default: 'Time Adjustment' })
-  correctionType!: 'Missed Clock-In' | 'Missed Clock-Out' | 'Time Adjustment' | 'Break Correction' | 'Shift Override';
+  correctionType!:
+    | 'Missed Clock-In'
+    | 'Missed Clock-Out'
+    | 'Time Adjustment'
+    | 'Break Correction'
+    | 'Shift Override';
 
   @Prop({ type: String, default: '' })
   originalClockIn!: string;
@@ -3901,7 +4061,14 @@ export class SupplierInvoice extends Document {
   matchStatus!: 'Matched' | 'Variance' | 'Unmatched';
 
   @Prop({ type: String, default: 'Pending Approval' })
-  status!: 'Draft' | 'Pending Approval' | 'Approved' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Disputed';
+  status!:
+    | 'Draft'
+    | 'Pending Approval'
+    | 'Approved'
+    | 'Partially Paid'
+    | 'Paid'
+    | 'Overdue'
+    | 'Disputed';
 
   @Prop({ type: String, default: '' })
   paymentMethod!: string;
@@ -3987,7 +4154,3 @@ export class PurchaseReturn extends Document {
   notes!: string;
 }
 export const PurchaseReturnSchema = SchemaFactory.createForClass(PurchaseReturn);
-
-
-
-

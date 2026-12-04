@@ -24,7 +24,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import multer from 'multer';
-import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
+import {
+  AuthGuard,
+  type AuthenticatedContext,
+  CurrentUser,
+  RequirePermissions,
+} from '../../common/auth.guard.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -60,12 +65,18 @@ const diskStorage = multer.diskStorage({
     cb(null, UPLOAD_ROOT);
   },
   filename: (_req, file, cb) => {
-    const ext = path.extname(file.originalname).replace(/[^a-zA-Z0-9.]/g, '').slice(0, 12);
+    const ext = path
+      .extname(file.originalname)
+      .replace(/[^a-zA-Z0-9.]/g, '')
+      .slice(0, 12);
     cb(null, `${crypto.randomUUID()}${ext}`);
   },
 });
 
-function computeBatchStatus(expiryDateStr: string, remainingQty: number): 'Active' | 'Expiring Soon' | 'Expired' | 'Depleted' {
+function computeBatchStatus(
+  expiryDateStr: string,
+  remainingQty: number
+): 'Active' | 'Expiring Soon' | 'Expired' | 'Depleted' {
   if (remainingQty <= 0) return 'Depleted';
   const expMs = Date.parse(expiryDateStr);
   if (Number.isNaN(expMs)) return 'Active';
@@ -82,18 +93,21 @@ export class SupplyController {
     @Inject(getModelToken(InventoryItem.name)) private readonly invModel: Model<InventoryItem>,
     @Inject(getModelToken(Warehouse.name)) private readonly warehouseModel: Model<Warehouse>,
     @Inject(getModelToken(InventoryBatch.name)) private readonly batchModel: Model<InventoryBatch>,
-    @Inject(getModelToken(InventoryLedgerEntry.name)) private readonly ledgerModel: Model<InventoryLedgerEntry>,
+    @Inject(getModelToken(InventoryLedgerEntry.name))
+    private readonly ledgerModel: Model<InventoryLedgerEntry>,
     @Inject(getModelToken(StockAdjustment.name)) private readonly adjModel: Model<StockAdjustment>,
     @Inject(getModelToken(StockCount.name)) private readonly countModel: Model<StockCount>,
     @Inject(getModelToken(StockIssue.name)) private readonly issueModel: Model<StockIssue>,
     @Inject(getModelToken(StockReceipt.name)) private readonly receiptModel: Model<StockReceipt>,
-    @Inject(getModelToken(StockReservation.name)) private readonly reservationModel: Model<StockReservation>,
+    @Inject(getModelToken(StockReservation.name))
+    private readonly reservationModel: Model<StockReservation>,
     @Inject(getModelToken(StockTransfer.name)) private readonly transferModel: Model<StockTransfer>,
     @Inject(getModelToken(Supplier.name)) private readonly supplierModel: Model<Supplier>,
     @Inject(getModelToken(PurchaseOrder.name)) private readonly poModel: Model<PurchaseOrder>,
     @Inject(getModelToken(StoredFile.name)) private readonly fileModel: Model<StoredFile>,
-    @Inject(getModelToken(FinancialAccount.name)) private readonly accountModel: Model<FinancialAccount>,
-    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+    @Inject(getModelToken(FinancialAccount.name))
+    private readonly accountModel: Model<FinancialAccount>,
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
   private async appendLedger(params: {
@@ -146,29 +160,50 @@ export class SupplyController {
 
   @Get('inventory/dashboard')
   @RequirePermissions('inventory:read')
-  async getInventoryDashboard(@CurrentUser() auth: AuthenticatedContext, @Query('branchId') branchId?: string) {
+  async getInventoryDashboard(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query('branchId') branchId?: string
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const branchMatch = branchId && Types.ObjectId.isValid(branchId) ? { branchId: new Types.ObjectId(branchId) } : {};
+    const branchMatch =
+      branchId && Types.ObjectId.isValid(branchId)
+        ? { branchId: new Types.ObjectId(branchId) }
+        : {};
 
     const [items, warehouses, batches, ledger, reservations, transfers] = await Promise.all([
-      this.invModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
+      this.invModel
+        .find({ tenantId: tenantObj, ...branchMatch })
+        .lean()
+        .exec(),
       this.warehouseModel.find({ tenantId: tenantObj }).lean().exec(),
       this.batchModel.find({ tenantId: tenantObj }).lean().exec(),
-      this.ledgerModel.find({ tenantId: tenantObj }).sort({ createdAt: -1 }).limit(10).lean().exec(),
+      this.ledgerModel
+        .find({ tenantId: tenantObj })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean()
+        .exec(),
       this.reservationModel.find({ tenantId: tenantObj, status: 'Active' }).lean().exec(),
-      this.transferModel.find({ tenantId: tenantObj, status: { $in: ['Requested', 'In Transit'] } }).lean().exec(),
+      this.transferModel
+        .find({ tenantId: tenantObj, status: { $in: ['Requested', 'In Transit'] } })
+        .lean()
+        .exec(),
     ]);
 
-    const totalValuation = Number(items.reduce((s, i) => s + i.currentStock * i.unitCost, 0).toFixed(2));
-    const lowStockItems = items.filter((i) => i.currentStock <= i.reorderLevel || i.status === 'Low Stock');
+    const totalValuation = Number(
+      items.reduce((s, i) => s + i.currentStock * i.unitCost, 0).toFixed(2)
+    );
+    const lowStockItems = items.filter(
+      i => i.currentStock <= i.reorderLevel || i.status === 'Low Stock'
+    );
     const reservedUnits = Number(reservations.reduce((s, r) => s + r.reservedQty, 0).toFixed(2));
 
-    const enrichedBatches = batches.map((b) => ({
+    const enrichedBatches = batches.map(b => ({
       ...b,
       computedStatus: computeBatchStatus(b.expiryDate, b.remainingQty),
     }));
-    const expiringSoonBatches = enrichedBatches.filter((b) => b.computedStatus === 'Expiring Soon');
-    const expiredBatches = enrichedBatches.filter((b) => b.computedStatus === 'Expired');
+    const expiringSoonBatches = enrichedBatches.filter(b => b.computedStatus === 'Expiring Soon');
+    const expiredBatches = enrichedBatches.filter(b => b.computedStatus === 'Expired');
 
     const catMap = new Map<string, { category: string; skuCount: number; valuation: number }>();
     for (const i of items) {
@@ -178,8 +213,10 @@ export class SupplyController {
       catMap.set(i.category, entry);
     }
 
-    const warehouseSummary = warehouses.map((wh) => {
-      const whItems = items.filter((i) => String(i.warehouseId) === String(wh._id) || i.warehouseName === wh.name);
+    const warehouseSummary = warehouses.map(wh => {
+      const whItems = items.filter(
+        i => String(i.warehouseId) === String(wh._id) || i.warehouseName === wh.name
+      );
       const val = Number(whItems.reduce((s, i) => s + i.currentStock * i.unitCost, 0).toFixed(2));
       const units = Number(whItems.reduce((s, i) => s + i.currentStock, 0).toFixed(2));
       return {
@@ -220,23 +257,43 @@ export class SupplyController {
 
   @Get('inventory')
   @RequirePermissions('inventory:read')
-  async listInventory(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['name', 'sku', 'category', 'currentStock', 'reorderLevel', 'unitCost', 'unit', 'supplierName', 'status', 'warehouseName', 'createdAt'],
-    );
+  async listInventory(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'name',
+      'sku',
+      'category',
+      'currentStock',
+      'reorderLevel',
+      'unitCost',
+      'unit',
+      'supplierName',
+      'status',
+      'warehouseName',
+      'createdAt',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId)) filter.branchId = new Types.ObjectId(branchId);
+    if (branchId && Types.ObjectId.isValid(branchId))
+      filter.branchId = new Types.ObjectId(branchId);
     const warehouseId = asCleanString(query.warehouseId, 64);
-    if (warehouseId && Types.ObjectId.isValid(warehouseId)) filter.warehouseId = new Types.ObjectId(warehouseId);
+    if (warehouseId && Types.ObjectId.isValid(warehouseId))
+      filter.warehouseId = new Types.ObjectId(warehouseId);
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const category = asCleanString(query.category, 60);
     if (category && category !== 'All') filter.category = category;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ name: rx }, { sku: rx }, { supplierName: rx }, { category: rx }, { warehouseName: rx }];
+      filter.$or = [
+        { name: rx },
+        { sku: rx },
+        { supplierName: rx },
+        { category: rx },
+        { warehouseName: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.invModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -247,7 +304,10 @@ export class SupplyController {
 
   @Post('inventory')
   @RequirePermissions('inventory:write')
-  async createInventoryItem(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createInventoryItem(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 100);
     if (!name) throw new BadRequestException('Ingredient/item name is required.');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
@@ -257,17 +317,28 @@ export class SupplyController {
 
     let warehouseDoc = null;
     if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
-      warehouseDoc = await this.warehouseModel.findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId: tenantObj }).lean().exec();
+      warehouseDoc = await this.warehouseModel
+        .findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId: tenantObj })
+        .lean()
+        .exec();
     }
     if (!warehouseDoc) {
-      warehouseDoc = await this.warehouseModel.findOne({ tenantId: tenantObj }).sort({ isDefault: -1 }).lean().exec();
+      warehouseDoc = await this.warehouseModel
+        .findOne({ tenantId: tenantObj })
+        .sort({ isDefault: -1 })
+        .lean()
+        .exec();
     }
 
     const created = await this.invModel.create({
       tenantId: tenantObj,
-      branchId: body.branchId && Types.ObjectId.isValid(String(body.branchId)) ? new Types.ObjectId(String(body.branchId)) : undefined,
+      branchId:
+        body.branchId && Types.ObjectId.isValid(String(body.branchId))
+          ? new Types.ObjectId(String(body.branchId))
+          : undefined,
       warehouseId: warehouseDoc?._id,
-      warehouseName: warehouseDoc?.name || asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler',
+      warehouseName:
+        warehouseDoc?.name || asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler',
       name,
       sku: asCleanString(body?.sku, 40) || `INV-${Date.now().toString().slice(-5)}`,
       category: asCleanString(body?.category, 60) || 'Produce',
@@ -304,28 +375,40 @@ export class SupplyController {
 
   @Patch('inventory/:id')
   @RequirePermissions('inventory:write')
-  async updateInventoryItem(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateInventoryItem(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid inventory id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const update: Record<string, unknown> = {};
     if (body.name !== undefined) update.name = asCleanString(body.name, 100);
     if (body.category !== undefined) update.category = asCleanString(body.category, 60);
     if (body.unit !== undefined) update.unit = asCleanString(body.unit, 20);
-    if (body.reorderLevel !== undefined) update.reorderLevel = asPositiveNumber(body.reorderLevel, 10);
+    if (body.reorderLevel !== undefined)
+      update.reorderLevel = asPositiveNumber(body.reorderLevel, 10);
     if (body.unitCost !== undefined) update.unitCost = asPositiveNumber(body.unitCost, 1);
-    if (body.supplierName !== undefined) update.supplierName = asCleanString(body.supplierName, 100);
+    if (body.supplierName !== undefined)
+      update.supplierName = asCleanString(body.supplierName, 100);
     if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
-      const wh = await this.warehouseModel.findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId: tenantObj }).lean().exec();
+      const wh = await this.warehouseModel
+        .findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId: tenantObj })
+        .lean()
+        .exec();
       if (wh) {
         update.warehouseId = wh._id;
         update.warehouseName = wh.name;
       }
     }
-    return this.invModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: tenantObj },
-      { $set: update },
-      { new: true },
-    ).lean().exec();
+    return this.invModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: tenantObj },
+        { $set: update },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Patch('inventory/:id/adjust')
@@ -333,11 +416,13 @@ export class SupplyController {
   async adjustStock(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { delta?: number; reason?: string },
+    @Body() body: { delta?: number; reason?: string }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid inventory id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const item = await this.invModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    const item = await this.invModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .exec();
     if (!item) throw new NotFoundException('Inventory item not found');
 
     const delta = Number(body?.delta) || 0;
@@ -391,12 +476,24 @@ export class SupplyController {
 
   @Get('warehouses')
   @RequirePermissions('inventory:read')
-  async listWarehouses(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listWarehouses(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['name', 'code', 'warehouseType', 'managerName', 'capacityUnits', 'isDefault', 'isActive', 'createdAt'],
+      [
+        'name',
+        'code',
+        'warehouseType',
+        'managerName',
+        'capacityUnits',
+        'isDefault',
+        'isActive',
+        'createdAt',
+      ],
       'name',
-      'asc',
+      'asc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
@@ -406,7 +503,13 @@ export class SupplyController {
     if (category && category !== 'All') filter.warehouseType = category;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ name: rx }, { code: rx }, { warehouseType: rx }, { managerName: rx }, { temperatureRange: rx }];
+      filter.$or = [
+        { name: rx },
+        { code: rx },
+        { warehouseType: rx },
+        { managerName: rx },
+        { temperatureRange: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.warehouseModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -417,16 +520,31 @@ export class SupplyController {
 
   @Post('warehouses')
   @RequirePermissions('inventory:write')
-  async createWarehouse(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createWarehouse(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 100);
     if (!name) throw new BadRequestException('Warehouse name is required.');
-    const allowedTypes = ['Cold Storage', 'Dry Store', 'Freezer', 'Bar Cellar', 'Commissary', 'Branch Store'] as const;
-    const warehouseType = allowedTypes.includes(body?.warehouseType as (typeof allowedTypes)[number])
+    const allowedTypes = [
+      'Cold Storage',
+      'Dry Store',
+      'Freezer',
+      'Bar Cellar',
+      'Commissary',
+      'Branch Store',
+    ] as const;
+    const warehouseType = allowedTypes.includes(
+      body?.warehouseType as (typeof allowedTypes)[number]
+    )
       ? (body.warehouseType as (typeof allowedTypes)[number])
       : 'Dry Store';
     return this.warehouseModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId: body?.branchId && Types.ObjectId.isValid(String(body.branchId)) ? new Types.ObjectId(String(body.branchId)) : undefined,
+      branchId:
+        body?.branchId && Types.ObjectId.isValid(String(body.branchId))
+          ? new Types.ObjectId(String(body.branchId))
+          : undefined,
       branchName: asCleanString(body?.branchName, 100),
       code: asCleanString(body?.code, 20) || `WH-${Date.now().toString().slice(-4)}`,
       name,
@@ -441,26 +559,37 @@ export class SupplyController {
 
   @Patch('warehouses/:id')
   @RequirePermissions('inventory:write')
-  async updateWarehouse(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateWarehouse(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid warehouse id');
     const update: Record<string, unknown> = {};
     if (body.name !== undefined) update.name = asCleanString(body.name, 100);
-    if (body.temperatureRange !== undefined) update.temperatureRange = asCleanString(body.temperatureRange, 40);
+    if (body.temperatureRange !== undefined)
+      update.temperatureRange = asCleanString(body.temperatureRange, 40);
     if (body.managerName !== undefined) update.managerName = asCleanString(body.managerName, 80);
-    if (body.capacityUnits !== undefined) update.capacityUnits = asPositiveNumber(body.capacityUnits, 5000);
+    if (body.capacityUnits !== undefined)
+      update.capacityUnits = asPositiveNumber(body.capacityUnits, 5000);
     if (body.isActive !== undefined) update.isActive = Boolean(body.isActive);
-    return this.warehouseModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: update },
-      { new: true },
-    ).lean().exec();
+    return this.warehouseModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: update },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Delete('warehouses/:id')
   @RequirePermissions('inventory:write')
   async deleteWarehouse(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid warehouse id');
-    await this.warehouseModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.warehouseModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 
@@ -470,27 +599,50 @@ export class SupplyController {
 
   @Get('batches')
   @RequirePermissions('inventory:read')
-  async listBatches(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listBatches(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const { page, limit, skip, search } = parsePaginationAndSort(
       query,
-      ['expiryDate', 'batchNumber', 'itemName', 'sku', 'warehouseName', 'quantity', 'remainingQty', 'status', 'daysRemaining', 'createdAt'],
+      [
+        'expiryDate',
+        'batchNumber',
+        'itemName',
+        'sku',
+        'warehouseName',
+        'quantity',
+        'remainingQty',
+        'status',
+        'daysRemaining',
+        'createdAt',
+      ],
       'expiryDate',
-      'asc',
+      'asc'
     );
     const statusFilter = asCleanString(query.status, 30);
     const filter: Record<string, unknown> = { tenantId: tenantObj };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ batchNumber: rx }, { itemName: rx }, { sku: rx }, { supplierName: rx }, { warehouseName: rx }];
+      filter.$or = [
+        { batchNumber: rx },
+        { itemName: rx },
+        { sku: rx },
+        { supplierName: rx },
+        { warehouseName: rx },
+      ];
     }
     const raw = await this.batchModel.find(filter).sort({ expiryDate: 1 }).lean().exec();
-    const enriched = raw.map((b) => ({
+    const enriched = raw.map(b => ({
       ...b,
       status: computeBatchStatus(b.expiryDate, b.remainingQty),
       daysRemaining: Math.ceil((Date.parse(b.expiryDate) - Date.now()) / 86400000),
     }));
-    const filtered = statusFilter && statusFilter !== 'All' ? enriched.filter((b) => b.status === statusFilter) : enriched;
+    const filtered =
+      statusFilter && statusFilter !== 'All'
+        ? enriched.filter(b => b.status === statusFilter)
+        : enriched;
 
     const sortBy = asCleanString(query.sortBy, 40) || 'expiryDate';
     const sortDir = query.sortOrder === 'desc' ? -1 : 1;
@@ -498,7 +650,14 @@ export class SupplyController {
       if (sortBy === 'remainingQty' || sortBy === 'quantity' || sortBy === 'daysRemaining') {
         return ((Number(a[sortBy]) || 0) - (Number(b[sortBy]) || 0)) * sortDir;
       }
-      if (sortBy === 'batchNumber' || sortBy === 'itemName' || sortBy === 'sku' || sortBy === 'warehouseName' || sortBy === 'status' || sortBy === 'expiryDate') {
+      if (
+        sortBy === 'batchNumber' ||
+        sortBy === 'itemName' ||
+        sortBy === 'sku' ||
+        sortBy === 'warehouseName' ||
+        sortBy === 'status' ||
+        sortBy === 'expiryDate'
+      ) {
         return String(a[sortBy] ?? '').localeCompare(String(b[sortBy] ?? '')) * sortDir;
       }
       const ad = new Date(String((a as { createdAt?: unknown }).createdAt ?? 0)).getTime();
@@ -513,18 +672,25 @@ export class SupplyController {
 
   @Post('batches')
   @RequirePermissions('inventory:write')
-  async createBatch(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createBatch(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const invId = asCleanString(body?.inventoryItemId, 64);
     const invItem = Types.ObjectId.isValid(invId)
-      ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj }).lean().exec()
+      ? await this.invModel
+          .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj })
+          .lean()
+          .exec()
       : null;
     if (!invItem) throw new BadRequestException('Select a valid inventory item.');
 
     const qty = Math.max(0.1, asPositiveNumber(body?.quantity, 10));
     const expiryDate = asCleanString(body?.expiryDate, 20);
     if (!expiryDate) throw new BadRequestException('Expiry date is required.');
-    const batchNumber = asCleanString(body?.batchNumber, 40) || `LOT-${Date.now().toString().slice(-6)}`;
+    const batchNumber =
+      asCleanString(body?.batchNumber, 40) || `LOT-${Date.now().toString().slice(-6)}`;
 
     let warehouseName = invItem.warehouseName;
     let warehouseId = invItem.warehouseId;
@@ -548,7 +714,8 @@ export class SupplyController {
       remainingQty: qty,
       unit: invItem.unit,
       unitCost: invItem.unitCost,
-      manufacturedDate: asCleanString(body?.manufacturedDate, 20) || new Date().toISOString().slice(0, 10),
+      manufacturedDate:
+        asCleanString(body?.manufacturedDate, 20) || new Date().toISOString().slice(0, 10),
       expiryDate,
       supplierName: asCleanString(body?.supplierName, 100) || invItem.supplierName,
       status: computeBatchStatus(expiryDate, qty),
@@ -560,7 +727,9 @@ export class SupplyController {
   async writeOffBatch(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid batch id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const batch = await this.batchModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    const batch = await this.batchModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .exec();
     if (!batch) throw new NotFoundException('Batch not found');
     const wasteQty = batch.remainingQty;
     if (wasteQty <= 0) return batch;
@@ -570,7 +739,9 @@ export class SupplyController {
     await batch.save();
 
     if (Types.ObjectId.isValid(batch.inventoryItemId)) {
-      const inv = await this.invModel.findOne({ _id: new Types.ObjectId(batch.inventoryItemId), tenantId: tenantObj }).exec();
+      const inv = await this.invModel
+        .findOne({ _id: new Types.ObjectId(batch.inventoryItemId), tenantId: tenantObj })
+        .exec();
       if (inv) {
         inv.currentStock = Math.max(0, Number((inv.currentStock - wasteQty).toFixed(2)));
         inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
@@ -613,17 +784,34 @@ export class SupplyController {
 
   @Get('ledger')
   @RequirePermissions('inventory:read')
-  async listLedger(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'itemName', 'sku', 'warehouseName', 'movementType', 'referenceNo', 'qtyChange', 'balanceAfter', 'totalValue', 'performedBy'],
-    );
+  async listLedger(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'itemName',
+      'sku',
+      'warehouseName',
+      'movementType',
+      'referenceNo',
+      'qtyChange',
+      'balanceAfter',
+      'totalValue',
+      'performedBy',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const movementType = asCleanString(query.status, 40);
     if (movementType && movementType !== 'All') filter.movementType = movementType;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ itemName: rx }, { sku: rx }, { referenceNo: rx }, { warehouseName: rx }, { reason: rx }];
+      filter.$or = [
+        { itemName: rx },
+        { sku: rx },
+        { referenceNo: rx },
+        { warehouseName: rx },
+        { reason: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.ledgerModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -638,11 +826,20 @@ export class SupplyController {
 
   @Get('adjustments')
   @RequirePermissions('inventory:read')
-  async listAdjustments(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'adjustmentNumber', 'itemName', 'sku', 'adjustmentType', 'qtyChange', 'approvedBy', 'status'],
-    );
+  async listAdjustments(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'adjustmentNumber',
+      'itemName',
+      'sku',
+      'adjustmentType',
+      'qtyChange',
+      'approvedBy',
+      'status',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const adjType = asCleanString(query.status, 30);
     if (adjType && adjType !== 'All') filter.adjustmentType = adjType;
@@ -659,7 +856,10 @@ export class SupplyController {
 
   @Post('adjustments')
   @RequirePermissions('inventory:write')
-  async createAdjustment(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createAdjustment(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const invId = asCleanString(body?.inventoryItemId, 64);
     const inv = Types.ObjectId.isValid(invId)
@@ -723,11 +923,20 @@ export class SupplyController {
 
   @Get('counts')
   @RequirePermissions('inventory:read')
-  async listCounts(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'countNumber', 'warehouseName', 'countDate', 'countType', 'totalVarianceValue', 'countedBy', 'status'],
-    );
+  async listCounts(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'countNumber',
+      'warehouseName',
+      'countDate',
+      'countType',
+      'totalVarianceValue',
+      'countedBy',
+      'status',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -744,10 +953,14 @@ export class SupplyController {
 
   @Post('counts')
   @RequirePermissions('inventory:write')
-  async createCount(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createCount(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const rawItems = Array.isArray(body?.items) ? body.items : [];
-    if (rawItems.length === 0) throw new BadRequestException('Count must include at least one item.');
+    if (rawItems.length === 0)
+      throw new BadRequestException('Count must include at least one item.');
 
     let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
     let warehouseId: Types.ObjectId | undefined;
@@ -764,7 +977,9 @@ export class SupplyController {
     for (const raw of rawItems) {
       const r = raw as Record<string, unknown>;
       const invId = asCleanString(r.inventoryItemId, 64);
-      const inv = Types.ObjectId.isValid(invId) ? await this.invModel.findById(invId).lean().exec() : null;
+      const inv = Types.ObjectId.isValid(invId)
+        ? await this.invModel.findById(invId).lean().exec()
+        : null;
       const systemQty = inv ? inv.currentStock : asPositiveNumber(r.systemQty, 0);
       const countedQty = asPositiveNumber(r.countedQty, systemQty);
       const variance = Number((countedQty - systemQty).toFixed(2));
@@ -782,7 +997,10 @@ export class SupplyController {
       });
     }
 
-    const countType = body?.countType === 'Full Physical' || body?.countType === 'Spot Check' ? body.countType : 'Cycle Count';
+    const countType =
+      body?.countType === 'Full Physical' || body?.countType === 'Spot Check'
+        ? body.countType
+        : 'Cycle Count';
     const postImmediately = body?.status === 'Posted';
     const countNumber = `CNT-2026-${Math.floor(100 + Math.random() * 899)}`;
 
@@ -811,7 +1029,9 @@ export class SupplyController {
   async postCount(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid count id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const doc = await this.countModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    const doc = await this.countModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .exec();
     if (!doc) throw new NotFoundException('Stock count not found');
     if (doc.status === 'Posted') return doc;
     doc.status = 'Posted';
@@ -820,10 +1040,16 @@ export class SupplyController {
     return doc;
   }
 
-  private async applyStockCountVariances(tenantObj: Types.ObjectId, doc: StockCount, actorName: string) {
+  private async applyStockCountVariances(
+    tenantObj: Types.ObjectId,
+    doc: StockCount,
+    actorName: string
+  ) {
     for (const line of doc.items) {
       if (!Types.ObjectId.isValid(line.inventoryItemId)) continue;
-      const inv = await this.invModel.findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: tenantObj }).exec();
+      const inv = await this.invModel
+        .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: tenantObj })
+        .exec();
       if (!inv) continue;
       const variance = Number((line.countedQty - inv.currentStock).toFixed(2));
       inv.currentStock = Math.max(0, line.countedQty);
@@ -858,11 +1084,19 @@ export class SupplyController {
 
   @Get('issues')
   @RequirePermissions('inventory:read')
-  async listIssues(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'issueNumber', 'issuedToDepartment', 'issuedToPerson', 'warehouseName', 'totalValue', 'status'],
-    );
+  async listIssues(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'issueNumber',
+      'issuedToDepartment',
+      'issuedToPerson',
+      'warehouseName',
+      'totalValue',
+      'status',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
@@ -877,7 +1111,10 @@ export class SupplyController {
 
   @Post('issues')
   @RequirePermissions('inventory:write')
-  async createIssue(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createIssue(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const dept = asCleanString(body?.issuedToDepartment, 80);
     if (!dept) throw new BadRequestException('Receiving department is required.');
@@ -895,7 +1132,9 @@ export class SupplyController {
       const invId = asCleanString(r.inventoryItemId, 64);
       const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
       const inv = Types.ObjectId.isValid(invId)
-        ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj }).exec()
+        ? await this.invModel
+            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj })
+            .exec()
         : null;
       if (!inv) continue;
 
@@ -953,11 +1192,21 @@ export class SupplyController {
 
   @Get('receipts')
   @RequirePermissions('inventory:read')
-  async listReceipts(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'receiptNumber', 'poNumber', 'supplierName', 'warehouseName', 'receivedDate', 'totalValue', 'receivedBy', 'status'],
-    );
+  async listReceipts(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'receiptNumber',
+      'poNumber',
+      'supplierName',
+      'warehouseName',
+      'receivedDate',
+      'totalValue',
+      'receivedBy',
+      'status',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
@@ -972,7 +1221,10 @@ export class SupplyController {
 
   @Post('receipts')
   @RequirePermissions('inventory:write')
-  async createReceipt(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createReceipt(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const supplierName = asCleanString(body?.supplierName, 100);
     if (!supplierName) throw new BadRequestException('Supplier name is required.');
@@ -980,7 +1232,8 @@ export class SupplyController {
     if (rawItems.length === 0) throw new BadRequestException('Select at least one item received.');
 
     const receiptNumber = `GRN-2026-${Math.floor(100 + Math.random() * 899)}`;
-    const receivedDate = asCleanString(body?.receivedDate, 20) || new Date().toISOString().slice(0, 10);
+    const receivedDate =
+      asCleanString(body?.receivedDate, 20) || new Date().toISOString().slice(0, 10);
     let warehouseId: Types.ObjectId | undefined;
     let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
     if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
@@ -998,11 +1251,14 @@ export class SupplyController {
       const invId = asCleanString(r.inventoryItemId, 64);
       const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
       const inv = Types.ObjectId.isValid(invId)
-        ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj }).exec()
+        ? await this.invModel
+            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj })
+            .exec()
         : null;
       if (!inv) continue;
 
-      const unitCost = r.unitCost !== undefined ? asPositiveNumber(r.unitCost, inv.unitCost) : inv.unitCost;
+      const unitCost =
+        r.unitCost !== undefined ? asPositiveNumber(r.unitCost, inv.unitCost) : inv.unitCost;
       inv.currentStock = Number((inv.currentStock + qty).toFixed(2));
       inv.unitCost = unitCost;
       inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
@@ -1082,17 +1338,31 @@ export class SupplyController {
 
   @Get('reservations')
   @RequirePermissions('inventory:read')
-  async listReservations(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'reservationNumber', 'itemName', 'reservedQty', 'purpose', 'referenceLabel', 'status', 'neededByDate'],
-    );
+  async listReservations(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'reservationNumber',
+      'itemName',
+      'reservedQty',
+      'purpose',
+      'referenceLabel',
+      'status',
+      'neededByDate',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ reservationNumber: rx }, { itemName: rx }, { referenceLabel: rx }, { purpose: rx }];
+      filter.$or = [
+        { reservationNumber: rx },
+        { itemName: rx },
+        { referenceLabel: rx },
+        { purpose: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.reservationModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -1103,7 +1373,10 @@ export class SupplyController {
 
   @Post('reservations')
   @RequirePermissions('inventory:write')
-  async createReservation(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createReservation(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const invId = asCleanString(body?.inventoryItemId, 64);
     const inv = Types.ObjectId.isValid(invId)
@@ -1120,7 +1393,12 @@ export class SupplyController {
     await inv.save();
 
     const reservationNumber = `RSV-2026-${Math.floor(100 + Math.random() * 899)}`;
-    const allowedPurpose = ['Catering Event', 'Production Batch', 'VIP Banquet', 'Order Hold'] as const;
+    const allowedPurpose = [
+      'Catering Event',
+      'Production Batch',
+      'VIP Banquet',
+      'Order Hold',
+    ] as const;
     const purpose = allowedPurpose.includes(body?.purpose as (typeof allowedPurpose)[number])
       ? (body.purpose as (typeof allowedPurpose)[number])
       : 'Catering Event';
@@ -1166,11 +1444,13 @@ export class SupplyController {
   async updateReservation(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { status?: 'Fulfilled' | 'Released' },
+    @Body() body: { status?: 'Fulfilled' | 'Released' }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const resDoc = await this.reservationModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    const resDoc = await this.reservationModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .exec();
     if (!resDoc) throw new NotFoundException('Reservation not found');
     if (resDoc.status !== 'Active') return resDoc;
 
@@ -1179,11 +1459,19 @@ export class SupplyController {
     await resDoc.save();
 
     if (Types.ObjectId.isValid(resDoc.inventoryItemId)) {
-      const inv = await this.invModel.findOne({ _id: new Types.ObjectId(resDoc.inventoryItemId), tenantId: tenantObj }).exec();
+      const inv = await this.invModel
+        .findOne({ _id: new Types.ObjectId(resDoc.inventoryItemId), tenantId: tenantObj })
+        .exec();
       if (inv) {
-        inv.reservedQty = Math.max(0, Number(((inv.reservedQty || 0) - resDoc.reservedQty).toFixed(2)));
+        inv.reservedQty = Math.max(
+          0,
+          Number(((inv.reservedQty || 0) - resDoc.reservedQty).toFixed(2))
+        );
         if (nextStatus === 'Fulfilled') {
-          inv.currentStock = Math.max(0, Number((inv.currentStock - resDoc.reservedQty).toFixed(2)));
+          inv.currentStock = Math.max(
+            0,
+            Number((inv.currentStock - resDoc.reservedQty).toFixed(2))
+          );
           inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
         }
         await inv.save();
@@ -1215,11 +1503,18 @@ export class SupplyController {
 
   @Get('transfers')
   @RequirePermissions('inventory:read')
-  async listTransfers(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'transferNumber', 'fromWarehouseName', 'toWarehouseName', 'requestedBy', 'status'],
-    );
+  async listTransfers(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'transferNumber',
+      'fromWarehouseName',
+      'toWarehouseName',
+      'requestedBy',
+      'status',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -1236,7 +1531,10 @@ export class SupplyController {
 
   @Post('transfers')
   @RequirePermissions('inventory:write')
-  async createTransfer(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createTransfer(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const fromId = asCleanString(body?.fromWarehouseId, 64);
     const toId = asCleanString(body?.toWarehouseId, 64);
@@ -1244,8 +1542,14 @@ export class SupplyController {
       throw new BadRequestException('Select distinct source and destination warehouses.');
     }
     const [fromWh, toWh] = await Promise.all([
-      this.warehouseModel.findOne({ _id: new Types.ObjectId(fromId), tenantId: tenantObj }).lean().exec(),
-      this.warehouseModel.findOne({ _id: new Types.ObjectId(toId), tenantId: tenantObj }).lean().exec(),
+      this.warehouseModel
+        .findOne({ _id: new Types.ObjectId(fromId), tenantId: tenantObj })
+        .lean()
+        .exec(),
+      this.warehouseModel
+        .findOne({ _id: new Types.ObjectId(toId), tenantId: tenantObj })
+        .lean()
+        .exec(),
     ]);
     if (!fromWh || !toWh) throw new BadRequestException('Invalid warehouse selection.');
 
@@ -1256,7 +1560,9 @@ export class SupplyController {
     for (const raw of rawItems) {
       const r = raw as Record<string, unknown>;
       const invId = asCleanString(r.inventoryItemId, 64);
-      const inv = Types.ObjectId.isValid(invId) ? await this.invModel.findById(invId).lean().exec() : null;
+      const inv = Types.ObjectId.isValid(invId)
+        ? await this.invModel.findById(invId).lean().exec()
+        : null;
       if (!inv) continue;
       lines.push({
         inventoryItemId: String(inv._id),
@@ -1286,11 +1592,13 @@ export class SupplyController {
   async updateTransferStatus(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { status?: 'In Transit' | 'Completed' | 'Cancelled' },
+    @Body() body: { status?: 'In Transit' | 'Completed' | 'Cancelled' }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid transfer id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const trf = await this.transferModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    const trf = await this.transferModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .exec();
     if (!trf) throw new NotFoundException('Transfer not found');
 
     const nextStatus = body?.status ?? 'In Transit';
@@ -1302,7 +1610,9 @@ export class SupplyController {
     if (nextStatus === 'Completed') {
       for (const line of trf.items) {
         if (!Types.ObjectId.isValid(line.inventoryItemId)) continue;
-        const inv = await this.invModel.findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: tenantObj }).exec();
+        const inv = await this.invModel
+          .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: tenantObj })
+          .exec();
         if (!inv) continue;
         inv.warehouseId = new Types.ObjectId(trf.toWarehouseId);
         inv.warehouseName = trf.toWarehouseName;
@@ -1352,11 +1662,18 @@ export class SupplyController {
 
   @Get('suppliers')
   @RequirePermissions('procurement:read')
-  async listSuppliers(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['name', 'contactPerson', 'email', 'category', 'paymentTerms', 'createdAt'],
-    );
+  async listSuppliers(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'name',
+      'contactPerson',
+      'email',
+      'category',
+      'paymentTerms',
+      'createdAt',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
@@ -1371,7 +1688,10 @@ export class SupplyController {
 
   @Post('suppliers')
   @RequirePermissions('procurement:write')
-  async createSupplier(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createSupplier(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 100);
     if (!name) throw new BadRequestException('Supplier name is required.');
     return this.supplierModel.create({
@@ -1387,11 +1707,18 @@ export class SupplyController {
 
   @Get('purchase-orders')
   @RequirePermissions('procurement:read')
-  async listPurchaseOrders(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'poNumber', 'supplierName', 'expectedDate', 'totalAmount', 'status'],
-    );
+  async listPurchaseOrders(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'poNumber',
+      'supplierName',
+      'expectedDate',
+      'totalAmount',
+      'status',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -1408,11 +1735,14 @@ export class SupplyController {
 
   @Post('purchase-orders')
   @RequirePermissions('procurement:write')
-  async createPurchaseOrder(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createPurchaseOrder(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const supplierName = asCleanString(body?.supplierName, 100);
     if (!supplierName) throw new BadRequestException('Supplier name is required.');
     const rawLines = Array.isArray(body?.lines) ? body.lines : [];
-    const lines = rawLines.map((l) => {
+    const lines = rawLines.map(l => {
       const line = l as Record<string, unknown>;
       return {
         inventoryItemId: asCleanString(line.inventoryItemId, 64),
@@ -1425,7 +1755,10 @@ export class SupplyController {
     const poNumber = `PO-2026-${Math.floor(100 + Math.random() * 899)}`;
     const po = await this.poModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId: body.branchId && Types.ObjectId.isValid(String(body.branchId)) ? new Types.ObjectId(String(body.branchId)) : undefined,
+      branchId:
+        body.branchId && Types.ObjectId.isValid(String(body.branchId))
+          ? new Types.ObjectId(String(body.branchId))
+          : undefined,
       poNumber,
       supplierName,
       lines,
@@ -1434,10 +1767,12 @@ export class SupplyController {
       status: 'Ordered',
     });
 
-    await this.accountModel.findOneAndUpdate(
-      { tenantId: new Types.ObjectId(auth.activeTenantId), code: '2010' },
-      { $inc: { balance: totalAmount } },
-    ).exec();
+    await this.accountModel
+      .findOneAndUpdate(
+        { tenantId: new Types.ObjectId(auth.activeTenantId), code: '2010' },
+        { $inc: { balance: totalAmount } }
+      )
+      .exec();
 
     return po;
   }
@@ -1446,7 +1781,9 @@ export class SupplyController {
   @RequirePermissions('procurement:write')
   async receivePurchaseOrder(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid PO id');
-    const po = await this.poModel.findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    const po = await this.poModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     if (!po) throw new NotFoundException('Purchase order not found');
     if (po.status === 'Received') return po;
 
@@ -1455,7 +1792,9 @@ export class SupplyController {
 
     for (const line of po.lines) {
       if (line.inventoryItemId && Types.ObjectId.isValid(line.inventoryItemId)) {
-        const inv = await this.invModel.findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: po.tenantId }).exec();
+        const inv = await this.invModel
+          .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: po.tenantId })
+          .exec();
         if (inv) {
           inv.currentStock = Number((inv.currentStock + line.qty).toFixed(2));
           inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
@@ -1481,10 +1820,12 @@ export class SupplyController {
       }
     }
 
-    await this.accountModel.findOneAndUpdate(
-      { tenantId: po.tenantId, code: '5000' },
-      { $inc: { balance: po.totalAmount } },
-    ).exec();
+    await this.accountModel
+      .findOneAndUpdate(
+        { tenantId: po.tenantId, code: '5000' },
+        { $inc: { balance: po.totalAmount } }
+      )
+      .exec();
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1501,11 +1842,19 @@ export class SupplyController {
 
   @Get('files')
   @RequirePermissions('files:read')
-  async listFiles(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
-      query,
-      ['createdAt', 'originalName', 'mimeType', 'sizeBytes', 'folder', 'storageProvider', 'uploadedBy'],
-    );
+  async listFiles(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
+      'createdAt',
+      'originalName',
+      'mimeType',
+      'sizeBytes',
+      'folder',
+      'storageProvider',
+      'uploadedBy',
+    ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const folder = asCleanString(query.category, 60);
     if (folder && folder !== 'All') filter.folder = folder;
@@ -1517,7 +1866,11 @@ export class SupplyController {
       this.fileModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.fileModel.countDocuments(filter).exec(),
     ]);
-    return { items, meta: buildPaginationMeta(page, limit, total), activeProvider: process.env.STORAGE_PROVIDER === 'cloud' ? 'cloud' : 'local' };
+    return {
+      items,
+      meta: buildPaginationMeta(page, limit, total),
+      activeProvider: process.env.STORAGE_PROVIDER === 'cloud' ? 'cloud' : 'local',
+    };
   }
 
   @Post('files/upload')
@@ -1526,12 +1879,12 @@ export class SupplyController {
     FileInterceptor('file', {
       storage: diskStorage,
       limits: { fileSize: 10 * 1024 * 1024 },
-    }),
+    })
   )
   async uploadFile(
     @CurrentUser() auth: AuthenticatedContext,
     @UploadedFile() file: Express.Multer.File | undefined,
-    @Body() body: { folder?: string; storageProvider?: string },
+    @Body() body: { folder?: string; storageProvider?: string }
   ) {
     if (!file) throw new BadRequestException('Please select a file to upload.');
     const storageProvider = body?.storageProvider === 'cloud' ? 'cloud' : 'local';
@@ -1574,10 +1927,13 @@ export class SupplyController {
   @RequirePermissions('files:write')
   async deleteFile(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid file id');
-    const doc = await this.fileModel.findOneAndDelete({
-      _id: new Types.ObjectId(id),
-      tenantId: new Types.ObjectId(auth.activeTenantId),
-    }).lean().exec();
+    const doc = await this.fileModel
+      .findOneAndDelete({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+      })
+      .lean()
+      .exec();
     if (doc) {
       const safeName = path.basename(doc.storedName);
       const resolved = path.resolve(UPLOAD_ROOT, safeName);

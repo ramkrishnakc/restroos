@@ -1,6 +1,6 @@
 import type { PaginationMeta } from '@restro/shared';
 import { Edit3, Plus, UserCircle2 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { DataTable } from '../components/ui/DataTable';
 import { ImageUploadField } from '../components/ui/ImageUploadField';
@@ -8,8 +8,14 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
-import { selectActiveBranchId, selectActiveTenant, selectBranches, selectHasPermission } from '../store/selectors';
+import {
+  selectActiveBranchId,
+  selectActiveTenant,
+  selectBranches,
+  selectHasPermission,
+} from '../store/selectors';
 import { useCurrency } from '../utils/currency';
+import { DEFAULT_AVATAR } from '../types';
 
 interface EmployeeRow {
   _id: string;
@@ -35,14 +41,12 @@ interface EmployeeRow {
   salaryStructureName?: string;
 }
 
-const DEFAULT_AVATAR = '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg';
-
 export function EmployeesPage() {
   const navigate = useNavigate();
   const tenant = useAppSelector(selectActiveTenant);
   const branches = useAppSelector(selectBranches);
   const activeBranchId = useAppSelector(selectActiveBranchId);
-  const canWrite = useAppSelector((s) => selectHasPermission(s, 'hr:write'));
+  const canWrite = useAppSelector(s => selectHasPermission(s, 'hr:write'));
   const { format: formatMoney, symbol: currencySymbol } = useCurrency();
 
   const [rows, setRows] = useState<EmployeeRow[]>([]);
@@ -73,9 +77,9 @@ export function EmployeesPage() {
   const [emergencyContactName, setEmergencyContactName] = useState('');
   const [emergencyContactPhone, setEmergencyContactPhone] = useState('');
 
-  const loadData = () => {
+  const loadData = async () => {
     setLoading(true);
-    Promise.all([
+    await Promise.all([
       apiClient.get('/organization/employees', {
         params: {
           page,
@@ -98,11 +102,11 @@ export function EmployeesPage() {
   };
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [page, search, statusFilter, sortBy, sortOrder, activeBranchId, tenant?._id]);
 
   const handleSort = (field: string) => {
-    if (sortBy === field) setSortOrder((o) => (o === 'asc' ? 'desc' : 'asc'));
+    if (sortBy === field) setSortOrder(o => (o === 'asc' ? 'desc' : 'asc'));
     else {
       setSortBy(field);
       setSortOrder('asc');
@@ -148,7 +152,7 @@ export function EmployeesPage() {
     setModalOpen(true);
   };
 
-  const handleSave = async (e: FormEvent) => {
+  const handleSave = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     const payload = {
       fullName,
@@ -173,13 +177,13 @@ export function EmployeesPage() {
       await apiClient.post('/organization/employees', payload);
     }
     setModalOpen(false);
-    loadData();
+    void loadData();
   };
 
   const toggleActive = async (emp: EmployeeRow) => {
     const next = emp.status === 'Active' ? 'On Leave' : 'Active';
     await apiClient.patch(`/organization/employees/${emp._id}`, { status: next });
-    loadData();
+    void loadData();
   };
 
   return (
@@ -189,7 +193,11 @@ export function EmployeesPage() {
         subtitle="Manage kitchen, barista, bakery, floor, and delivery staff across all tenant branches."
         actions={
           canWrite ? (
-            <button type="button" onClick={() => openModal()} className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg">
+            <button
+              type="button"
+              onClick={() => openModal()}
+              className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg"
+            >
               <Plus className="w-4 h-4" />
               <span>Onboard Employee</span>
             </button>
@@ -199,26 +207,37 @@ export function EmployeesPage() {
 
       <DataTable
         rows={rows}
-        rowKey={(r) => r._id}
+        rowKey={r => r._id}
         loading={loading}
         search={search}
-        onSearchChange={(v) => { setSearch(v); setPage(1); }}
+        onSearchChange={v => {
+          setSearch(v);
+          setPage(1);
+        }}
         searchPlaceholder="Search employee name, code, or department..."
         filterOptions={['All', 'Active', 'On Leave']}
         activeFilter={statusFilter}
-        onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+        onFilterChange={v => {
+          setStatusFilter(v);
+          setPage(1);
+        }}
         sortBy={sortBy}
         sortOrder={sortOrder}
         onSortChange={handleSort}
         meta={meta}
         onPageChange={setPage}
         columns={[
-          { key: 'employeeCode', label: 'ID', sortable: true, render: (r) => <span className="font-mono text-xs">{r.employeeCode}</span> },
+          {
+            key: 'employeeCode',
+            label: 'ID',
+            sortable: true,
+            render: r => <span className="font-mono text-xs">{r.employeeCode}</span>,
+          },
           {
             key: 'fullName',
             label: 'Employee',
             sortable: true,
-            render: (r) => (
+            render: r => (
               <div className="flex items-center gap-2.5">
                 <img
                   src={r.avatarUrl || DEFAULT_AVATAR}
@@ -236,30 +255,43 @@ export function EmployeesPage() {
             key: 'departmentName',
             label: 'Department & Role',
             sortable: true,
-            render: (r) => (
+            render: r => (
               <div>
                 <div>{r.designationTitle}</div>
-                <div className="text-xs text-slate-500">{r.departmentName} · {r.branchName}</div>
+                <div className="text-xs text-slate-500">
+                  {r.departmentName} · {r.branchName}
+                </div>
               </div>
             ),
           },
           {
             key: 'salaryStructureName',
             label: 'Structure & Shift',
-            render: (r) => (
+            render: r => (
               <div>
                 <div className="text-xs font-medium">{r.salaryStructureName || 'Standard'}</div>
                 <div className="text-[11px] text-slate-500">{r.shiftPattern}</div>
               </div>
             ),
           },
-          { key: 'baseMonthlySalary', label: 'Monthly Base', sortable: true, align: 'right', render: (r) => <span className="font-mono">{formatMoney(r.baseMonthlySalary)}</span> },
-          { key: 'status', label: 'Status', sortable: true, render: (r) => <span className="text-xs font-medium">{r.status}</span> },
+          {
+            key: 'baseMonthlySalary',
+            label: 'Monthly Base',
+            sortable: true,
+            align: 'right',
+            render: r => <span className="font-mono">{formatMoney(r.baseMonthlySalary)}</span>,
+          },
+          {
+            key: 'status',
+            label: 'Status',
+            sortable: true,
+            render: r => <span className="text-xs font-medium">{r.status}</span>,
+          },
           {
             key: 'actions',
             label: 'Action',
             align: 'right',
-            render: (r) => (
+            render: r => (
               <div className="inline-flex items-center gap-2">
                 <button
                   type="button"
@@ -279,7 +311,11 @@ export function EmployeesPage() {
                       <Edit3 className="w-3 h-3" />
                       <span>Edit</span>
                     </button>
-                    <button type="button" onClick={() => toggleActive(r)} className="text-xs font-medium text-slate-500 hover:underline">
+                    <button
+                      type="button"
+                      onClick={() => toggleActive(r)}
+                      className="text-xs font-medium text-slate-500 hover:underline"
+                    >
                       {r.status === 'Active' ? 'Set Leave' : 'Activate'}
                     </button>
                   </>
@@ -290,42 +326,100 @@ export function EmployeesPage() {
         ]}
       />
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title={editing ? `Edit ${editing.fullName}` : 'Onboard Employee'} maxWidthClass="max-w-2xl">
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editing ? `Edit ${editing.fullName}` : 'Onboard Employee'}
+        maxWidthClass="max-w-2xl"
+      >
         <form onSubmit={handleSave} className="space-y-4">
           <ImageUploadField
             label="Employee Portrait"
             value={avatarUrl}
             onChange={setAvatarUrl}
-            endpoint="/organization/upload-image"
+            endpoint={
+              editing?._id
+                ? `/organization/upload-image/${editing?._id}`
+                : '/organization/upload-image'
+            }
             fallbackImage={DEFAULT_AVATAR}
             compact
           />
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Full Name</label>
-              <input type="text" required value={fullName} onChange={(e) => setFullName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="fullName" className="block text-xs font-medium mb-1">
+                Full Name
+              </label>
+              <input
+                type="text"
+                id="fullName"
+                required
+                value={fullName}
+                onChange={e => setFullName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Work Email</label>
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="workEmail" className="block text-xs font-medium mb-1">
+                Work Email
+              </label>
+              <input
+                id="workEmail"
+                type="email"
+                required
+                value={email}
+                onChange={e => setEmail(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Phone</label>
-              <input type="text" value={phone} onChange={(e) => setPhone(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="phone" className="block text-xs font-medium mb-1">
+                Phone
+              </label>
+              <input
+                type="text"
+                id="phone"
+                value={phone}
+                onChange={e => setPhone(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Department</label>
-              <input type="text" value={departmentName} onChange={(e) => setDepartmentName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="departmentName" className="block text-xs font-medium mb-1">
+                Department
+              </label>
+              <input
+                type="text"
+                id="departmentName"
+                value={departmentName}
+                onChange={e => setDepartmentName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Designation</label>
-              <input type="text" value={designationTitle} onChange={(e) => setDesignationTitle(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="designationTitle" className="block text-xs font-medium mb-1">
+                Designation
+              </label>
+              <input
+                type="text"
+                id="designationTitle"
+                value={designationTitle}
+                onChange={e => setDesignationTitle(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Employment Type</label>
-              <select value={employmentType} onChange={(e) => setEmploymentType(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="employmentType" className="block text-xs font-medium mb-1">
+                Employment Type
+              </label>
+              <select
+                id="employmentType"
+                value={employmentType}
+                onChange={e => setEmploymentType(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Full-Time">Full-Time</option>
                 <option value="Part-Time">Part-Time</option>
                 <option value="Contract">Contract</option>
@@ -334,52 +428,130 @@ export function EmployeesPage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Assigned Branch</label>
-              <select value={branchId} onChange={(e) => setBranchId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {branches.map((b) => (
-                  <option key={b._id} value={b._id}>{b.name}</option>
+              <label htmlFor="assignedBranch" className="block text-xs font-medium mb-1">
+                Assigned Branch
+              </label>
+              <select
+                id="assignedBranch"
+                value={branchId}
+                onChange={e => setBranchId(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {branches.map(b => (
+                  <option key={b._id} value={b._id}>
+                    {b.name}
+                  </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Salary Structure</label>
-              <select value={salaryStructureId} onChange={(e) => setSalaryStructureId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="salaryStructure" className="block text-xs font-medium mb-1">
+                Salary Structure
+              </label>
+              <select
+                id="salaryStructure"
+                value={salaryStructureId}
+                onChange={e => setSalaryStructureId(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="">Default</option>
-                {structures.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+                {structures.map(s => (
+                  <option key={s._id} value={s._id}>
+                    {s.name}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Monthly Base Salary ({currencySymbol})</label>
-              <input type="number" min={500} value={baseMonthlySalary} onChange={(e) => setBaseMonthlySalary(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="baseMonthlySalary" className="block text-xs font-medium mb-1">
+                Monthly Base Salary ({currencySymbol})
+              </label>
+              <input
+                id="baseMonthlySalary"
+                type="number"
+                min={500}
+                value={baseMonthlySalary}
+                onChange={e => setBaseMonthlySalary(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Bank Name</label>
-              <input type="text" value={bankName} onChange={(e) => setBankName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="bankName" className="block text-xs font-medium mb-1">
+                Bank Name
+              </label>
+              <input
+                id="bankName"
+                type="text"
+                value={bankName}
+                onChange={e => setBankName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Account Last 4</label>
-              <input type="text" maxLength={8} value={bankAccountLast4} onChange={(e) => setBankAccountLast4(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="bankAccountLast4" className="block text-xs font-medium mb-1">
+                Account Last 4
+              </label>
+              <input
+                id="bankAccountLast4"
+                type="text"
+                maxLength={8}
+                value={bankAccountLast4}
+                onChange={e => setBankAccountLast4(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">PAN / Tax ID</label>
-              <input type="text" value={taxIdPan} onChange={(e) => setTaxIdPan(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="taxIdPan" className="block text-xs font-medium mb-1">
+                PAN / Tax ID
+              </label>
+              <input
+                id="taxIdPan"
+                type="text"
+                value={taxIdPan}
+                onChange={e => setTaxIdPan(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Emergency Contact</label>
-              <input type="text" value={emergencyContactName} onChange={(e) => setEmergencyContactName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="emergencyContactName" className="block text-xs font-medium mb-1">
+                Emergency Contact
+              </label>
+              <input
+                id="emergencyContactName"
+                type="text"
+                value={emergencyContactName}
+                onChange={e => setEmergencyContactName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Emergency Phone</label>
-              <input type="text" value={emergencyContactPhone} onChange={(e) => setEmergencyContactPhone(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="emergencyPhone" className="block text-xs font-medium mb-1">
+                Emergency Phone
+              </label>
+              <input
+                id="emergencyPhone"
+                type="text"
+                value={emergencyContactPhone}
+                onChange={e => setEmergencyContactPhone(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Save Employee</button>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Save Employee
+            </button>
           </div>
         </form>
       </Modal>

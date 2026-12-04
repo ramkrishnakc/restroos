@@ -14,7 +14,12 @@ import {
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
-import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
+import {
+  AuthGuard,
+  type AuthenticatedContext,
+  CurrentUser,
+  RequirePermissions,
+} from '../../common/auth.guard.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -44,13 +49,17 @@ export class HrController {
     @Inject(getModelToken(Department.name)) private readonly deptModel: Model<Department>,
     @Inject(getModelToken(HrBenefit.name)) private readonly benefitModel: Model<HrBenefit>,
     @Inject(getModelToken(HrGoal.name)) private readonly goalModel: Model<HrGoal>,
-    @Inject(getModelToken(HrPerformanceReview.name)) private readonly reviewModel: Model<HrPerformanceReview>,
+    @Inject(getModelToken(HrPerformanceReview.name))
+    private readonly reviewModel: Model<HrPerformanceReview>,
     @Inject(getModelToken(HrPolicy.name)) private readonly policyModel: Model<HrPolicy>,
-    @Inject(getModelToken(LeaveBalance.name)) private readonly leaveBalanceModel: Model<LeaveBalance>,
-    @Inject(getModelToken(LeaveRequest.name)) private readonly leaveRequestModel: Model<LeaveRequest>,
+    @Inject(getModelToken(LeaveBalance.name))
+    private readonly leaveBalanceModel: Model<LeaveBalance>,
+    @Inject(getModelToken(LeaveRequest.name))
+    private readonly leaveRequestModel: Model<LeaveRequest>,
     @Inject(getModelToken(PayrollRun.name)) private readonly slipModel: Model<PayrollRun>,
-    @Inject(getModelToken(SalaryStructure.name)) private readonly salaryStructModel: Model<SalaryStructure>,
-    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+    @Inject(getModelToken(SalaryStructure.name))
+    private readonly salaryStructModel: Model<SalaryStructure>,
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
   @Get('dashboard')
@@ -66,26 +75,38 @@ export class HrController {
       this.policyModel.find({ tenantId }).lean().exec(),
     ]);
 
-    const activeEmployees = employees.filter((e) => e.status === 'Active');
-    const onLeaveEmployees = employees.filter((e) => e.status === 'On Leave');
-    const avgGoalProgress = goals.length > 0
-      ? Number((goals.reduce((s, g) => s + (g.progressPct || 0), 0) / goals.length).toFixed(1))
-      : 0;
-    const avgRating = reviews.length > 0
-      ? Number((reviews.reduce((s, r) => s + (r.rating || 0), 0) / reviews.length).toFixed(2))
-      : 0;
+    const activeEmployees = employees.filter(e => e.status === 'Active');
+    const onLeaveEmployees = employees.filter(e => e.status === 'On Leave');
+    const avgGoalProgress =
+      goals.length > 0
+        ? Number((goals.reduce((s, g) => s + (g.progressPct || 0), 0) / goals.length).toFixed(1))
+        : 0;
+    const avgRating =
+      reviews.length > 0
+        ? Number((reviews.reduce((s, r) => s + (r.rating || 0), 0) / reviews.length).toFixed(2))
+        : 0;
 
-    const activePolicies = policies.filter((p) => p.status === 'Active');
+    const activePolicies = policies.filter(p => p.status === 'Active');
     const totalAckSlots = Math.max(1, activePolicies.length * Math.max(1, employees.length));
-    const totalAcks = activePolicies.reduce((s, p) => s + (p.acknowledgedByEmployeeIds?.length || 0), 0);
+    const totalAcks = activePolicies.reduce(
+      (s, p) => s + (p.acknowledgedByEmployeeIds?.length || 0),
+      0
+    );
     const policyCompliancePct = Math.min(100, Math.round((totalAcks / totalAckSlots) * 100));
 
-    const deptBreakdownMap = new Map<string, { department: string; headcount: number; monthlyPayroll: number }>();
+    const deptBreakdownMap = new Map<
+      string,
+      { department: string; headcount: number; monthlyPayroll: number }
+    >();
     for (const d of departments) {
       deptBreakdownMap.set(d.name, { department: d.name, headcount: 0, monthlyPayroll: 0 });
     }
     for (const e of employees) {
-      const entry = deptBreakdownMap.get(e.departmentName) ?? { department: e.departmentName, headcount: 0, monthlyPayroll: 0 };
+      const entry = deptBreakdownMap.get(e.departmentName) ?? {
+        department: e.departmentName,
+        headcount: 0,
+        monthlyPayroll: 0,
+      };
       entry.headcount += 1;
       entry.monthlyPayroll += e.baseMonthlySalary || 0;
       deptBreakdownMap.set(e.departmentName, entry);
@@ -96,12 +117,15 @@ export class HrController {
         totalEmployees: employees.length,
         activeCount: activeEmployees.length,
         onLeaveCount: onLeaveEmployees.length,
-        fullTimeCount: employees.filter((e) => e.employmentType === 'Full-Time').length,
-        partTimeCount: employees.filter((e) => e.employmentType !== 'Full-Time').length,
+        fullTimeCount: employees.filter(e => e.employmentType === 'Full-Time').length,
+        partTimeCount: employees.filter(e => e.employmentType !== 'Full-Time').length,
         totalMonthlyPayroll: employees.reduce((s, e) => s + (e.baseMonthlySalary || 0), 0),
-        activeBenefitsCount: benefits.filter((b) => b.isActive).length,
-        totalBenefitEnrollments: benefits.reduce((s, b) => s + (b.enrolledEmployeeIds?.length || 0), 0),
-        activeGoalsCount: goals.filter((g) => g.status !== 'Completed').length,
+        activeBenefitsCount: benefits.filter(b => b.isActive).length,
+        totalBenefitEnrollments: benefits.reduce(
+          (s, b) => s + (b.enrolledEmployeeIds?.length || 0),
+          0
+        ),
+        activeGoalsCount: goals.filter(g => g.status !== 'Completed').length,
         avgGoalProgress,
         reviewsCount: reviews.length,
         avgRating,
@@ -121,20 +145,58 @@ export class HrController {
   async getEmployeeProfile(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid employee id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const employee = await this.empModel.findOne({ _id: new Types.ObjectId(id), tenantId }).lean().exec();
+    const employee = await this.empModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId })
+      .lean()
+      .exec();
     if (!employee) throw new NotFoundException('Employee not found.');
 
     const empIdStr = String(employee._id);
-    const [benefits, goals, reviews, leaveBalances, leaveRequests, payslips, policies, salaryStructure] = await Promise.all([
+    const [
+      benefits,
+      goals,
+      reviews,
+      leaveBalances,
+      leaveRequests,
+      payslips,
+      policies,
+      salaryStructure,
+    ] = await Promise.all([
       this.benefitModel.find({ tenantId, enrolledEmployeeIds: empIdStr }).lean().exec(),
-      this.goalModel.find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeName: employee.fullName }] }).lean().exec(),
-      this.reviewModel.find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeName: employee.fullName }] }).sort({ reviewedAt: -1 }).lean().exec(),
-      this.leaveBalanceModel.find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeName: employee.fullName }] }).lean().exec(),
-      this.leaveRequestModel.find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeName: employee.fullName }] }).sort({ createdAt: -1 }).limit(10).lean().exec(),
-      this.slipModel.find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeCode: employee.employeeCode }] }).sort({ createdAt: -1 }).limit(8).lean().exec(),
+      this.goalModel
+        .find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeName: employee.fullName }] })
+        .lean()
+        .exec(),
+      this.reviewModel
+        .find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeName: employee.fullName }] })
+        .sort({ reviewedAt: -1 })
+        .lean()
+        .exec(),
+      this.leaveBalanceModel
+        .find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeName: employee.fullName }] })
+        .lean()
+        .exec(),
+      this.leaveRequestModel
+        .find({ tenantId, $or: [{ employeeId: empIdStr }, { employeeName: employee.fullName }] })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean()
+        .exec(),
+      this.slipModel
+        .find({
+          tenantId,
+          $or: [{ employeeId: empIdStr }, { employeeCode: employee.employeeCode }],
+        })
+        .sort({ createdAt: -1 })
+        .limit(8)
+        .lean()
+        .exec(),
       this.policyModel.find({ tenantId, status: 'Active' }).lean().exec(),
       employee.salaryStructureId && Types.ObjectId.isValid(employee.salaryStructureId)
-        ? this.salaryStructModel.findOne({ _id: new Types.ObjectId(employee.salaryStructureId), tenantId }).lean().exec()
+        ? this.salaryStructModel
+            .findOne({ _id: new Types.ObjectId(employee.salaryStructureId), tenantId })
+            .lean()
+            .exec()
         : Promise.resolve(null),
     ]);
 
@@ -147,7 +209,7 @@ export class HrController {
       leaveBalances,
       leaveRequests,
       payslips,
-      policiesStatus: policies.map((p) => ({
+      policiesStatus: policies.map(p => ({
         _id: p._id,
         title: p.title,
         policyCode: p.policyCode,
@@ -160,12 +222,25 @@ export class HrController {
   // --- BENEFITS ---
   @Get('benefits')
   @RequirePermissions('hr:read')
-  async listBenefits(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listBenefits(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['name', 'code', 'category', 'provider', 'employerContribution', 'employeeContribution', 'frequency', 'isActive', 'createdAt'],
+      [
+        'name',
+        'code',
+        'category',
+        'provider',
+        'employerContribution',
+        'employeeContribution',
+        'frequency',
+        'isActive',
+        'createdAt',
+      ],
       'name',
-      'asc',
+      'asc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const statusFilter = asCleanString(query.status, 30);
@@ -175,7 +250,13 @@ export class HrController {
     if (categoryFilter && categoryFilter !== 'All') filter.category = categoryFilter;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ name: rx }, { code: rx }, { category: rx }, { provider: rx }, { eligibility: rx }];
+      filter.$or = [
+        { name: rx },
+        { code: rx },
+        { category: rx },
+        { provider: rx },
+        { eligibility: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.benefitModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -186,13 +267,23 @@ export class HrController {
 
   @Post('benefits')
   @RequirePermissions('hr:write')
-  async createBenefit(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createBenefit(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const name = asCleanString(body?.name, 100);
     if (!name) throw new BadRequestException('Benefit plan name is required.');
     const enrolledEmployeeIds = Array.isArray(body?.enrolledEmployeeIds)
-      ? body.enrolledEmployeeIds.map((id) => asCleanString(id, 64)).filter(Boolean)
+      ? body.enrolledEmployeeIds.map(id => asCleanString(id, 64)).filter(Boolean)
       : [];
-    const allowedCategories = ['Health & Medical', 'Insurance', 'Meal & Hospitality', 'Retirement & PF', 'Transport & Housing', 'Wellness'] as const;
+    const allowedCategories = [
+      'Health & Medical',
+      'Insurance',
+      'Meal & Hospitality',
+      'Retirement & PF',
+      'Transport & Housing',
+      'Wellness',
+    ] as const;
     const rawCategory = asCleanString(body?.category, 40);
     const category = allowedCategories.includes(rawCategory as (typeof allowedCategories)[number])
       ? (rawCategory as (typeof allowedCategories)[number])
@@ -220,25 +311,40 @@ export class HrController {
 
   @Patch('benefits/:id')
   @RequirePermissions('hr:write')
-  async updateBenefit(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateBenefit(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid benefit id');
-    return this.benefitModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      {
-        $set: {
-          ...(body.name ? { name: asCleanString(body.name, 100) } : {}),
-          ...(body.category ? { category: asCleanString(body.category, 40) } : {}),
-          ...(body.provider !== undefined ? { provider: asCleanString(body.provider, 80) } : {}),
-          ...(body.employerContribution !== undefined ? { employerContribution: asPositiveNumber(body.employerContribution, 0) } : {}),
-          ...(body.employeeContribution !== undefined ? { employeeContribution: asPositiveNumber(body.employeeContribution, 0) } : {}),
-          ...(body.frequency ? { frequency: asCleanString(body.frequency, 20) } : {}),
-          ...(body.eligibility !== undefined ? { eligibility: asCleanString(body.eligibility, 100) } : {}),
-          ...(body.description !== undefined ? { description: asCleanString(body.description, 280) } : {}),
-          ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
+    return this.benefitModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          $set: {
+            ...(body.name ? { name: asCleanString(body.name, 100) } : {}),
+            ...(body.category ? { category: asCleanString(body.category, 40) } : {}),
+            ...(body.provider !== undefined ? { provider: asCleanString(body.provider, 80) } : {}),
+            ...(body.employerContribution !== undefined
+              ? { employerContribution: asPositiveNumber(body.employerContribution, 0) }
+              : {}),
+            ...(body.employeeContribution !== undefined
+              ? { employeeContribution: asPositiveNumber(body.employeeContribution, 0) }
+              : {}),
+            ...(body.frequency ? { frequency: asCleanString(body.frequency, 20) } : {}),
+            ...(body.eligibility !== undefined
+              ? { eligibility: asCleanString(body.eligibility, 100) }
+              : {}),
+            ...(body.description !== undefined
+              ? { description: asCleanString(body.description, 280) }
+              : {}),
+            ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
+          },
         },
-      },
-      { new: true },
-    ).lean().exec();
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Patch('benefits/:id/enrollment')
@@ -246,36 +352,56 @@ export class HrController {
   async updateBenefitEnrollment(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { enrolledEmployeeIds?: string[] },
+    @Body() body: { enrolledEmployeeIds?: string[] }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid benefit id');
     const cleanIds = Array.isArray(body?.enrolledEmployeeIds)
-      ? Array.from(new Set(body.enrolledEmployeeIds.map((eid) => asCleanString(eid, 64)).filter(Boolean)))
+      ? Array.from(
+          new Set(body.enrolledEmployeeIds.map(eid => asCleanString(eid, 64)).filter(Boolean))
+        )
       : [];
-    return this.benefitModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: { enrolledEmployeeIds: cleanIds } },
-      { new: true },
-    ).lean().exec();
+    return this.benefitModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: { enrolledEmployeeIds: cleanIds } },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Delete('benefits/:id')
   @RequirePermissions('hr:write')
   async deleteBenefit(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid benefit id');
-    await this.benefitModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.benefitModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 
   // --- GOALS (OKRs / KPIs) ---
   @Get('goals')
   @RequirePermissions('hr:read')
-  async listGoals(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listGoals(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['dueDate', 'title', 'employeeName', 'departmentName', 'category', 'progressPct', 'weightPct', 'status', 'createdAt'],
+      [
+        'dueDate',
+        'title',
+        'employeeName',
+        'departmentName',
+        'category',
+        'progressPct',
+        'weightPct',
+        'status',
+        'createdAt',
+      ],
       'dueDate',
-      'asc',
+      'asc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
@@ -295,32 +421,49 @@ export class HrController {
 
   @Post('goals')
   @RequirePermissions('hr:write')
-  async createGoal(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createGoal(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
     const title = asCleanString(body?.title, 140);
     const empId = asCleanString(body?.employeeId, 64);
-    if (!title || !Types.ObjectId.isValid(empId)) throw new BadRequestException('Goal title and valid employee are required.');
-    const emp = await this.empModel.findOne({ _id: new Types.ObjectId(empId), tenantId }).lean().exec();
+    if (!title || !Types.ObjectId.isValid(empId))
+      throw new BadRequestException('Goal title and valid employee are required.');
+    const emp = await this.empModel
+      .findOne({ _id: new Types.ObjectId(empId), tenantId })
+      .lean()
+      .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
 
     const targetValue = Math.max(1, asPositiveNumber(body?.targetValue, 100));
     const currentValue = asPositiveNumber(body?.currentValue, 0);
-    const progressPct = body?.progressPct !== undefined
-      ? Math.min(100, Math.max(0, asPositiveNumber(body.progressPct, 0)))
-      : Math.min(100, Math.round((currentValue / targetValue) * 100));
+    const progressPct =
+      body?.progressPct !== undefined
+        ? Math.min(100, Math.max(0, asPositiveNumber(body.progressPct, 0)))
+        : Math.min(100, Math.round((currentValue / targetValue) * 100));
 
-    const allowedGoalCategories = ['Cost & Waste', 'Culinary & Kitchen', 'Leadership', 'Revenue & Upsell', 'Service Quality'] as const;
+    const allowedGoalCategories = [
+      'Cost & Waste',
+      'Culinary & Kitchen',
+      'Leadership',
+      'Revenue & Upsell',
+      'Service Quality',
+    ] as const;
     const rawGoalCategory = asCleanString(body?.category, 40);
-    const category = allowedGoalCategories.includes(rawGoalCategory as (typeof allowedGoalCategories)[number])
+    const category = allowedGoalCategories.includes(
+      rawGoalCategory as (typeof allowedGoalCategories)[number]
+    )
       ? (rawGoalCategory as (typeof allowedGoalCategories)[number])
       : 'Service Quality';
     const allowedGoalStatuses = ['At Risk', 'Completed', 'Not Started', 'On Track'] as const;
     const rawGoalStatus = asCleanString(body?.status, 30);
-    const goalStatus = progressPct >= 100
-      ? ('Completed' as const)
-      : allowedGoalStatuses.includes(rawGoalStatus as (typeof allowedGoalStatuses)[number])
-        ? (rawGoalStatus as (typeof allowedGoalStatuses)[number])
-        : ('On Track' as const);
+    const goalStatus =
+      progressPct >= 100
+        ? ('Completed' as const)
+        : allowedGoalStatuses.includes(rawGoalStatus as (typeof allowedGoalStatuses)[number])
+          ? (rawGoalStatus as (typeof allowedGoalStatuses)[number])
+          : ('On Track' as const);
 
     return this.goalModel.create({
       tenantId,
@@ -344,41 +487,68 @@ export class HrController {
 
   @Patch('goals/:id')
   @RequirePermissions('hr:write')
-  async updateGoal(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateGoal(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid goal id');
     const updates: Record<string, unknown> = {};
     if (body.title) updates.title = asCleanString(body.title, 140);
-    if (body.currentValue !== undefined) updates.currentValue = asPositiveNumber(body.currentValue, 0);
-    if (body.targetValue !== undefined) updates.targetValue = Math.max(1, asPositiveNumber(body.targetValue, 100));
-    if (body.progressPct !== undefined) updates.progressPct = Math.min(100, Math.max(0, asPositiveNumber(body.progressPct, 0)));
+    if (body.currentValue !== undefined)
+      updates.currentValue = asPositiveNumber(body.currentValue, 0);
+    if (body.targetValue !== undefined)
+      updates.targetValue = Math.max(1, asPositiveNumber(body.targetValue, 100));
+    if (body.progressPct !== undefined)
+      updates.progressPct = Math.min(100, Math.max(0, asPositiveNumber(body.progressPct, 0)));
     if (body.status) updates.status = asCleanString(body.status, 30);
     if (body.notes !== undefined) updates.notes = asCleanString(body.notes, 240);
     if (updates.progressPct === 100 && !body.status) updates.status = 'Completed';
 
-    return this.goalModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      { $set: updates },
-      { new: true },
-    ).lean().exec();
+    return this.goalModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: updates },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Delete('goals/:id')
   @RequirePermissions('hr:write')
   async deleteGoal(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid goal id');
-    await this.goalModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.goalModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 
   // --- PERFORMANCE REVIEWS ---
   @Get('reviews')
   @RequirePermissions('hr:read')
-  async listReviews(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listReviews(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
-      ['reviewedAt', 'employeeName', 'departmentName', 'reviewPeriod', 'reviewType', 'reviewerName', 'rating', 'kpiScore', 'recommendation', 'status', 'createdAt'],
+      [
+        'reviewedAt',
+        'employeeName',
+        'departmentName',
+        'reviewPeriod',
+        'reviewType',
+        'reviewerName',
+        'rating',
+        'kpiScore',
+        'recommendation',
+        'status',
+        'createdAt',
+      ],
       'reviewedAt',
-      'desc',
+      'desc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
@@ -387,7 +557,12 @@ export class HrController {
     if (empId) filter.employeeId = empId;
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ employeeName: rx }, { reviewPeriod: rx }, { departmentName: rx }, { reviewerName: rx }];
+      filter.$or = [
+        { employeeName: rx },
+        { reviewPeriod: rx },
+        { departmentName: rx },
+        { reviewerName: rx },
+      ];
     }
     const [items, total] = await Promise.all([
       this.reviewModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
@@ -398,11 +573,18 @@ export class HrController {
 
   @Post('reviews')
   @RequirePermissions('hr:write')
-  async createReview(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createReview(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
     const empId = asCleanString(body?.employeeId, 64);
-    if (!Types.ObjectId.isValid(empId)) throw new BadRequestException('Select an employee for performance review.');
-    const emp = await this.empModel.findOne({ _id: new Types.ObjectId(empId), tenantId }).lean().exec();
+    if (!Types.ObjectId.isValid(empId))
+      throw new BadRequestException('Select an employee for performance review.');
+    const emp = await this.empModel
+      .findOne({ _id: new Types.ObjectId(empId), tenantId })
+      .lean()
+      .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
 
     const rating = Math.min(5, Math.max(1, asPositiveNumber(body?.rating, 4)));
@@ -410,17 +592,23 @@ export class HrController {
 
     const allowedReviewTypes = ['360 Review', 'Annual', 'Probation', 'Quarterly'] as const;
     const rawRevType = asCleanString(body?.reviewType, 30);
-    const reviewType = allowedReviewTypes.includes(rawRevType as (typeof allowedReviewTypes)[number])
+    const reviewType = allowedReviewTypes.includes(
+      rawRevType as (typeof allowedReviewTypes)[number]
+    )
       ? (rawRevType as (typeof allowedReviewTypes)[number])
       : 'Quarterly';
     const allowedRecommendations = ['Coaching Plan', 'Merit Raise', 'Promote', 'Retain'] as const;
     const rawRec = asCleanString(body?.recommendation, 40);
-    const recommendation = allowedRecommendations.includes(rawRec as (typeof allowedRecommendations)[number])
+    const recommendation = allowedRecommendations.includes(
+      rawRec as (typeof allowedRecommendations)[number]
+    )
       ? (rawRec as (typeof allowedRecommendations)[number])
       : 'Retain';
     const allowedReviewStatuses = ['Acknowledged', 'Draft', 'Submitted'] as const;
     const rawRevStatus = asCleanString(body?.status, 30);
-    const revStatus = allowedReviewStatuses.includes(rawRevStatus as (typeof allowedReviewStatuses)[number])
+    const revStatus = allowedReviewStatuses.includes(
+      rawRevStatus as (typeof allowedReviewStatuses)[number]
+    )
       ? (rawRevStatus as (typeof allowedReviewStatuses)[number])
       : 'Submitted';
 
@@ -457,41 +645,63 @@ export class HrController {
 
   @Patch('reviews/:id')
   @RequirePermissions('hr:write')
-  async updateReview(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updateReview(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid review id');
-    return this.reviewModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      {
-        $set: {
-          ...(body.rating !== undefined ? { rating: Math.min(5, Math.max(1, asPositiveNumber(body.rating, 4))) } : {}),
-          ...(body.kpiScore !== undefined ? { kpiScore: Math.min(100, Math.max(0, asPositiveNumber(body.kpiScore, 85))) } : {}),
-          ...(body.strengths !== undefined ? { strengths: asCleanString(body.strengths, 400) } : {}),
-          ...(body.improvements !== undefined ? { improvements: asCleanString(body.improvements, 400) } : {}),
-          ...(body.recommendation ? { recommendation: asCleanString(body.recommendation, 40) } : {}),
-          ...(body.status ? { status: asCleanString(body.status, 30) } : {}),
+    return this.reviewModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          $set: {
+            ...(body.rating !== undefined
+              ? { rating: Math.min(5, Math.max(1, asPositiveNumber(body.rating, 4))) }
+              : {}),
+            ...(body.kpiScore !== undefined
+              ? { kpiScore: Math.min(100, Math.max(0, asPositiveNumber(body.kpiScore, 85))) }
+              : {}),
+            ...(body.strengths !== undefined
+              ? { strengths: asCleanString(body.strengths, 400) }
+              : {}),
+            ...(body.improvements !== undefined
+              ? { improvements: asCleanString(body.improvements, 400) }
+              : {}),
+            ...(body.recommendation
+              ? { recommendation: asCleanString(body.recommendation, 40) }
+              : {}),
+            ...(body.status ? { status: asCleanString(body.status, 30) } : {}),
+          },
         },
-      },
-      { new: true },
-    ).lean().exec();
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Delete('reviews/:id')
   @RequirePermissions('hr:write')
   async deleteReview(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid review id');
-    await this.reviewModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.reviewModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 
   // --- HR POLICIES ---
   @Get('policies')
   @RequirePermissions('hr:read')
-  async listPolicies(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
+  async listPolicies(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
     const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
       query,
       ['createdAt', 'policyCode', 'title', 'category', 'version', 'effectiveDate', 'status'],
       'createdAt',
-      'desc',
+      'desc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
@@ -511,7 +721,10 @@ export class HrController {
 
   @Post('policies')
   @RequirePermissions('hr:write')
-  async createPolicy(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
+  async createPolicy(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: Record<string, unknown>
+  ) {
     const title = asCleanString(body?.title, 120);
     if (!title) throw new BadRequestException('Policy title is required.');
     const allowedPolicyCategories = [
@@ -523,22 +736,29 @@ export class HrController {
       'Uniform & Grooming',
     ] as const;
     const rawPolCat = asCleanString(body?.category, 50);
-    const category = allowedPolicyCategories.includes(rawPolCat as (typeof allowedPolicyCategories)[number])
+    const category = allowedPolicyCategories.includes(
+      rawPolCat as (typeof allowedPolicyCategories)[number]
+    )
       ? (rawPolCat as (typeof allowedPolicyCategories)[number])
       : 'Code of Conduct';
     const allowedPolStatuses = ['Active', 'Archived', 'Draft'] as const;
     const rawPolStatus = asCleanString(body?.status, 24);
-    const polStatus = allowedPolStatuses.includes(rawPolStatus as (typeof allowedPolStatuses)[number])
+    const polStatus = allowedPolStatuses.includes(
+      rawPolStatus as (typeof allowedPolStatuses)[number]
+    )
       ? (rawPolStatus as (typeof allowedPolStatuses)[number])
       : 'Active';
 
     return this.policyModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
       title,
-      policyCode: asCleanString(body?.policyCode, 24).toUpperCase() || `POL-${Date.now().toString().slice(-4)}`,
+      policyCode:
+        asCleanString(body?.policyCode, 24).toUpperCase() ||
+        `POL-${Date.now().toString().slice(-4)}`,
       category,
       version: asCleanString(body?.version, 16) || '1.0',
-      effectiveDate: asCleanString(body?.effectiveDate, 20) || new Date().toISOString().slice(0, 10),
+      effectiveDate:
+        asCleanString(body?.effectiveDate, 20) || new Date().toISOString().slice(0, 10),
       mandatoryAck: body?.mandatoryAck !== false,
       summary: asCleanString(body?.summary, 300),
       content: asCleanString(body?.content, 3000),
@@ -549,31 +769,40 @@ export class HrController {
 
   @Patch('policies/:id')
   @RequirePermissions('hr:write')
-  async updatePolicy(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
+  async updatePolicy(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid policy id');
-    return this.policyModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-      {
-        $set: {
-          ...(body.title ? { title: asCleanString(body.title, 120) } : {}),
-          ...(body.category ? { category: asCleanString(body.category, 50) } : {}),
-          ...(body.version ? { version: asCleanString(body.version, 16) } : {}),
-          ...(body.effectiveDate ? { effectiveDate: asCleanString(body.effectiveDate, 20) } : {}),
-          ...(body.mandatoryAck !== undefined ? { mandatoryAck: Boolean(body.mandatoryAck) } : {}),
-          ...(body.summary !== undefined ? { summary: asCleanString(body.summary, 300) } : {}),
-          ...(body.content !== undefined ? { content: asCleanString(body.content, 3000) } : {}),
-          ...(body.status ? { status: asCleanString(body.status, 24) } : {}),
+    return this.policyModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          $set: {
+            ...(body.title ? { title: asCleanString(body.title, 120) } : {}),
+            ...(body.category ? { category: asCleanString(body.category, 50) } : {}),
+            ...(body.version ? { version: asCleanString(body.version, 16) } : {}),
+            ...(body.effectiveDate ? { effectiveDate: asCleanString(body.effectiveDate, 20) } : {}),
+            ...(body.mandatoryAck !== undefined
+              ? { mandatoryAck: Boolean(body.mandatoryAck) }
+              : {}),
+            ...(body.summary !== undefined ? { summary: asCleanString(body.summary, 300) } : {}),
+            ...(body.content !== undefined ? { content: asCleanString(body.content, 3000) } : {}),
+            ...(body.status ? { status: asCleanString(body.status, 24) } : {}),
+          },
         },
-      },
-      { new: true },
-    ).lean().exec();
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Post('policies/:id/acknowledge')
   async acknowledgePolicy(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { employeeId?: string },
+    @Body() body: { employeeId?: string }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid policy id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
@@ -583,18 +812,23 @@ export class HrController {
       const emp = await this.empModel.findOne({ tenantId, fullName: auth.name }).lean().exec();
       targetId = emp ? String(emp._id) : auth.userId;
     }
-    return this.policyModel.findOneAndUpdate(
-      { _id: new Types.ObjectId(id), tenantId },
-      { $addToSet: { acknowledgedByEmployeeIds: targetId } },
-      { new: true },
-    ).lean().exec();
+    return this.policyModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId },
+        { $addToSet: { acknowledgedByEmployeeIds: targetId } },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
   }
 
   @Delete('policies/:id')
   @RequirePermissions('hr:write')
   async deletePolicy(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid policy id');
-    await this.policyModel.deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) }).exec();
+    await this.policyModel
+      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
     return { ok: true };
   }
 }

@@ -20,7 +20,7 @@ import {
   UserCircle2,
   Users,
 } from 'lucide-react';
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { DataTable } from '../components/ui/DataTable';
 import { ImageUploadField } from '../components/ui/ImageUploadField';
@@ -28,10 +28,17 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
-import { selectActiveBranchId, selectActiveTenant, selectBranches, selectHasPermission } from '../store/selectors';
+import {
+  selectActiveBranchId,
+  selectActiveTenant,
+  selectBranches,
+  selectHasPermission,
+} from '../store/selectors';
 import { useCurrency } from '../utils/currency';
+import { DEFAULT_AVATAR } from '../types';
 
-type HrTab = 'dashboard' | 'employees' | 'profile' | 'benefits' | 'goals' | 'performance' | 'policies';
+type HrTab =
+  'dashboard' | 'employees' | 'profile' | 'benefits' | 'goals' | 'performance' | 'policies';
 
 interface EmployeeRecord {
   _id: string;
@@ -155,17 +162,48 @@ interface HrDashboardData {
 
 interface Employee360Profile {
   employee: EmployeeRecord;
-  salaryStructure: { name: string; code: string; basicPercent: number; hraPercent: number; providentFundPercent: number; taxRatePercent: number } | null;
+  salaryStructure: {
+    name: string;
+    code: string;
+    basicPercent: number;
+    hraPercent: number;
+    providentFundPercent: number;
+    taxRatePercent: number;
+  } | null;
   benefits: HrBenefitRow[];
   goals: HrGoalRow[];
   reviews: HrReviewRow[];
-  leaveBalances: Array<{ _id: string; leaveTypeName: string; leaveTypeCode: string; allocatedDays: number; usedDays: number; remainingDays: number }>;
-  leaveRequests: Array<{ _id: string; leaveType: string; startDate: string; endDate: string; daysCount: number; status: string }>;
-  payslips: Array<{ _id: string; periodLabel: string; netPay: number; status: string; paymentReference?: string }>;
-  policiesStatus: Array<{ _id: string; title: string; policyCode: string; category: string; acknowledged: boolean }>;
+  leaveBalances: Array<{
+    _id: string;
+    leaveTypeName: string;
+    leaveTypeCode: string;
+    allocatedDays: number;
+    usedDays: number;
+    remainingDays: number;
+  }>;
+  leaveRequests: Array<{
+    _id: string;
+    leaveType: string;
+    startDate: string;
+    endDate: string;
+    daysCount: number;
+    status: string;
+  }>;
+  payslips: Array<{
+    _id: string;
+    periodLabel: string;
+    netPay: number;
+    status: string;
+    paymentReference?: string;
+  }>;
+  policiesStatus: Array<{
+    _id: string;
+    title: string;
+    policyCode: string;
+    category: string;
+    acknowledged: boolean;
+  }>;
 }
-
-const DEFAULT_AVATAR = '/src/assets/images/restro_hospitality_avatar_1796012072121.jpg';
 
 const TABS: Array<{ id: HrTab; label: string; icon: ReactNode }> = [
   { id: 'dashboard', label: 'HR Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
@@ -182,13 +220,15 @@ export function HrManagementPage() {
   const tenant = useAppSelector(selectActiveTenant);
   const branches = useAppSelector(selectBranches);
   const activeBranchId = useAppSelector(selectActiveBranchId);
-  const canWrite = useAppSelector((s) => selectHasPermission(s, 'hr:write'));
+  const canWrite = useAppSelector(s => selectHasPermission(s, 'hr:write'));
   const { format: formatMoney, symbol: currencySymbol } = useCurrency();
 
   const initialTab = (searchParams.get('tab') as HrTab) || 'dashboard';
   const initialEmpId = searchParams.get('employeeId') || '';
 
-  const [activeTab, setActiveTab] = useState<HrTab>(TABS.some((t) => t.id === initialTab) ? initialTab : 'dashboard');
+  const [activeTab, setActiveTab] = useState<HrTab>(
+    TABS.some(t => t.id === initialTab) ? initialTab : 'dashboard'
+  );
   const [feedback, setFeedback] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -199,7 +239,9 @@ export function HrManagementPage() {
   const [empStatusFilter, setEmpStatusFilter] = useState('All');
   const [empSort, setEmpSort] = useState('fullName:asc');
   const [empPage, setEmpPage] = useState(1);
-  const [salaryStructures, setSalaryStructures] = useState<Array<{ _id: string; name: string }>>([]);
+  const [salaryStructures, setSalaryStructures] = useState<Array<{ _id: string; name: string }>>(
+    []
+  );
 
   // Employee 360 Profile
   const [selectedEmpId, setSelectedEmpId] = useState(initialEmpId);
@@ -323,7 +365,9 @@ export function HrManagementPage() {
   const loadBase = async () => {
     const [dRes, eRes, sRes] = await Promise.all([
       apiClient.get('/organization/hr/dashboard'),
-      apiClient.get('/organization/employees', { params: { limit: 100, branchId: activeBranchId || undefined } }),
+      apiClient.get('/organization/employees', {
+        params: { limit: 100, branchId: activeBranchId || undefined },
+      }),
       apiClient.get('/organization/payroll/salary-structures', { params: { limit: 100 } }),
     ]);
     setDashboard(dRes.data);
@@ -443,11 +487,27 @@ export function HrManagementPage() {
 
   useEffect(() => {
     if (activeTab === 'benefits') void loadBenefits();
-  }, [activeTab, benefitsPage, benefitsSearch, benefitsCatFilter, benefitsStatusFilter, benefitsSort, tenant?._id]);
+  }, [
+    activeTab,
+    benefitsPage,
+    benefitsSearch,
+    benefitsCatFilter,
+    benefitsStatusFilter,
+    benefitsSort,
+    tenant?._id,
+  ]);
 
   useEffect(() => {
     if (activeTab === 'policies') void loadPolicies();
-  }, [activeTab, policiesPage, policiesSearch, policiesCatFilter, policiesStatusFilter, policiesSort, tenant?._id]);
+  }, [
+    activeTab,
+    policiesPage,
+    policiesSearch,
+    policiesCatFilter,
+    policiesStatusFilter,
+    policiesSort,
+    tenant?._id,
+  ]);
 
   useEffect(() => {
     if (activeTab === 'goals') void loadGoals();
@@ -455,13 +515,22 @@ export function HrManagementPage() {
 
   useEffect(() => {
     if (activeTab === 'performance') void loadReviews();
-  }, [activeTab, reviewsPage, reviewsStatus, reviewsSearch, reviewsSortBy, reviewsSortOrder, tenant?._id]);
+  }, [
+    activeTab,
+    reviewsPage,
+    reviewsStatus,
+    reviewsSearch,
+    reviewsSortBy,
+    reviewsSortOrder,
+    tenant?._id,
+  ]);
 
   const switchTab = (tab: HrTab, empId?: string) => {
     setActiveTab(tab);
     if (empId) setSelectedEmpId(empId);
     const nextParams: Record<string, string> = { tab };
-    if (empId || (tab === 'profile' && selectedEmpId)) nextParams.employeeId = empId || selectedEmpId;
+    if (empId || (tab === 'profile' && selectedEmpId))
+      nextParams.employeeId = empId || selectedEmpId;
     setSearchParams(nextParams, { replace: true });
   };
 
@@ -518,7 +587,7 @@ export function HrManagementPage() {
     setEmpModalOpen(true);
   };
 
-  const handleSaveEmployee = async (e: FormEvent) => {
+  const handleSaveEmployee = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     setErrorMsg('');
     const payload = {
@@ -555,7 +624,7 @@ export function HrManagementPage() {
       }
       setEmpModalOpen(false);
       await loadBase();
-      if (activeTab === 'profile' && editingEmp && editingEmp._id === selectedEmpId) {
+      if (activeTab === 'profile' && editingEmp?._id === selectedEmpId) {
         await loadProfile360(selectedEmpId);
       }
     } catch (err: unknown) {
@@ -591,7 +660,7 @@ export function HrManagementPage() {
     setBenefitModalOpen(true);
   };
 
-  const handleSaveBenefit = async (e: FormEvent) => {
+  const handleSaveBenefit = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     const payload = {
       name: benName,
@@ -615,7 +684,7 @@ export function HrManagementPage() {
     await Promise.all([loadBenefits(), loadBase()]);
   };
 
-  const handleSaveEnrollment = async (e: FormEvent) => {
+  const handleSaveEnrollment = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     if (!enrollBenefit) return;
     await apiClient.patch(`/organization/hr/benefits/${enrollBenefit._id}/enrollment`, {
@@ -626,7 +695,7 @@ export function HrManagementPage() {
     await Promise.all([loadBenefits(), loadBase()]);
   };
 
-  const handleCreateGoal = async (e: FormEvent) => {
+  const handleCreateGoal = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     await apiClient.post('/organization/hr/goals', {
       employeeId: gEmpId,
@@ -661,7 +730,7 @@ export function HrManagementPage() {
     await Promise.all([loadGoals(), loadBase()]);
   };
 
-  const handleCreateReview = async (e: FormEvent) => {
+  const handleCreateReview = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     await apiClient.post('/organization/hr/reviews', {
       employeeId: rEmpId,
@@ -713,7 +782,7 @@ export function HrManagementPage() {
     setPolicyModalOpen(true);
   };
 
-  const handleSavePolicy = async (e: FormEvent) => {
+  const handleSavePolicy = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     const payload = {
       title: pTitle,
@@ -737,9 +806,11 @@ export function HrManagementPage() {
   };
 
   const handleAcknowledgePolicy = async (policyId: string, employeeId: string) => {
-    const res = await apiClient.post(`/organization/hr/policies/${policyId}/acknowledge`, { employeeId });
+    const res = await apiClient.post(`/organization/hr/policies/${policyId}/acknowledge`, {
+      employeeId,
+    });
     setFeedback('Policy acknowledgment recorded.');
-    if (viewPolicy && viewPolicy._id === policyId && res.data) {
+    if (viewPolicy?._id === policyId && res.data) {
       setViewPolicy(res.data);
     }
     await Promise.all([loadPolicies(), loadBase()]);
@@ -748,8 +819,15 @@ export function HrManagementPage() {
     }
   };
 
+  const getValueForSortField = (emp: EmployeeRecord, field: string) => {
+    const val = (emp as unknown as Record<string, unknown>)[field];
+    if (typeof val === 'string') return val.toLowerCase();
+    if (typeof val === 'number') return String(val);
+    return '';
+  };
+
   const filteredEmployees = useMemo(() => {
-    const filtered = employees.filter((emp) => {
+    const filtered = employees.filter(emp => {
       if (empStatusFilter !== 'All' && emp.status !== empStatusFilter) return false;
       if (empSearch) {
         const q = empSearch.toLowerCase();
@@ -766,20 +844,21 @@ export function HrManagementPage() {
     const mul = dir === 'desc' ? -1 : 1;
     return [...filtered].sort((a, b) => {
       if (field === 'baseMonthlySalary') return (a.baseMonthlySalary - b.baseMonthlySalary) * mul;
-      const av = String((a as unknown as Record<string, unknown>)[field] ?? '').toLowerCase();
-      const bv = String((b as unknown as Record<string, unknown>)[field] ?? '').toLowerCase();
-      return av.localeCompare(bv) * mul;
+      return getValueForSortField(a, field).localeCompare(getValueForSortField(b, field)) * mul;
     });
   }, [employees, empStatusFilter, empSearch, empSort]);
 
   const EMP_PAGE_SIZE = 9;
   const empTotalPages = Math.max(1, Math.ceil(filteredEmployees.length / EMP_PAGE_SIZE));
   const safeEmpPage = Math.min(empPage, empTotalPages);
-  const pagedEmployees = filteredEmployees.slice((safeEmpPage - 1) * EMP_PAGE_SIZE, safeEmpPage * EMP_PAGE_SIZE);
+  const pagedEmployees = filteredEmployees.slice(
+    (safeEmpPage - 1) * EMP_PAGE_SIZE,
+    safeEmpPage * EMP_PAGE_SIZE
+  );
 
   const handleGoalsSort = (field: string) => {
     if (goalsSortBy === field) {
-      setGoalsSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+      setGoalsSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setGoalsSortBy(field);
       setGoalsSortOrder(field === 'dueDate' ? 'asc' : 'desc');
@@ -789,7 +868,7 @@ export function HrManagementPage() {
 
   const handleReviewsSort = (field: string) => {
     if (reviewsSortBy === field) {
-      setReviewsSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+      setReviewsSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setReviewsSortBy(field);
       setReviewsSortOrder(field === 'employeeName' ? 'asc' : 'desc');
@@ -799,21 +878,191 @@ export function HrManagementPage() {
 
   const statusPill = (status: string) => {
     const styles: Record<string, string> = {
-      Active: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
-      Completed: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
-      Acknowledged: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
-      'On Track': 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
-      Submitted: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
-      'On Leave': 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
-      'At Risk': 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
-      Draft: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+      Active:
+        'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+      Completed:
+        'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+      Acknowledged:
+        'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800',
+      'On Track':
+        'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
+      Submitted:
+        'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800',
+      'On Leave':
+        'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
+      'At Risk':
+        'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800',
+      Draft:
+        'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
     };
     return (
-      <span className={`inline-flex px-2 py-0.5 text-[11px] font-medium rounded-md border ${styles[status] || styles.Draft}`}>
+      <span
+        className={`inline-flex px-2 py-0.5 text-[11px] font-medium rounded-md border ${styles[status] || styles.Draft}`}
+      >
         {status}
       </span>
     );
   };
+
+  // Benefits Content Rendering
+  let benefitsContent: React.ReactNode;
+  if (benefitsLoading) {
+    benefitsContent = (
+      <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+        Loading benefit plans...
+      </div>
+    );
+  } else if (benefits.length === 0) {
+    benefitsContent = (
+      <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+        No HR policies match your filters.
+      </div>
+    );
+  } else {
+    benefitsContent = (
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {benefits.map(b => (
+          <div
+            key={b._id}
+            className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <div className="font-mono text-[11px] text-slate-400">
+                  {b.code} · {b.category}
+                </div>
+                <h3 className="text-sm font-semibold">{b.name}</h3>
+                <div className="text-xs text-slate-500">
+                  {b.provider || 'Internal Plan'} · {b.eligibility}
+                </div>
+              </div>
+              <span className="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 rounded">
+                {b.enrolledEmployeeIds?.length ?? 0} enrolled
+              </span>
+            </div>
+            {b.description && <p className="text-xs text-slate-500">{b.description}</p>}
+            <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
+              <div>
+                <span className="text-slate-400 block text-[10px]">Employer Share</span>
+                <span className="font-mono font-semibold">
+                  {formatMoney(b.employerContribution)}/{b.frequency}
+                </span>
+              </div>
+              <div>
+                <span className="text-slate-400 block text-[10px]">Employee Share</span>
+                <span className="font-mono font-semibold">
+                  {formatMoney(b.employeeContribution)}/{b.frequency}
+                </span>
+              </div>
+            </div>
+            {canWrite && (
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEnrollBenefit(b);
+                    setEnrollEmpIds(b.enrolledEmployeeIds || []);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-accent-soft text-accent rounded-lg"
+                >
+                  <UserCheck className="w-3.5 h-3.5" />
+                  <span>Manage Enrollment</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openBenefitModal(b)}
+                  className="text-xs text-slate-500 hover:underline"
+                >
+                  Edit
+                </button>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  // Policies Content Rendering
+  let policiesContent: React.ReactNode;
+  if (policiesLoading) {
+    policiesContent = (
+      <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+        Loading HR policies...
+      </div>
+    );
+  } else if (policies.length === 0) {
+    policiesContent = (
+      <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
+        No HR policies match your filters.
+      </div>
+    );
+  } else {
+    policiesContent = (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {policies.map(p => {
+          const ackCount = p.acknowledgedByEmployeeIds?.length ?? 0;
+          let pct = 0;
+          if (employees.length > 0) {
+            pct = Math.min(100, Math.round((ackCount / employees.length) * 100));
+          }
+          return (
+            <div
+              key={p._id}
+              className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <div className="font-mono text-[11px] text-slate-400">
+                    {p.policyCode} · v{p.version} · {p.category}
+                  </div>
+                  <h3 className="text-sm font-semibold">{p.title}</h3>
+                  <div className="text-[11px] text-slate-500">
+                    Effective {p.effectiveDate} {p.mandatoryAck ? '· Mandatory Sign-Off' : ''}
+                  </div>
+                </div>
+                {statusPill(p.status)}
+              </div>
+              {p.summary && <p className="text-xs text-slate-500">{p.summary}</p>}
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px]">
+                  <span className="text-slate-500">Employee Acknowledgment</span>
+                  <span className="font-mono font-semibold">
+                    {ackCount} / {employees.length} ({pct}%)
+                  </span>
+                </div>
+                <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-emerald-500 rounded-full"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <button
+                  type="button"
+                  onClick={() => setViewPolicy(p)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-accent-soft text-accent rounded-lg"
+                >
+                  <FileCheck2 className="w-3.5 h-3.5" />
+                  <span>Read & Acknowledge</span>
+                </button>
+                {canWrite && (
+                  <button
+                    type="button"
+                    onClick={() => openPolicyModal(p)}
+                    className="text-xs text-slate-500 hover:underline"
+                  >
+                    Edit Policy
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -837,19 +1086,23 @@ export function HrManagementPage() {
       {feedback && (
         <div className="px-4 py-2.5 text-xs font-medium bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded-lg flex items-center justify-between">
           <span>{feedback}</span>
-          <button type="button" onClick={() => setFeedback('')} className="underline ml-4">Dismiss</button>
+          <button type="button" onClick={() => setFeedback('')} className="underline ml-4">
+            Dismiss
+          </button>
         </div>
       )}
       {errorMsg && (
         <div className="px-4 py-2.5 text-xs font-medium bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-300 border border-red-200 dark:border-red-800 rounded-lg flex items-center justify-between">
           <span>{errorMsg}</span>
-          <button type="button" onClick={() => setErrorMsg('')} className="underline ml-4">Dismiss</button>
+          <button type="button" onClick={() => setErrorMsg('')} className="underline ml-4">
+            Dismiss
+          </button>
         </div>
       )}
 
       {/* Navigation Tabs */}
       <div className="flex flex-wrap gap-1.5 p-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-        {TABS.map((t) => (
+        {TABS.map(t => (
           <button
             key={t.id}
             type="button"
@@ -875,32 +1128,51 @@ export function HrManagementPage() {
                 <span>Active Workforce</span>
                 <Users className="w-4 h-4 text-sky-500" />
               </div>
-              <div className="text-2xl font-bold font-mono">{dashboard.summary.activeCount} / {dashboard.summary.totalEmployees}</div>
-              <div className="text-[11px] text-slate-500 mt-1">{dashboard.summary.onLeaveCount} on leave · {dashboard.summary.fullTimeCount} full-time</div>
+              <div className="text-2xl font-bold font-mono">
+                {dashboard.summary.activeCount} / {dashboard.summary.totalEmployees}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {dashboard.summary.onLeaveCount} on leave · {dashboard.summary.fullTimeCount}{' '}
+                full-time
+              </div>
             </div>
             <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
               <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
                 <span>Monthly Salary Base</span>
                 <Building2 className="w-4 h-4 text-emerald-500" />
               </div>
-              <div className="text-2xl font-bold font-mono">{formatMoney(dashboard.summary.totalMonthlyPayroll)}</div>
-              <div className="text-[11px] text-slate-500 mt-1">{dashboard.summary.activeBenefitsCount} benefit plans ({dashboard.summary.totalBenefitEnrollments} enrollments)</div>
+              <div className="text-2xl font-bold font-mono">
+                {formatMoney(dashboard.summary.totalMonthlyPayroll)}
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {dashboard.summary.activeBenefitsCount} benefit plans (
+                {dashboard.summary.totalBenefitEnrollments} enrollments)
+              </div>
             </div>
             <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
               <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
                 <span>Goals & OKRs</span>
                 <Target className="w-4 h-4 text-indigo-500" />
               </div>
-              <div className="text-2xl font-bold font-mono">{dashboard.summary.avgGoalProgress}%</div>
-              <div className="text-[11px] text-slate-500 mt-1">{dashboard.summary.activeGoalsCount} active objectives</div>
+              <div className="text-2xl font-bold font-mono">
+                {dashboard.summary.avgGoalProgress}%
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {dashboard.summary.activeGoalsCount} active objectives
+              </div>
             </div>
             <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
               <div className="flex items-center justify-between text-xs text-slate-500 mb-1">
                 <span>Performance & Policies</span>
                 <Award className="w-4 h-4 text-amber-500" />
               </div>
-              <div className="text-2xl font-bold font-mono">{dashboard.summary.avgRating} / 5.0</div>
-              <div className="text-[11px] text-slate-500 mt-1">{dashboard.summary.policyCompliancePct}% policy acknowledgment ({dashboard.summary.activePoliciesCount} policies)</div>
+              <div className="text-2xl font-bold font-mono">
+                {dashboard.summary.avgRating} / 5.0
+              </div>
+              <div className="text-[11px] text-slate-500 mt-1">
+                {dashboard.summary.policyCompliancePct}% policy acknowledgment (
+                {dashboard.summary.activePoliciesCount} policies)
+              </div>
             </div>
           </div>
 
@@ -908,13 +1180,18 @@ export function HrManagementPage() {
             <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
               <h3 className="text-sm font-semibold">Department Headcount & Cost</h3>
               <div className="space-y-2.5">
-                {dashboard.departmentBreakdown.map((d) => (
-                  <div key={d.department} className="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200/70 dark:border-slate-800">
+                {dashboard.departmentBreakdown.map(d => (
+                  <div
+                    key={d.department}
+                    className="flex items-center justify-between p-2.5 bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200/70 dark:border-slate-800"
+                  >
                     <div>
                       <div className="text-xs font-medium">{d.department}</div>
                       <div className="text-[11px] text-slate-500">{d.headcount} employee(s)</div>
                     </div>
-                    <div className="text-xs font-mono font-semibold">{formatMoney(d.monthlyPayroll)}/mo</div>
+                    <div className="text-xs font-mono font-semibold">
+                      {formatMoney(d.monthlyPayroll)}/mo
+                    </div>
                   </div>
                 ))}
               </div>
@@ -923,19 +1200,33 @@ export function HrManagementPage() {
             <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold">Key Employee Goals</h3>
-                <button type="button" onClick={() => switchTab('goals')} className="text-xs text-accent hover:underline">Manage</button>
+                <button
+                  type="button"
+                  onClick={() => switchTab('goals')}
+                  className="text-xs text-accent hover:underline"
+                >
+                  Manage
+                </button>
               </div>
               <div className="space-y-2.5">
-                {dashboard.goalsHighlights.map((g) => (
-                  <div key={g._id} className="p-2.5 bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200/70 dark:border-slate-800 space-y-1.5">
+                {dashboard.goalsHighlights.map(g => (
+                  <div
+                    key={g._id}
+                    className="p-2.5 bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200/70 dark:border-slate-800 space-y-1.5"
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <span className="text-xs font-medium truncate">{g.title}</span>
                       <span className="font-mono text-[11px] font-semibold">{g.progressPct}%</span>
                     </div>
                     <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${g.progressPct}%` }} />
+                      <div
+                        className="h-full bg-emerald-500 rounded-full"
+                        style={{ width: `${g.progressPct}%` }}
+                      />
                     </div>
-                    <div className="text-[11px] text-slate-500">{g.employeeName} · Due {g.dueDate}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {g.employeeName} · Due {g.dueDate}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -944,16 +1235,31 @@ export function HrManagementPage() {
             <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-semibold">Team Directory Snapshot</h3>
-                <button type="button" onClick={() => switchTab('employees')} className="text-xs text-accent hover:underline">All staff</button>
+                <button
+                  type="button"
+                  onClick={() => switchTab('employees')}
+                  className="text-xs text-accent hover:underline"
+                >
+                  All staff
+                </button>
               </div>
               <div className="space-y-2">
-                {dashboard.recentHires.map((emp) => (
-                  <div key={emp._id} className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-950">
+                {dashboard.recentHires.map(emp => (
+                  <div
+                    key={emp._id}
+                    className="flex items-center justify-between p-2 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-950"
+                  >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <img src={emp.avatarUrl || DEFAULT_AVATAR} alt={emp.fullName} className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700" />
+                      <img
+                        src={emp.avatarUrl || DEFAULT_AVATAR}
+                        alt={emp.fullName}
+                        className="w-8 h-8 rounded-full object-cover border border-slate-200 dark:border-slate-700"
+                      />
                       <div className="min-w-0">
                         <div className="text-xs font-medium truncate">{emp.fullName}</div>
-                        <div className="text-[11px] text-slate-500 truncate">{emp.designationTitle} · {emp.departmentName}</div>
+                        <div className="text-[11px] text-slate-500 truncate">
+                          {emp.designationTitle} · {emp.departmentName}
+                        </div>
                       </div>
                     </div>
                     <button
@@ -981,17 +1287,23 @@ export function HrManagementPage() {
                 <input
                   type="text"
                   value={empSearch}
-                  onChange={(e) => { setEmpSearch(e.target.value); setEmpPage(1); }}
+                  onChange={e => {
+                    setEmpSearch(e.target.value);
+                    setEmpPage(1);
+                  }}
                   placeholder="Search name, code, designation, department..."
                   className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
               </div>
               <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                {['All', 'Active', 'On Leave'].map((st) => (
+                {['All', 'Active', 'On Leave'].map(st => (
                   <button
                     key={st}
                     type="button"
-                    onClick={() => { setEmpStatusFilter(st); setEmpPage(1); }}
+                    onClick={() => {
+                      setEmpStatusFilter(st);
+                      setEmpPage(1);
+                    }}
                     className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
                       empStatusFilter === st
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -1005,7 +1317,10 @@ export function HrManagementPage() {
             </div>
             <select
               value={empSort}
-              onChange={(e) => { setEmpSort(e.target.value); setEmpPage(1); }}
+              onChange={e => {
+                setEmpSort(e.target.value);
+                setEmpPage(1);
+              }}
               className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
             >
               <option value="fullName:asc">Sort: Name (A–Z)</option>
@@ -1017,8 +1332,11 @@ export function HrManagementPage() {
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {pagedEmployees.map((emp) => (
-              <div key={emp._id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
+            {pagedEmployees.map(emp => (
+              <div
+                key={emp._id}
+                className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3"
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <img
@@ -1035,10 +1353,24 @@ export function HrManagementPage() {
                   {statusPill(emp.status)}
                 </div>
                 <div className="text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg space-y-1">
-                  <div className="flex justify-between"><span className="text-slate-400">Department</span><span className="font-medium truncate ml-2">{emp.departmentName}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-400">Branch</span><span className="truncate ml-2">{emp.branchName}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-400">Salary Structure</span><span className="truncate ml-2">{emp.salaryStructureName || 'Standard'}</span></div>
-                  <div className="flex justify-between"><span className="text-slate-400">Monthly Base</span><span className="font-mono font-semibold">{formatMoney(emp.baseMonthlySalary)}</span></div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Department</span>
+                    <span className="font-medium truncate ml-2">{emp.departmentName}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Branch</span>
+                    <span className="truncate ml-2">{emp.branchName}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Salary Structure</span>
+                    <span className="truncate ml-2">{emp.salaryStructureName || 'Standard'}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">Monthly Base</span>
+                    <span className="font-mono font-semibold">
+                      {formatMoney(emp.baseMonthlySalary)}
+                    </span>
+                  </div>
                 </div>
                 <div className="flex items-center justify-between pt-1">
                   <button
@@ -1072,26 +1404,32 @@ export function HrManagementPage() {
 
           <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
             <span className="tabular-nums">
-              Showing page <strong className="text-slate-900 dark:text-slate-100">{safeEmpPage}</strong> of{' '}
+              Showing page{' '}
+              <strong className="text-slate-900 dark:text-slate-100">{safeEmpPage}</strong> of{' '}
               <strong className="text-slate-900 dark:text-slate-100">{empTotalPages}</strong> ·{' '}
-              <strong className="text-slate-900 dark:text-slate-100">{filteredEmployees.length}</strong> staff
+              <strong className="text-slate-900 dark:text-slate-100">
+                {filteredEmployees.length}
+              </strong>{' '}
+              staff
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={safeEmpPage <= 1}
-                onClick={() => setEmpPage((p) => Math.max(1, p - 1))}
+                onClick={() => setEmpPage(p => Math.max(1, p - 1))}
                 className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
-                <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Previous</span>
               </button>
               <button
                 type="button"
                 disabled={safeEmpPage >= empTotalPages}
-                onClick={() => setEmpPage((p) => Math.min(empTotalPages, p + 1))}
+                onClick={() => setEmpPage(p => Math.min(empTotalPages, p + 1))}
                 className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
               >
-                <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                <span>Next</span>
+                <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
           </div>
@@ -1103,13 +1441,16 @@ export function HrManagementPage() {
         <div className="space-y-6">
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
             <div className="flex items-center gap-3">
-              <label className="text-xs font-medium text-slate-500">Select Employee:</label>
+              <label htmlFor="select-emp-profile" className="text-xs font-medium text-slate-500">
+                Select Employee:
+              </label>
               <select
+                id="select-emp-profile"
                 value={selectedEmpId}
-                onChange={(e) => switchTab('profile', e.target.value)}
+                onChange={e => switchTab('profile', e.target.value)}
                 className="px-3 py-2 text-xs font-medium bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
-                {employees.map((emp) => (
+                {employees.map(emp => (
                   <option key={emp._id} value={emp._id}>
                     {emp.fullName} ({emp.employeeCode} · {emp.designationTitle})
                   </option>
@@ -1148,17 +1489,24 @@ export function HrManagementPage() {
                       {statusPill(profile360.employee.status)}
                     </div>
                     <div className="text-xs text-slate-500">
-                      {profile360.employee.designationTitle} · {profile360.employee.departmentName} · {profile360.employee.branchName}
+                      {profile360.employee.designationTitle} · {profile360.employee.departmentName}{' '}
+                      · {profile360.employee.branchName}
                     </div>
                     <div className="text-[11px] text-slate-400 font-mono mt-0.5">
-                      {profile360.employee.employeeCode} · {profile360.employee.email} {profile360.employee.phone ? `· ${profile360.employee.phone}` : ''}
+                      {profile360.employee.employeeCode} · {profile360.employee.email}{' '}
+                      {profile360.employee.phone ? `· ${profile360.employee.phone}` : ''}
                     </div>
                   </div>
                 </div>
                 <div className="text-left md:text-right">
                   <div className="text-xs text-slate-400">Monthly Base Salary</div>
-                  <div className="text-xl font-bold font-mono">{formatMoney(profile360.employee.baseMonthlySalary)}</div>
-                  <div className="text-[11px] text-slate-500">{profile360.employee.salaryStructureName || 'Standard Template'} · {profile360.employee.shiftPattern}</div>
+                  <div className="text-xl font-bold font-mono">
+                    {formatMoney(profile360.employee.baseMonthlySalary)}
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    {profile360.employee.salaryStructureName || 'Standard Template'} ·{' '}
+                    {profile360.employee.shiftPattern}
+                  </div>
                 </div>
               </div>
 
@@ -1166,20 +1514,66 @@ export function HrManagementPage() {
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2 text-xs">
                   <h3 className="text-sm font-semibold mb-2">Personal & Emergency Information</h3>
-                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800"><span className="text-slate-400">Reporting Manager</span><span>{profile360.employee.managerName || 'Operations Director'}</span></div>
-                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800"><span className="text-slate-400">Employment Type</span><span>{profile360.employee.employmentType}</span></div>
-                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800"><span className="text-slate-400">Date of Birth / Gender</span><span>{profile360.employee.dateOfBirth || '—'} {profile360.employee.gender ? `· ${profile360.employee.gender}` : ''}</span></div>
-                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800"><span className="text-slate-400">Address</span><span>{profile360.employee.address || '—'}</span></div>
-                  <div className="flex justify-between py-1"><span className="text-slate-400">Emergency Contact</span><span>{profile360.employee.emergencyContactName || '—'} {profile360.employee.emergencyContactPhone ? `(${profile360.employee.emergencyContactPhone})` : ''}</span></div>
+                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-400">Reporting Manager</span>
+                    <span>{profile360.employee.managerName || 'Operations Director'}</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-400">Employment Type</span>
+                    <span>{profile360.employee.employmentType}</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-400">Date of Birth / Gender</span>
+                    <span>
+                      {profile360.employee.dateOfBirth || '—'}{' '}
+                      {profile360.employee.gender ? `· ${profile360.employee.gender}` : ''}
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-400">Address</span>
+                    <span>{profile360.employee.address || '—'}</span>
+                  </div>
+                  <div className="flex justify-between py-1">
+                    <span className="text-slate-400">Emergency Contact</span>
+                    <span>
+                      {profile360.employee.emergencyContactName || '—'}{' '}
+                      {profile360.employee.emergencyContactPhone
+                        ? `(${profile360.employee.emergencyContactPhone})`
+                        : ''}
+                    </span>
+                  </div>
                 </div>
 
                 <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-2 text-xs">
                   <h3 className="text-sm font-semibold mb-2">Bank, Tax & Compensation Rules</h3>
-                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800"><span className="text-slate-400">Bank Account</span><span>{profile360.employee.bankName || 'On File'} {profile360.employee.bankAccountLast4 ? `****${profile360.employee.bankAccountLast4}` : ''}</span></div>
-                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800"><span className="text-slate-400">PAN / Tax ID</span><span className="font-mono">{profile360.employee.taxIdPan || '—'}</span></div>
-                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800"><span className="text-slate-400">Salary Structure</span><span>{profile360.salaryStructure ? `${profile360.salaryStructure.name} (${profile360.salaryStructure.code})` : (profile360.employee.salaryStructureName || 'Standard')}</span></div>
-                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800"><span className="text-slate-400">Enrolled Benefits</span><span>{profile360.benefits.length} plan(s)</span></div>
-                  {profile360.employee.bioNotes && <div className="pt-1 text-slate-500">{profile360.employee.bioNotes}</div>}
+                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-400">Bank Account</span>
+                    <span>
+                      {profile360.employee.bankName || 'On File'}{' '}
+                      {profile360.employee.bankAccountLast4
+                        ? `****${profile360.employee.bankAccountLast4}`
+                        : ''}
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-400">PAN / Tax ID</span>
+                    <span className="font-mono">{profile360.employee.taxIdPan || '—'}</span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-400">Salary Structure</span>
+                    <span>
+                      {profile360.salaryStructure
+                        ? `${profile360.salaryStructure.name} (${profile360.salaryStructure.code})`
+                        : profile360.employee.salaryStructureName || 'Standard'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between py-1 border-b border-slate-100 dark:border-slate-800">
+                    <span className="text-slate-400">Enrolled Benefits</span>
+                    <span>{profile360.benefits.length} plan(s)</span>
+                  </div>
+                  {profile360.employee.bioNotes && (
+                    <div className="pt-1 text-slate-500">{profile360.employee.bioNotes}</div>
+                  )}
                 </div>
               </div>
 
@@ -1188,17 +1582,24 @@ export function HrManagementPage() {
                 <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
                   <h3 className="text-sm font-semibold">Leave Balances & Recent Payslips</h3>
                   <div className="grid grid-cols-2 gap-2">
-                    {profile360.leaveBalances.map((lb) => (
-                      <div key={lb._id} className="p-2.5 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs">
+                    {profile360.leaveBalances.map(lb => (
+                      <div
+                        key={lb._id}
+                        className="p-2.5 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs"
+                      >
                         <div className="font-medium">{lb.leaveTypeName}</div>
-                        <div className="font-mono font-bold text-sm mt-0.5">{lb.remainingDays}d left</div>
-                        <div className="text-[11px] text-slate-500">{lb.usedDays} used / {lb.allocatedDays} total</div>
+                        <div className="font-mono font-bold text-sm mt-0.5">
+                          {lb.remainingDays}d left
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          {lb.usedDays} used / {lb.allocatedDays} total
+                        </div>
                       </div>
                     ))}
                   </div>
                   <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
                     <div className="text-xs font-medium text-slate-500">Recent Payslips</div>
-                    {profile360.payslips.map((ps) => (
+                    {profile360.payslips.map(ps => (
                       <div key={ps._id} className="flex items-center justify-between text-xs py-1">
                         <span>{ps.periodLabel}</span>
                         <div className="flex items-center gap-2">
@@ -1207,37 +1608,55 @@ export function HrManagementPage() {
                         </div>
                       </div>
                     ))}
-                    {profile360.payslips.length === 0 && <div className="text-xs text-slate-400">No payslips yet.</div>}
+                    {profile360.payslips.length === 0 && (
+                      <div className="text-xs text-slate-400">No payslips yet.</div>
+                    )}
                   </div>
                 </div>
 
                 <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
                   <h3 className="text-sm font-semibold">Goals, Reviews & Policy Compliance</h3>
                   <div className="space-y-2">
-                    {profile360.goals.map((g) => (
-                      <div key={g._id} className="p-2 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs flex justify-between items-center">
+                    {profile360.goals.map(g => (
+                      <div
+                        key={g._id}
+                        className="p-2 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs flex justify-between items-center"
+                      >
                         <span className="truncate">{g.title}</span>
                         <span className="font-mono font-semibold ml-2">{g.progressPct}%</span>
                       </div>
                     ))}
-                    {profile360.reviews.slice(0, 2).map((rv) => (
-                      <div key={rv._id} className="p-2 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs flex justify-between items-center">
-                        <span>{rv.reviewPeriod} ({rv.reviewType})</span>
-                        <span className="font-mono font-semibold">{rv.rating}/5 · KPI {rv.kpiScore}%</span>
+                    {profile360.reviews.slice(0, 2).map(rv => (
+                      <div
+                        key={rv._id}
+                        className="p-2 bg-slate-50 dark:bg-slate-950 rounded-lg text-xs flex justify-between items-center"
+                      >
+                        <span>
+                          {rv.reviewPeriod} ({rv.reviewType})
+                        </span>
+                        <span className="font-mono font-semibold">
+                          {rv.rating}/5 · KPI {rv.kpiScore}%
+                        </span>
                       </div>
                     ))}
                   </div>
                   <div className="pt-2 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
                     <div className="text-xs font-medium text-slate-500">Active HR Policies</div>
-                    {profile360.policiesStatus.map((pol) => (
+                    {profile360.policiesStatus.map(pol => (
                       <div key={pol._id} className="flex items-center justify-between text-xs py-1">
-                        <span className="truncate">{pol.title} ({pol.policyCode})</span>
+                        <span className="truncate">
+                          {pol.title} ({pol.policyCode})
+                        </span>
                         {pol.acknowledged ? (
-                          <span className="text-emerald-600 font-medium inline-flex items-center gap-1 shrink-0"><CheckCircle2 className="w-3.5 h-3.5" /> Signed</span>
+                          <span className="text-emerald-600 font-medium inline-flex items-center gap-1 shrink-0">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Signed
+                          </span>
                         ) : (
                           <button
                             type="button"
-                            onClick={() => handleAcknowledgePolicy(pol._id, profile360.employee._id)}
+                            onClick={() =>
+                              handleAcknowledgePolicy(pol._id, profile360.employee._id)
+                            }
                             className="text-accent hover:underline font-medium shrink-0"
                           >
                             Acknowledge
@@ -1263,14 +1682,20 @@ export function HrManagementPage() {
                 <input
                   type="text"
                   value={benefitsSearch}
-                  onChange={(e) => { setBenefitsSearch(e.target.value); setBenefitsPage(1); }}
+                  onChange={e => {
+                    setBenefitsSearch(e.target.value);
+                    setBenefitsPage(1);
+                  }}
                   placeholder="Search plan, code, or provider..."
                   className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
               </div>
               <select
                 value={benefitsCatFilter}
-                onChange={(e) => { setBenefitsCatFilter(e.target.value); setBenefitsPage(1); }}
+                onChange={e => {
+                  setBenefitsCatFilter(e.target.value);
+                  setBenefitsPage(1);
+                }}
                 className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
                 <option value="All">All Categories</option>
@@ -1282,11 +1707,14 @@ export function HrManagementPage() {
                 <option value="Wellness">Wellness</option>
               </select>
               <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                {['All', 'Active', 'Inactive'].map((st) => (
+                {['All', 'Active', 'Inactive'].map(st => (
                   <button
                     key={st}
                     type="button"
-                    onClick={() => { setBenefitsStatusFilter(st); setBenefitsPage(1); }}
+                    onClick={() => {
+                      setBenefitsStatusFilter(st);
+                      setBenefitsPage(1);
+                    }}
                     className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
                       benefitsStatusFilter === st
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -1299,7 +1727,10 @@ export function HrManagementPage() {
               </div>
               <select
                 value={benefitsSort}
-                onChange={(e) => { setBenefitsSort(e.target.value); setBenefitsPage(1); }}
+                onChange={e => {
+                  setBenefitsSort(e.target.value);
+                  setBenefitsPage(1);
+                }}
                 className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
                 <option value="name:asc">Sort: Name (A–Z)</option>
@@ -1319,75 +1750,38 @@ export function HrManagementPage() {
               </button>
             )}
           </div>
-          {benefitsLoading ? (
-            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-              Loading benefit plans...
-            </div>
-          ) : benefits.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-              No benefit plans match your filters.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {benefits.map((b) => (
-                <div key={b._id} className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <div className="font-mono text-[11px] text-slate-400">{b.code} · {b.category}</div>
-                      <h3 className="text-sm font-semibold">{b.name}</h3>
-                      <div className="text-xs text-slate-500">{b.provider || 'Internal Plan'} · {b.eligibility}</div>
-                    </div>
-                    <span className="px-2 py-0.5 text-[11px] font-mono bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 rounded">
-                      {b.enrolledEmployeeIds?.length ?? 0} enrolled
-                    </span>
-                  </div>
-                  {b.description && <p className="text-xs text-slate-500">{b.description}</p>}
-                  <div className="grid grid-cols-2 gap-2 text-xs bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg">
-                    <div><span className="text-slate-400 block text-[10px]">Employer Share</span><span className="font-mono font-semibold">{formatMoney(b.employerContribution)}/{b.frequency}</span></div>
-                    <div><span className="text-slate-400 block text-[10px]">Employee Share</span><span className="font-mono font-semibold">{formatMoney(b.employeeContribution)}/{b.frequency}</span></div>
-                  </div>
-                  {canWrite && (
-                    <div className="flex items-center justify-between pt-1">
-                      <button
-                        type="button"
-                        onClick={() => { setEnrollBenefit(b); setEnrollEmpIds(b.enrolledEmployeeIds || []); }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-accent-soft text-accent rounded-lg"
-                      >
-                        <UserCheck className="w-3.5 h-3.5" />
-                        <span>Manage Enrollment</span>
-                      </button>
-                      <button type="button" onClick={() => openBenefitModal(b)} className="text-xs text-slate-500 hover:underline">
-                        Edit
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
+          {benefitsContent}
           {benefitsMeta && (
             <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
               <span className="tabular-nums">
-                Showing page <strong className="text-slate-900 dark:text-slate-100">{benefitsMeta.page}</strong> of{' '}
-                <strong className="text-slate-900 dark:text-slate-100">{benefitsMeta.totalPages}</strong> ·{' '}
-                <strong className="text-slate-900 dark:text-slate-100">{benefitsMeta.total}</strong> total plans
+                Showing page{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{benefitsMeta.page}</strong>{' '}
+                of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">
+                  {benefitsMeta.totalPages}
+                </strong>{' '}
+                ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{benefitsMeta.total}</strong>{' '}
+                total plans
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={benefitsMeta.page <= 1}
-                  onClick={() => setBenefitsPage((p) => Math.max(1, p - 1))}
+                  onClick={() => setBenefitsPage(p => Math.max(1, p - 1))}
                   className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
                 </button>
                 <button
                   type="button"
                   disabled={benefitsMeta.page >= benefitsMeta.totalPages}
-                  onClick={() => setBenefitsPage((p) => p + 1)}
+                  onClick={() => setBenefitsPage(p => p + 1)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -1400,14 +1794,20 @@ export function HrManagementPage() {
         <div className="space-y-4">
           <DataTable
             rows={goals}
-            rowKey={(r) => r._id}
+            rowKey={r => r._id}
             loading={goalsLoading}
             search={goalsSearch}
-            onSearchChange={(v) => { setGoalsSearch(v); setGoalsPage(1); }}
+            onSearchChange={v => {
+              setGoalsSearch(v);
+              setGoalsPage(1);
+            }}
             searchPlaceholder="Search goal title, employee, or category..."
             filterOptions={['All', 'On Track', 'At Risk', 'Completed']}
             activeFilter={goalsStatus}
-            onFilterChange={(v) => { setGoalsStatus(v); setGoalsPage(1); }}
+            onFilterChange={v => {
+              setGoalsStatus(v);
+              setGoalsPage(1);
+            }}
             sortBy={goalsSortBy}
             sortOrder={goalsSortOrder}
             onSortChange={handleGoalsSort}
@@ -1430,10 +1830,12 @@ export function HrManagementPage() {
                 key: 'title',
                 label: 'Objective / Key Result',
                 sortable: true,
-                render: (g) => (
+                render: g => (
                   <div>
                     <div className="text-xs font-semibold">{g.title}</div>
-                    <div className="text-[11px] text-slate-500">{g.category} · Weight {g.weightPct}%</div>
+                    <div className="text-[11px] text-slate-500">
+                      {g.category} · Weight {g.weightPct}%
+                    </div>
                   </div>
                 ),
               },
@@ -1441,7 +1843,7 @@ export function HrManagementPage() {
                 key: 'employeeName',
                 label: 'Owner',
                 sortable: true,
-                render: (g) => (
+                render: g => (
                   <div>
                     <div className="text-xs font-medium">{g.employeeName}</div>
                     <div className="text-[11px] text-slate-500">{g.departmentName}</div>
@@ -1452,38 +1854,62 @@ export function HrManagementPage() {
                 key: 'progressPct',
                 label: 'Progress',
                 sortable: true,
-                render: (g) => (
+                render: g => (
                   <div className="w-36 space-y-1">
                     <div className="flex justify-between text-[11px] font-mono">
                       <span>{g.progressPct}%</span>
-                      <span className="text-slate-400">{g.currentValue}/{g.targetValue}{g.unit}</span>
+                      <span className="text-slate-400">
+                        {g.currentValue}/{g.targetValue}
+                        {g.unit}
+                      </span>
                     </div>
                     <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                      <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${g.progressPct}%` }} />
+                      <div
+                        className="h-full bg-emerald-500 rounded-full"
+                        style={{ width: `${g.progressPct}%` }}
+                      />
                     </div>
                   </div>
                 ),
               },
-              { key: 'dueDate', label: 'Due Date', sortable: true, render: (g) => <span className="font-mono text-xs">{g.dueDate}</span> },
-              { key: 'status', label: 'Status', sortable: true, render: (g) => statusPill(g.status) },
+              {
+                key: 'dueDate',
+                label: 'Due Date',
+                sortable: true,
+                render: g => <span className="font-mono text-xs">{g.dueDate}</span>,
+              },
+              { key: 'status', label: 'Status', sortable: true, render: g => statusPill(g.status) },
               {
                 key: 'actions',
                 label: 'Actions',
                 align: 'right',
-                render: (g) =>
+                render: g =>
                   canWrite ? (
                     <div className="inline-flex items-center gap-1.5">
                       {g.progressPct < 100 && (
                         <>
-                          <button type="button" onClick={() => handleBumpGoal(g, g.progressPct + 10)} className="px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50">
+                          <button
+                            type="button"
+                            onClick={() => handleBumpGoal(g, g.progressPct + 10)}
+                            className="px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded hover:bg-slate-50"
+                          >
                             +10%
                           </button>
-                          <button type="button" onClick={() => handleBumpGoal(g, 100)} className="px-2 py-1 text-[11px] bg-emerald-600 text-white rounded">
+                          <button
+                            type="button"
+                            onClick={() => handleBumpGoal(g, 100)}
+                            className="px-2 py-1 text-[11px] bg-emerald-600 text-white rounded"
+                          >
                             Complete
                           </button>
                         </>
                       )}
-                      <button type="button" onClick={() => handleDeleteGoal(g._id)} className="p-1 text-slate-400 hover:text-red-600" aria-label="Delete goal">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteGoal(g._id)}
+                        className="p-1 text-slate-400 hover:text-red-600"
+                        aria-label="Delete goal"
+                      >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
@@ -1499,14 +1925,20 @@ export function HrManagementPage() {
         <div className="space-y-4">
           <DataTable
             rows={reviews}
-            rowKey={(r) => r._id}
+            rowKey={r => r._id}
             loading={reviewsLoading}
             search={reviewsSearch}
-            onSearchChange={(v) => { setReviewsSearch(v); setReviewsPage(1); }}
+            onSearchChange={v => {
+              setReviewsSearch(v);
+              setReviewsPage(1);
+            }}
             searchPlaceholder="Search employee, period, or reviewer..."
             filterOptions={['All', 'Draft', 'Submitted', 'Acknowledged']}
             activeFilter={reviewsStatus}
-            onFilterChange={(v) => { setReviewsStatus(v); setReviewsPage(1); }}
+            onFilterChange={v => {
+              setReviewsStatus(v);
+              setReviewsPage(1);
+            }}
             sortBy={reviewsSortBy}
             sortOrder={reviewsSortOrder}
             onSortChange={handleReviewsSort}
@@ -1529,10 +1961,12 @@ export function HrManagementPage() {
                 key: 'employeeName',
                 label: 'Employee',
                 sortable: true,
-                render: (r) => (
+                render: r => (
                   <div>
                     <div className="text-xs font-medium">{r.employeeName}</div>
-                    <div className="text-[11px] text-slate-500">{r.departmentName} · Reviewer: {r.reviewerName}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {r.departmentName} · Reviewer: {r.reviewerName}
+                    </div>
                   </div>
                 ),
               },
@@ -1540,7 +1974,7 @@ export function HrManagementPage() {
                 key: 'reviewPeriod',
                 label: 'Cycle',
                 sortable: true,
-                render: (r) => (
+                render: r => (
                   <div>
                     <div className="text-xs font-medium">{r.reviewPeriod}</div>
                     <div className="text-[11px] text-slate-500">{r.reviewType}</div>
@@ -1551,7 +1985,7 @@ export function HrManagementPage() {
                 key: 'rating',
                 label: 'Rating & KPI',
                 sortable: true,
-                render: (r) => (
+                render: r => (
                   <div className="flex items-center gap-2 text-xs">
                     <span className="inline-flex items-center gap-1 font-mono font-semibold text-amber-600">
                       <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
@@ -1561,20 +1995,33 @@ export function HrManagementPage() {
                   </div>
                 ),
               },
-              { key: 'recommendation', label: 'Recommendation', sortable: true, render: (r) => <span className="text-xs font-medium">{r.recommendation}</span> },
-              { key: 'status', label: 'Status', sortable: true, render: (r) => statusPill(r.status) },
+              {
+                key: 'recommendation',
+                label: 'Recommendation',
+                sortable: true,
+                render: r => <span className="text-xs font-medium">{r.recommendation}</span>,
+              },
+              { key: 'status', label: 'Status', sortable: true, render: r => statusPill(r.status) },
               {
                 key: 'actions',
                 label: 'Actions',
                 align: 'right',
-                render: (r) => (
+                render: r => (
                   <div className="inline-flex items-center gap-2">
-                    <button type="button" onClick={() => setReviewDetail(r)} className="inline-flex items-center gap-1 px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded">
+                    <button
+                      type="button"
+                      onClick={() => setReviewDetail(r)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[11px] border border-slate-200 dark:border-slate-700 rounded"
+                    >
                       <Eye className="w-3 h-3" />
                       <span>Read</span>
                     </button>
                     {canWrite && r.status !== 'Acknowledged' && (
-                      <button type="button" onClick={() => handleAckReview(r._id)} className="px-2 py-1 text-[11px] bg-emerald-600 text-white rounded">
+                      <button
+                        type="button"
+                        onClick={() => handleAckReview(r._id)}
+                        className="px-2 py-1 text-[11px] bg-emerald-600 text-white rounded"
+                      >
                         Acknowledge
                       </button>
                     )}
@@ -1596,14 +2043,20 @@ export function HrManagementPage() {
                 <input
                   type="text"
                   value={policiesSearch}
-                  onChange={(e) => { setPoliciesSearch(e.target.value); setPoliciesPage(1); }}
+                  onChange={e => {
+                    setPoliciesSearch(e.target.value);
+                    setPoliciesPage(1);
+                  }}
                   placeholder="Search policy title, code, or summary..."
                   className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
               </div>
               <select
                 value={policiesCatFilter}
-                onChange={(e) => { setPoliciesCatFilter(e.target.value); setPoliciesPage(1); }}
+                onChange={e => {
+                  setPoliciesCatFilter(e.target.value);
+                  setPoliciesPage(1);
+                }}
                 className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
                 <option value="All">All Categories</option>
@@ -1615,11 +2068,14 @@ export function HrManagementPage() {
                 <option value="Data Privacy">Data Privacy</option>
               </select>
               <div className="flex gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                {['All', 'Active', 'Draft', 'Archived'].map((st) => (
+                {['All', 'Active', 'Draft', 'Archived'].map(st => (
                   <button
                     key={st}
                     type="button"
-                    onClick={() => { setPoliciesStatusFilter(st); setPoliciesPage(1); }}
+                    onClick={() => {
+                      setPoliciesStatusFilter(st);
+                      setPoliciesPage(1);
+                    }}
                     className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors ${
                       policiesStatusFilter === st
                         ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
@@ -1632,7 +2088,10 @@ export function HrManagementPage() {
               </div>
               <select
                 value={policiesSort}
-                onChange={(e) => { setPoliciesSort(e.target.value); setPoliciesPage(1); }}
+                onChange={e => {
+                  setPoliciesSort(e.target.value);
+                  setPoliciesPage(1);
+                }}
                 className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
                 <option value="createdAt:desc">Sort: Newest</option>
@@ -1652,82 +2111,38 @@ export function HrManagementPage() {
               </button>
             )}
           </div>
-          {policiesLoading ? (
-            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-              Loading HR policies...
-            </div>
-          ) : policies.length === 0 ? (
-            <div className="p-8 text-center text-xs text-slate-500 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
-              No HR policies match your filters.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {policies.map((p) => {
-                const ackCount = p.acknowledgedByEmployeeIds?.length ?? 0;
-                const pct = employees.length > 0 ? Math.min(100, Math.round((ackCount / employees.length) * 100)) : 0;
-                return (
-                  <div key={p._id} className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-mono text-[11px] text-slate-400">{p.policyCode} · v{p.version} · {p.category}</div>
-                        <h3 className="text-sm font-semibold">{p.title}</h3>
-                        <div className="text-[11px] text-slate-500">Effective {p.effectiveDate} {p.mandatoryAck ? '· Mandatory Sign-Off' : ''}</div>
-                      </div>
-                      {statusPill(p.status)}
-                    </div>
-                    {p.summary && <p className="text-xs text-slate-500">{p.summary}</p>}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[11px]">
-                        <span className="text-slate-500">Employee Acknowledgment</span>
-                        <span className="font-mono font-semibold">{ackCount} / {employees.length} ({pct}%)</span>
-                      </div>
-                      <div className="w-full h-1.5 bg-slate-200 dark:bg-slate-800 rounded-full overflow-hidden">
-                        <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${pct}%` }} />
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between pt-1">
-                      <button
-                        type="button"
-                        onClick={() => setViewPolicy(p)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium bg-accent-soft text-accent rounded-lg"
-                      >
-                        <FileCheck2 className="w-3.5 h-3.5" />
-                        <span>Read & Acknowledge</span>
-                      </button>
-                      {canWrite && (
-                        <button type="button" onClick={() => openPolicyModal(p)} className="text-xs text-slate-500 hover:underline">
-                          Edit Policy
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+          {policiesContent}
           {policiesMeta && (
             <div className="flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-xs text-slate-500">
               <span className="tabular-nums">
-                Showing page <strong className="text-slate-900 dark:text-slate-100">{policiesMeta.page}</strong> of{' '}
-                <strong className="text-slate-900 dark:text-slate-100">{policiesMeta.totalPages}</strong> ·{' '}
-                <strong className="text-slate-900 dark:text-slate-100">{policiesMeta.total}</strong> total policies
+                Showing page{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{policiesMeta.page}</strong>{' '}
+                of{' '}
+                <strong className="text-slate-900 dark:text-slate-100">
+                  {policiesMeta.totalPages}
+                </strong>{' '}
+                ·{' '}
+                <strong className="text-slate-900 dark:text-slate-100">{policiesMeta.total}</strong>{' '}
+                total policies
               </span>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={policiesMeta.page <= 1}
-                  onClick={() => setPoliciesPage((p) => Math.max(1, p - 1))}
+                  onClick={() => setPoliciesPage(p => Math.max(1, p - 1))}
                   className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" /><span>Previous</span>
+                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <span>Previous</span>
                 </button>
                 <button
                   type="button"
                   disabled={policiesMeta.page >= policiesMeta.totalPages}
-                  onClick={() => setPoliciesPage((p) => p + 1)}
+                  onClick={() => setPoliciesPage(p => p + 1)}
                   className="inline-flex items-center gap-1 px-3 py-1.5 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-40 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
-                  <span>Next</span><ChevronRight className="w-3.5 h-3.5" />
+                  <span>Next</span>
+                  <ChevronRight className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
@@ -1736,69 +2151,164 @@ export function HrManagementPage() {
       )}
 
       {/* MODAL: EMPLOYEE CREATE / EDIT */}
-      <Modal isOpen={empModalOpen} onClose={() => setEmpModalOpen(false)} title={editingEmp ? `Edit Profile — ${editingEmp.fullName}` : 'Onboard Employee'} maxWidthClass="max-w-4xl">
+      <Modal
+        isOpen={empModalOpen}
+        onClose={() => setEmpModalOpen(false)}
+        title={editingEmp ? `Edit Profile — ${editingEmp.fullName}` : 'Onboard Employee'}
+        maxWidthClass="max-w-4xl"
+      >
         <form onSubmit={handleSaveEmployee} className="space-y-4">
           <ImageUploadField
             label="Employee Portrait Photo"
             value={eAvatar}
             onChange={setEAvatar}
-            endpoint="/organization/upload-image"
+            endpoint={
+              editingEmp?._id
+                ? `/organization/upload-image/${editingEmp?._id}`
+                : '/organization/upload-image'
+            }
             fallbackImage={DEFAULT_AVATAR}
             compact
           />
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Full Name</label>
-              <input type="text" required value={eName} onChange={(e) => setEName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eName" className="block text-xs font-medium mb-1">
+                Full Name
+              </label>
+              <input
+                type="text"
+                id="eName"
+                required
+                value={eName}
+                onChange={e => setEName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Work Email</label>
-              <input type="email" required value={eEmail} onChange={(e) => setEEmail(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eEmail" className="block text-xs font-medium mb-1">
+                Work Email
+              </label>
+              <input
+                type="email"
+                id="eEmail"
+                required
+                value={eEmail}
+                onChange={e => setEEmail(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Phone</label>
-              <input type="text" value={ePhone} onChange={(e) => setEPhone(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="ePhone" className="block text-xs font-medium mb-1">
+                Phone
+              </label>
+              <input
+                type="text"
+                id="ePhone"
+                value={ePhone}
+                onChange={e => setEPhone(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Branch</label>
-              <select value={eBranchId} onChange={(e) => setEBranchId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {branches.map((b) => <option key={b._id} value={b._id}>{b.name}</option>)}
+              <label htmlFor="eBranch" className="block text-xs font-medium mb-1">
+                Branch
+              </label>
+              <select
+                id="eBranch"
+                value={eBranchId}
+                onChange={e => setEBranchId(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {branches.map(b => (
+                  <option key={b._id} value={b._id}>
+                    {b.name}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Department</label>
-              <input type="text" value={eDept} onChange={(e) => setEDept(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eDept" className="block text-xs font-medium mb-1">
+                Department
+              </label>
+              <input
+                type="text"
+                id="eDept"
+                value={eDept}
+                onChange={e => setEDept(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Designation</label>
-              <input type="text" value={eDesig} onChange={(e) => setEDesig(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eDesig" className="block text-xs font-medium mb-1">
+                Designation
+              </label>
+              <input
+                type="text"
+                id="eDesig"
+                value={eDesig}
+                onChange={e => setEDesig(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Monthly Salary ({currencySymbol})</label>
-              <input type="number" min={500} value={eSalary} onChange={(e) => setESalary(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label className="block text-xs font-medium mb-1">
+                Monthly Salary ({currencySymbol})
+              </label>
+              <input
+                type="number"
+                min={500}
+                value={eSalary}
+                onChange={e => setESalary(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Salary Structure</label>
-              <select value={eStructId} onChange={(e) => setEStructId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="eStructId" className="block text-xs font-medium mb-1">
+                Salary Structure
+              </label>
+              <select
+                id="eStructId"
+                value={eStructId}
+                onChange={e => setEStructId(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="">Default Structure</option>
-                {salaryStructures.map((s) => <option key={s._id} value={s._id}>{s.name}</option>)}
+                {salaryStructures.map(s => (
+                  <option key={s._id} value={s._id}>
+                    {s.name}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Employment Type</label>
-              <select value={eType} onChange={(e) => setEType(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="eType" className="block text-xs font-medium mb-1">
+                Employment Type
+              </label>
+              <select
+                id="eType"
+                value={eType}
+                onChange={e => setEType(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Full-Time">Full-Time</option>
                 <option value="Part-Time">Part-Time</option>
                 <option value="Contract">Contract</option>
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Status</label>
-              <select value={eStatus} onChange={(e) => setEStatus(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="eStatus" className="block text-xs font-medium mb-1">
+                Status
+              </label>
+              <select
+                id="eStatus"
+                value={eStatus}
+                onChange={e => setEStatus(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Active">Active</option>
                 <option value="On Leave">On Leave</option>
                 <option value="Terminated">Terminated</option>
@@ -1807,74 +2317,195 @@ export function HrManagementPage() {
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Bank Name</label>
-              <input type="text" value={eBankName} onChange={(e) => setEBankName(e.target.value)} placeholder="e.g., Nabil Bank" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eBankName" className="block text-xs font-medium mb-1">
+                Bank Name
+              </label>
+              <input
+                type="text"
+                id="eBankName"
+                value={eBankName}
+                onChange={e => setEBankName(e.target.value)}
+                placeholder="e.g., Nabil Bank"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Account Last 4 Digits</label>
-              <input type="text" maxLength={8} value={eBankLast4} onChange={(e) => setEBankLast4(e.target.value)} placeholder="4821" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eBankLast4" className="block text-xs font-medium mb-1">
+                Account Last 4 Digits
+              </label>
+              <input
+                type="text"
+                id="eBankLast4"
+                maxLength={8}
+                value={eBankLast4}
+                onChange={e => setEBankLast4(e.target.value)}
+                placeholder="4821"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Tax ID / PAN</label>
-              <input type="text" value={ePan} onChange={(e) => setEPan(e.target.value)} placeholder="PAN-10482910" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="ePan" className="block text-xs font-medium mb-1">
+                Tax ID / PAN
+              </label>
+              <input
+                type="text"
+                id="ePan"
+                value={ePan}
+                onChange={e => setEPan(e.target.value)}
+                placeholder="PAN-10482910"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Emergency Contact Name</label>
-              <input type="text" value={eEmergName} onChange={(e) => setEEmergName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eEmergName" className="block text-xs font-medium mb-1">
+                Emergency Contact Name
+              </label>
+              <input
+                type="text"
+                id="eEmergName"
+                value={eEmergName}
+                onChange={e => setEEmergName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Emergency Phone</label>
-              <input type="text" value={eEmergPhone} onChange={(e) => setEEmergPhone(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eEmergPhone" className="block text-xs font-medium mb-1">
+                Emergency Phone
+              </label>
+              <input
+                type="text"
+                id="eEmergPhone"
+                value={eEmergPhone}
+                onChange={e => setEEmergPhone(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Manager Name</label>
-              <input type="text" value={eManager} onChange={(e) => setEManager(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eManager" className="block text-xs font-medium mb-1">
+                Manager Name
+              </label>
+              <input
+                type="text"
+                id="eManager"
+                value={eManager}
+                onChange={e => setEManager(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Date of Birth</label>
-              <input type="date" value={eDob} onChange={(e) => setEDob(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eDob" className="block text-xs font-medium mb-1">
+                Date of Birth
+              </label>
+              <input
+                type="date"
+                id="eDob"
+                value={eDob}
+                onChange={e => setEDob(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Shift Pattern</label>
-              <input type="text" value={eShift} onChange={(e) => setEShift(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eShift" className="block text-xs font-medium mb-1">
+                Shift Pattern
+              </label>
+              <input
+                type="text"
+                id="eShift"
+                value={eShift}
+                onChange={e => setEShift(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Address</label>
-              <input type="text" value={eAddress} onChange={(e) => setEAddress(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="eAddress" className="block text-xs font-medium mb-1">
+                Address
+              </label>
+              <input
+                type="text"
+                id="eAddress"
+                value={eAddress}
+                onChange={e => setEAddress(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">HR Bio & Certifications</label>
-            <textarea rows={2} value={eBio} onChange={(e) => setEBio(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="eBio" className="block text-xs font-medium mb-1">
+              HR Bio & Certifications
+            </label>
+            <textarea
+              id="eBio"
+              rows={2}
+              value={eBio}
+              onChange={e => setEBio(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setEmpModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">{editingEmp ? 'Save Profile' : 'Create Employee'}</button>
+            <button
+              type="button"
+              onClick={() => setEmpModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              {editingEmp ? 'Save Profile' : 'Create Employee'}
+            </button>
           </div>
         </form>
       </Modal>
 
       {/* MODAL: BENEFIT PLAN */}
-      <Modal isOpen={benefitModalOpen} onClose={() => setBenefitModalOpen(false)} title={editingBenefit ? 'Edit Benefit Plan' : 'New Benefit Plan'}>
+      <Modal
+        isOpen={benefitModalOpen}
+        onClose={() => setBenefitModalOpen(false)}
+        title={editingBenefit ? 'Edit Benefit Plan' : 'New Benefit Plan'}
+      >
         <form onSubmit={handleSaveBenefit} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Plan Name</label>
-              <input type="text" required value={benName} onChange={(e) => setBenName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="benName" className="block text-xs font-medium mb-1">
+                Plan Name
+              </label>
+              <input
+                type="text"
+                id="benName"
+                required
+                value={benName}
+                onChange={e => setBenName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Code</label>
-              <input type="text" value={benCode} onChange={(e) => setBenCode(e.target.value)} placeholder="BEN-MED" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="benCode" className="block text-xs font-medium mb-1">
+                Code
+              </label>
+              <input
+                type="text"
+                id="benCode"
+                value={benCode}
+                onChange={e => setBenCode(e.target.value)}
+                placeholder="BEN-MED"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Category</label>
-              <select value={benCategory} onChange={(e) => setBenCategory(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="benCategory" className="block text-xs font-medium mb-1">
+                Category
+              </label>
+              <select
+                id="benCategory"
+                value={benCategory}
+                onChange={e => setBenCategory(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Health & Medical">Health & Medical</option>
                 <option value="Meal & Hospitality">Meal & Hospitality</option>
                 <option value="Retirement & PF">Retirement & PF</option>
@@ -1884,54 +2515,124 @@ export function HrManagementPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Provider</label>
-              <input type="text" value={benProvider} onChange={(e) => setBenProvider(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="benProvider" className="block text-xs font-medium mb-1">
+                Provider
+              </label>
+              <input
+                type="text"
+                id="benProvider"
+                value={benProvider}
+                onChange={e => setBenProvider(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Employer ({currencySymbol})</label>
-              <input type="number" min={0} value={benEmployer} onChange={(e) => setBenEmployer(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="benEmployer" className="block text-xs font-medium mb-1">
+                Employer ({currencySymbol})
+              </label>
+              <input
+                type="number"
+                min={0}
+                id="benEmployer"
+                value={benEmployer}
+                onChange={e => setBenEmployer(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Employee ({currencySymbol})</label>
-              <input type="number" min={0} value={benEmployee} onChange={(e) => setBenEmployee(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="benEmployee" className="block text-xs font-medium mb-1">
+                Employee ({currencySymbol})
+              </label>
+              <input
+                type="number"
+                min={0}
+                id="benEmployee"
+                value={benEmployee}
+                onChange={e => setBenEmployee(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Frequency</label>
-              <select value={benFrequency} onChange={(e) => setBenFrequency(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="benFrequency" className="block text-xs font-medium mb-1">
+                Frequency
+              </label>
+              <select
+                id="benFrequency"
+                value={benFrequency}
+                onChange={e => setBenFrequency(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Monthly">Monthly</option>
                 <option value="Annual">Annual</option>
               </select>
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Eligibility</label>
-            <input type="text" value={benEligibility} onChange={(e) => setBenEligibility(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="benEligibility" className="block text-xs font-medium mb-1">
+              Eligibility
+            </label>
+            <input
+              type="text"
+              id="benEligibility"
+              value={benEligibility}
+              onChange={e => setBenEligibility(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Description</label>
-            <textarea rows={2} value={benDesc} onChange={(e) => setBenDesc(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="benDesc" className="block text-xs font-medium mb-1">
+              Description
+            </label>
+            <textarea
+              id="benDesc"
+              rows={2}
+              value={benDesc}
+              onChange={e => setBenDesc(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setBenefitModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Save Plan</button>
+            <button
+              type="button"
+              onClick={() => setBenefitModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Save Plan
+            </button>
           </div>
         </form>
       </Modal>
 
       {/* MODAL: BENEFIT ENROLLMENT */}
-      <Modal isOpen={Boolean(enrollBenefit)} onClose={() => setEnrollBenefit(null)} title={enrollBenefit ? `Enrollment — ${enrollBenefit.name}` : 'Enrollment'}>
+      <Modal
+        isOpen={Boolean(enrollBenefit)}
+        onClose={() => setEnrollBenefit(null)}
+        title={enrollBenefit ? `Enrollment — ${enrollBenefit.name}` : 'Enrollment'}
+      >
         {enrollBenefit && (
           <form onSubmit={handleSaveEnrollment} className="space-y-4">
             <div className="max-h-72 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
-              {employees.map((emp) => (
-                <label key={emp._id} className="flex items-center justify-between p-2.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-950 cursor-pointer">
+              {employees.map(emp => (
+                <label
+                  htmlFor={`enroll-${emp._id}`}
+                  key={emp._id}
+                  className="flex items-center justify-between p-2.5 text-xs hover:bg-slate-50 dark:hover:bg-slate-950 cursor-pointer"
+                >
                   <div className="flex items-center gap-2">
                     <input
+                      id={`enroll-${emp._id}`}
                       type="checkbox"
                       checked={enrollEmpIds.includes(emp._id)}
-                      onChange={(e) => setEnrollEmpIds((prev) => (e.target.checked ? [...prev, emp._id] : prev.filter((id) => id !== emp._id)))}
+                      onChange={e =>
+                        setEnrollEmpIds(prev =>
+                          e.target.checked ? [...prev, emp._id] : prev.filter(id => id !== emp._id)
+                        )
+                      }
                     />
                     <span className="font-medium">{emp.fullName}</span>
                   </div>
@@ -1940,26 +2641,56 @@ export function HrManagementPage() {
               ))}
             </div>
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={() => setEnrollBenefit(null)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-              <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Save ({enrollEmpIds.length})</button>
+              <button
+                type="button"
+                onClick={() => setEnrollBenefit(null)}
+                className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+                Save ({enrollEmpIds.length})
+              </button>
             </div>
           </form>
         )}
       </Modal>
 
       {/* MODAL: ASSIGN GOAL */}
-      <Modal isOpen={goalModalOpen} onClose={() => setGoalModalOpen(false)} title="Assign Employee Goal / OKR">
+      <Modal
+        isOpen={goalModalOpen}
+        onClose={() => setGoalModalOpen(false)}
+        title="Assign Employee Goal / OKR"
+      >
         <form onSubmit={handleCreateGoal} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Employee</label>
-              <select value={gEmpId} onChange={(e) => setGEmpId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {employees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName}</option>)}
+              <label htmlFor="gEmpId" className="block text-xs font-medium mb-1">
+                Employee
+              </label>
+              <select
+                id="gEmpId"
+                value={gEmpId}
+                onChange={e => setGEmpId(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {employees.map(emp => (
+                  <option key={emp._id} value={emp._id}>
+                    {emp.fullName}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Category</label>
-              <select value={gCategory} onChange={(e) => setGCategory(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="gCategory" className="block text-xs font-medium mb-1">
+                Category
+              </label>
+              <select
+                id="gCategory"
+                value={gCategory}
+                onChange={e => setGCategory(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Service Quality">Service Quality</option>
                 <option value="Culinary & Kitchen">Culinary & Kitchen</option>
                 <option value="Cost & Waste">Cost & Waste</option>
@@ -1969,57 +2700,150 @@ export function HrManagementPage() {
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Goal Title</label>
-            <input type="text" required value={gTitle} onChange={(e) => setGTitle(e.target.value)} placeholder="Reduce ticket turnaround under 12 mins" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="gTitle" className="block text-xs font-medium mb-1">
+              Goal Title
+            </label>
+            <input
+              id="gTitle"
+              type="text"
+              required
+              value={gTitle}
+              onChange={e => setGTitle(e.target.value)}
+              placeholder="Reduce ticket turnaround under 12 mins"
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Current Value</label>
-              <input type="number" min={0} value={gCurrent} onChange={(e) => setGCurrent(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="gCurrent" className="block text-xs font-medium mb-1">
+                Current Value
+              </label>
+              <input
+                id="gCurrent"
+                type="number"
+                min={0}
+                value={gCurrent}
+                onChange={e => setGCurrent(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Target Value</label>
-              <input type="number" min={1} value={gTarget} onChange={(e) => setGTarget(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="gTarget" className="block text-xs font-medium mb-1">
+                Target Value
+              </label>
+              <input
+                id="gTarget"
+                type="number"
+                min={1}
+                value={gTarget}
+                onChange={e => setGTarget(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Unit</label>
-              <input type="text" value={gUnit} onChange={(e) => setGUnit(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="gUnit" className="block text-xs font-medium mb-1">
+                Unit
+              </label>
+              <input
+                id="gUnit"
+                type="text"
+                value={gUnit}
+                onChange={e => setGUnit(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Due Date</label>
-              <input type="date" value={gDueDate} onChange={(e) => setGDueDate(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="gDueDate" className="block text-xs font-medium mb-1">
+                Due Date
+              </label>
+              <input
+                id="gDueDate"
+                type="date"
+                value={gDueDate}
+                onChange={e => setGDueDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Weight (%)</label>
-              <input type="number" min={5} max={100} value={gWeight} onChange={(e) => setGWeight(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="gWeight" className="block text-xs font-medium mb-1">
+                Weight (%)
+              </label>
+              <input
+                id="gWeight"
+                type="number"
+                min={5}
+                max={100}
+                value={gWeight}
+                onChange={e => setGWeight(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setGoalModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Create Goal</button>
+            <button
+              type="button"
+              onClick={() => setGoalModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Create Goal
+            </button>
           </div>
         </form>
       </Modal>
 
       {/* MODAL: LOG PERFORMANCE REVIEW */}
-      <Modal isOpen={reviewModalOpen} onClose={() => setReviewModalOpen(false)} title="Log Performance Review" maxWidthClass="max-w-2xl">
+      <Modal
+        isOpen={reviewModalOpen}
+        onClose={() => setReviewModalOpen(false)}
+        title="Log Performance Review"
+        maxWidthClass="max-w-2xl"
+      >
         <form onSubmit={handleCreateReview} className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Employee</label>
-              <select value={rEmpId} onChange={(e) => setREmpId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {employees.map((emp) => <option key={emp._id} value={emp._id}>{emp.fullName}</option>)}
+              <label htmlFor="rEmpId" className="block text-xs font-medium mb-1">
+                Employee
+              </label>
+              <select
+                id="rEmpId"
+                value={rEmpId}
+                onChange={e => setREmpId(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {employees.map(emp => (
+                  <option key={emp._id} value={emp._id}>
+                    {emp.fullName}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Review Period</label>
-              <input type="text" value={rPeriod} onChange={(e) => setRPeriod(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="rPeriod" className="block text-xs font-medium mb-1">
+                Review Period
+              </label>
+              <input
+                id="rPeriod"
+                type="text"
+                value={rPeriod}
+                onChange={e => setRPeriod(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Type</label>
-              <select value={rType} onChange={(e) => setRType(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="reviewType" className="block text-xs font-medium mb-1">
+                Type
+              </label>
+              <select
+                id="reviewType"
+                value={rType}
+                onChange={e => setRType(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Quarterly">Quarterly</option>
                 <option value="Annual">Annual</option>
                 <option value="Probation">Probation</option>
@@ -2028,16 +2852,44 @@ export function HrManagementPage() {
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Rating (1–5)</label>
-              <input type="number" min={1} max={5} step={0.1} value={rRating} onChange={(e) => setRRating(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="rRating" className="block text-xs font-medium mb-1">
+                Rating (1–5)
+              </label>
+              <input
+                id="rRating"
+                type="number"
+                min={1}
+                max={5}
+                step={0.1}
+                value={rRating}
+                onChange={e => setRRating(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">KPI Score (%)</label>
-              <input type="number" min={0} max={100} value={rKpiScore} onChange={(e) => setRKpiScore(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="rKpiScore" className="block text-xs font-medium mb-1">
+                KPI Score (%)
+              </label>
+              <input
+                id="rKpiScore"
+                type="number"
+                min={0}
+                max={100}
+                value={rKpiScore}
+                onChange={e => setRKpiScore(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Recommendation</label>
-              <select value={rRecommendation} onChange={(e) => setRRecommendation(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="reviewRecommendation" className="block text-xs font-medium mb-1">
+                Recommendation
+              </label>
+              <select
+                id="reviewRecommendation"
+                value={rRecommendation}
+                onChange={e => setRRecommendation(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Promote">Promote</option>
                 <option value="Merit Raise">Merit Raise</option>
                 <option value="Retain">Retain</option>
@@ -2046,55 +2898,129 @@ export function HrManagementPage() {
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Key Strengths</label>
-            <textarea rows={2} value={rStrengths} onChange={(e) => setRStrengths(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="reviewStrengths" className="block text-xs font-medium mb-1">
+              Key Strengths
+            </label>
+            <textarea
+              id="reviewStrengths"
+              rows={2}
+              value={rStrengths}
+              onChange={e => setRStrengths(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Areas for Improvement</label>
-            <textarea rows={2} value={rImprovements} onChange={(e) => setRImprovements(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="rImprovements" className="block text-xs font-medium mb-1">
+              Areas for Improvement
+            </label>
+            <textarea
+              id="rImprovements"
+              rows={2}
+              value={rImprovements}
+              onChange={e => setRImprovements(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setReviewModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Submit Review</button>
+            <button
+              type="button"
+              onClick={() => setReviewModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Submit Review
+            </button>
           </div>
         </form>
       </Modal>
 
       {/* MODAL: READ PERFORMANCE REVIEW */}
-      <Modal isOpen={Boolean(reviewDetail)} onClose={() => setReviewDetail(null)} title="Performance Review Summary">
+      <Modal
+        isOpen={Boolean(reviewDetail)}
+        onClose={() => setReviewDetail(null)}
+        title="Performance Review Summary"
+      >
         {reviewDetail && (
           <div className="space-y-3 text-xs">
             <div className="p-3 bg-slate-50 dark:bg-slate-950 rounded-lg flex justify-between items-center">
               <div>
                 <div className="font-semibold text-sm">{reviewDetail.employeeName}</div>
-                <div className="text-slate-500">{reviewDetail.reviewPeriod} · {reviewDetail.reviewType} · By {reviewDetail.reviewerName}</div>
+                <div className="text-slate-500">
+                  {reviewDetail.reviewPeriod} · {reviewDetail.reviewType} · By{' '}
+                  {reviewDetail.reviewerName}
+                </div>
               </div>
-              <div className="text-right font-mono font-bold text-sm">{reviewDetail.rating}/5 ({reviewDetail.kpiScore}%)</div>
+              <div className="text-right font-mono font-bold text-sm">
+                {reviewDetail.rating}/5 ({reviewDetail.kpiScore}%)
+              </div>
             </div>
-            <div><span className="font-semibold block mb-0.5">Strengths</span><p className="text-slate-600 dark:text-slate-400">{reviewDetail.strengths || '—'}</p></div>
-            <div><span className="font-semibold block mb-0.5">Growth Areas</span><p className="text-slate-600 dark:text-slate-400">{reviewDetail.improvements || '—'}</p></div>
-            <div><span className="font-semibold block mb-0.5">Recommendation</span><p className="text-slate-600 dark:text-slate-400">{reviewDetail.recommendation}</p></div>
+            <div>
+              <span className="font-semibold block mb-0.5">Strengths</span>
+              <p className="text-slate-600 dark:text-slate-400">{reviewDetail.strengths || '—'}</p>
+            </div>
+            <div>
+              <span className="font-semibold block mb-0.5">Growth Areas</span>
+              <p className="text-slate-600 dark:text-slate-400">
+                {reviewDetail.improvements || '—'}
+              </p>
+            </div>
+            <div>
+              <span className="font-semibold block mb-0.5">Recommendation</span>
+              <p className="text-slate-600 dark:text-slate-400">{reviewDetail.recommendation}</p>
+            </div>
           </div>
         )}
       </Modal>
 
       {/* MODAL: POLICY CREATE / EDIT */}
-      <Modal isOpen={policyModalOpen} onClose={() => setPolicyModalOpen(false)} title={editingPolicy ? 'Edit HR Policy' : 'Publish HR Policy'} maxWidthClass="max-w-2xl">
+      <Modal
+        isOpen={policyModalOpen}
+        onClose={() => setPolicyModalOpen(false)}
+        title={editingPolicy ? 'Edit HR Policy' : 'Publish HR Policy'}
+        maxWidthClass="max-w-2xl"
+      >
         <form onSubmit={handleSavePolicy} className="space-y-4">
           <div className="grid grid-cols-3 gap-3">
             <div className="col-span-2">
-              <label className="block text-xs font-medium mb-1">Policy Title</label>
-              <input type="text" required value={pTitle} onChange={(e) => setPTitle(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="policyTitle" className="block text-xs font-medium mb-1">
+                Policy Title
+              </label>
+              <input
+                type="text"
+                id="policyTitle"
+                required
+                value={pTitle}
+                onChange={e => setPTitle(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Code</label>
-              <input type="text" value={pCode} onChange={(e) => setPCode(e.target.value)} placeholder="POL-HYG" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="policyCode" className="block text-xs font-medium mb-1">
+                Code
+              </label>
+              <input
+                type="text"
+                id="policyCode"
+                value={pCode}
+                onChange={e => setPCode(e.target.value)}
+                placeholder="POL-HYG"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Category</label>
-              <select value={pCategory} onChange={(e) => setPCategory(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="policyCategory" className="block text-xs font-medium mb-1">
+                Category
+              </label>
+              <select
+                id="policyCategory"
+                value={pCategory}
+                onChange={e => setPCategory(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Code of Conduct">Code of Conduct</option>
                 <option value="Food Safety & Hygiene">Food Safety & Hygiene</option>
                 <option value="Attendance & Leave">Attendance & Leave</option>
@@ -2104,35 +3030,84 @@ export function HrManagementPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Version</label>
-              <input type="text" value={pVersion} onChange={(e) => setPVersion(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="policyVersion" className="block text-xs font-medium mb-1">
+                Version
+              </label>
+              <input
+                id="policyVersion"
+                type="text"
+                value={pVersion}
+                onChange={e => setPVersion(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Effective Date</label>
-              <input type="date" value={pEffective} onChange={(e) => setPEffective(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="policyEffective" className="block text-xs font-medium mb-1">
+                Effective Date
+              </label>
+              <input
+                id="policyEffective"
+                type="date"
+                value={pEffective}
+                onChange={e => setPEffective(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Summary</label>
-            <input type="text" value={pSummary} onChange={(e) => setPSummary(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="policySummary" className="block text-xs font-medium mb-1">
+              Summary
+            </label>
+            <input
+              id="policySummary"
+              type="text"
+              value={pSummary}
+              onChange={e => setPSummary(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Full Policy Guidelines</label>
-            <textarea rows={5} value={pContent} onChange={(e) => setPContent(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="policyContent" className="block text-xs font-medium mb-1">
+              Full Policy Guidelines
+            </label>
+            <textarea
+              id="policyContent"
+              rows={5}
+              value={pContent}
+              onChange={e => setPContent(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={pMandatory} onChange={(e) => setPMandatory(e.target.checked)} />
+            <input
+              type="checkbox"
+              checked={pMandatory}
+              onChange={e => setPMandatory(e.target.checked)}
+            />
             <span>Require mandatory acknowledgment from all active staff</span>
           </label>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setPolicyModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Save Policy</button>
+            <button
+              type="button"
+              onClick={() => setPolicyModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Save Policy
+            </button>
           </div>
         </form>
       </Modal>
 
       {/* MODAL: VIEW & ACKNOWLEDGE POLICY */}
-      <Modal isOpen={Boolean(viewPolicy)} onClose={() => setViewPolicy(null)} title={viewPolicy ? `${viewPolicy.title} (${viewPolicy.policyCode})` : 'Policy'} maxWidthClass="max-w-2xl">
+      <Modal
+        isOpen={Boolean(viewPolicy)}
+        onClose={() => setViewPolicy(null)}
+        title={viewPolicy ? `${viewPolicy.title} (${viewPolicy.policyCode})` : 'Policy'}
+        maxWidthClass="max-w-2xl"
+      >
         {viewPolicy && (
           <div className="space-y-4 text-xs">
             <div className="flex flex-wrap gap-2 text-slate-500">
@@ -2142,17 +3117,29 @@ export function HrManagementPage() {
               <span>·</span>
               <span>{viewPolicy.category}</span>
             </div>
-            {viewPolicy.summary && <div className="p-3 bg-slate-50 dark:bg-slate-950 rounded-lg font-medium">{viewPolicy.summary}</div>}
+            {viewPolicy.summary && (
+              <div className="p-3 bg-slate-50 dark:bg-slate-950 rounded-lg font-medium">
+                {viewPolicy.summary}
+              </div>
+            )}
             <div className="p-4 bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg whitespace-pre-wrap leading-relaxed">
               {viewPolicy.content || viewPolicy.summary || 'No detailed guidelines provided.'}
             </div>
             <div className="p-3 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-2">
-              <div className="font-semibold">Record Employee Acknowledgment ({viewPolicy.acknowledgedByEmployeeIds?.length ?? 0} signed)</div>
+              <div className="font-semibold">
+                Record Employee Acknowledgment ({viewPolicy.acknowledgedByEmployeeIds?.length ?? 0}{' '}
+                signed)
+              </div>
               <div className="flex gap-2">
-                <select value={ackEmpId} onChange={(e) => setAckEmpId(e.target.value)} className="flex-1 px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
-                  {employees.map((emp) => (
+                <select
+                  value={ackEmpId}
+                  onChange={e => setAckEmpId(e.target.value)}
+                  className="flex-1 px-3 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  {employees.map(emp => (
                     <option key={emp._id} value={emp._id}>
-                      {emp.fullName} {viewPolicy.acknowledgedByEmployeeIds?.includes(emp._id) ? '✓ Signed' : ''}
+                      {emp.fullName}{' '}
+                      {viewPolicy.acknowledgedByEmployeeIds?.includes(emp._id) ? '✓ Signed' : ''}
                     </option>
                   ))}
                 </select>

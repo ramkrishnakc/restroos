@@ -1,8 +1,83 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { apiClient } from '../services/api';
 import { useAppDispatch } from '../store';
-import { fetchUnreadNotificationsThunk, fetchWorkspaceContext, loginSuccessAction } from '../store/actions';
+import {
+  fetchUnreadNotificationsThunk,
+  fetchWorkspaceContext,
+  loginSuccessAction,
+} from '../store/actions';
+import { CarouselSlide } from '../types';
+import { Carousal } from '../components/ui/Carousal';
+
+const slideArray: CarouselSlide[] = [
+  {
+    id: 'sl_1',
+    title: 'Run Your Restaurant Effortlessly',
+    subtitle: 'Manage orders, tables, and staff from one sleek dashboard.',
+    imageUrl: '/src/assets/images/slide1.jpg',
+    active: true,
+    tag: 'All-in-One POS',
+  },
+  {
+    id: 'sl_2',
+    title: 'Turn Tables Faster',
+    subtitle: 'Track reservations, floor plans, and waitlists in real time.',
+    imageUrl: '/src/assets/images/slide2.jpg',
+    active: true,
+    tag: 'Smart Dining',
+  },
+  {
+    id: 'sl_3',
+    title: 'Zero Missed Orders',
+    subtitle: 'Send tickets straight from the table to the kitchen instantly.',
+    imageUrl: '/src/assets/images/slide3.jpg',
+    active: true,
+    tag: 'Kitchen Display',
+  },
+  {
+    id: 'sl_4',
+    title: 'Cut Food Waste',
+    subtitle: 'Track ingredients automatically and get low-stock alerts before you run out.',
+    imageUrl: '/src/assets/images/slide4.jpg',
+    active: true,
+    tag: 'Smart Stock',
+  },
+  {
+    id: 'sl_5',
+    title: 'Know Your Numbers',
+    subtitle: 'Monitor daily sales, peak hours, and top-selling dishes anywhere.',
+    imageUrl: '/src/assets/images/slide5.jpg',
+    active: true,
+    tag: 'Live Insights',
+  },
+  {
+    id: 'sl_6',
+    title: 'Split Bills in Seconds',
+    subtitle: 'Accept cards, QR codes, and cash with zero friction at the counter.',
+    imageUrl: '/src/assets/images/slide6.jpg',
+    active: true,
+    tag: 'Quick Billing',
+  },
+  {
+    id: 'sl_7',
+    title: 'Simplify Shift Scheduling',
+    subtitle: 'Track clock-ins, tips, and team performance with a few taps.',
+    imageUrl: '/src/assets/images/slide7.jpg',
+    active: true,
+    tag: 'Team Hub',
+  },
+];
+
+const getText = (str: string, initialized: boolean) => {
+  if (str === 'title') {
+    return initialized ? 'Sign in to your workspace' : 'Initialize workspace owner account';
+  }
+  if (str === 'button') {
+    return initialized ? 'Sign In' : 'Claim Owner Account & Launch RestroOS';
+  }
+  return '';
+};
 
 export function LoginPage() {
   const dispatch = useAppDispatch();
@@ -19,7 +94,7 @@ export function LoginPage() {
   useEffect(() => {
     apiClient
       .get('/auth/status')
-      .then((res) => {
+      .then(res => {
         setInitialized(Boolean(res.data.initialized));
         if (res.data.defaultEmail) setEmail(res.data.defaultEmail);
         if (res.data.workspaceName) setWorkspaceName(res.data.workspaceName);
@@ -30,20 +105,18 @@ export function LoginPage() {
       .finally(() => setChecking(false));
   }, []);
 
-  const handleSubmit = async (e: FormEvent) => {
+  const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
       const endpoint = initialized ? '/auth/login' : '/auth/claim-owner';
-      const payload = initialized
-        ? { email, password }
-        : { name, email, password, workspaceName };
+      const payload = initialized ? { email, password } : { name, email, password, workspaceName };
       const res = await apiClient.post(endpoint, payload);
       dispatch(loginSuccessAction(res.data.token, res.data.user));
       await dispatch(fetchWorkspaceContext() as never);
       await dispatch(fetchUnreadNotificationsThunk() as never);
-      navigate('/', { replace: true });
+      return navigate('/', { replace: true });
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       setError(msg || 'Authentication failed. Please check your credentials.');
@@ -55,25 +128,25 @@ export function LoginPage() {
   return (
     <div className="min-h-screen grid lg:grid-cols-2 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
       <div className="relative hidden lg:flex flex-col justify-between p-12 bg-slate-900 overflow-hidden">
-        <img
-          src="/src/assets/images/restro_woodfired_bistro_1796012070925.jpg"
-          alt="Wood-fired bistro dining table"
-          referrerPolicy="no-referrer"
-          className="absolute inset-0 w-full h-full object-cover opacity-55"
+        <Carousal
+          slides={slideArray}
+          className="absolute inset-0 w-full h-full object-cover opacity-95"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-slate-950/90 via-slate-950/40 to-slate-950/60" />
 
         <div className="relative z-10">
-          <div className="font-display text-2xl font-bold tracking-tight text-white">RestroOS</div>
+          <div className="font-display text-2xl font-bold tracking-tight text-amber-400">
+            RestroOS
+          </div>
           <p className="mt-1 text-sm text-slate-300">Hospitality & Multi-Venue Operations Suite</p>
         </div>
 
         <div className="relative z-10 max-w-md space-y-4">
-          <h1 className="font-display text-3xl font-semibold text-white leading-tight text-balance">
+          <h1 className="font-display text-xl font-semibold text-white leading-tight text-balance">
             Unified control for restaurants, cafes, bakeries, craft bars, and cloud kitchens.
           </h1>
-          <p className="text-sm text-slate-300 leading-relaxed">
-            Multi-tenant branch orchestration, live POS & kitchen display tickets, inventory procurement, payroll, reconciliation, and offline sync backed by NestJS and MongoDB.
+          <p className="text-xs text-slate-300 leading-relaxed">
+            Multi-tenant branch orchestration, live POS & kitchen display tickets, inventory
+            procurement, payroll, reconciliation, and offline sync backed by NestJS and MongoDB.
           </p>
           <div className="pt-2 flex items-center gap-3 text-xs text-slate-300">
             <span>Multi-Branch</span>
@@ -92,11 +165,7 @@ export function LoginPage() {
               RestroOS
             </div>
             <h2 className="font-display text-2xl font-semibold text-slate-900 dark:text-slate-100">
-              {checking
-                ? 'Connecting to RestroOS...'
-                : initialized
-                  ? 'Sign in to your workspace'
-                  : 'Initialize workspace owner account'}
+              {checking ? 'Connecting to RestroOS...' : getText('title', initialized)}
             </h2>
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
               {initialized
@@ -116,26 +185,34 @@ export function LoginPage() {
               {!initialized && (
                 <>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    <label
+                      htmlFor="workspaceName"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
                       Hospitality Group / Brand Name
                     </label>
                     <input
+                      id="workspaceName"
                       type="text"
                       required
                       value={workspaceName}
-                      onChange={(e) => setWorkspaceName(e.target.value)}
+                      onChange={e => setWorkspaceName(e.target.value)}
                       className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    <label
+                      htmlFor="name"
+                      className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
                       Owner Full Name
                     </label>
                     <input
+                      id="name"
                       type="text"
                       required
                       value={name}
-                      onChange={(e) => setName(e.target.value)}
+                      onChange={e => setName(e.target.value)}
                       className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
                     />
                   </div>
@@ -143,29 +220,37 @@ export function LoginPage() {
               )}
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                <label
+                  htmlFor="workEmail"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
                   Work Email
                 </label>
                 <input
+                  id="workEmail"
                   type="email"
                   required
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={e => setEmail(e.target.value)}
                   placeholder="owner@saffronhearth.com"
                   className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                <label
+                  htmlFor="password"
+                  className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+                >
                   {initialized ? 'Password' : 'Create Owner Password (min 6 chars)'}
                 </label>
                 <input
+                  id="password"
                   type="password"
                   required
                   minLength={6}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={e => setPassword(e.target.value)}
                   placeholder="Enter password"
                   className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
                 />
@@ -176,11 +261,7 @@ export function LoginPage() {
                 disabled={submitting}
                 className="w-full btn-accent py-2.5 px-4 text-sm font-medium rounded-lg transition-colors disabled:opacity-60"
               >
-                {submitting
-                  ? 'Authenticating...'
-                  : initialized
-                    ? 'Sign In'
-                    : 'Claim Owner Account & Launch RestroOS'}
+                {submitting ? 'Authenticating...' : getText('button', initialized)}
               </button>
             </form>
           )}
