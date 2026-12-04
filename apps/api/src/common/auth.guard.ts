@@ -16,7 +16,8 @@ import { Role, User } from '../database/schemas.ts';
 import { asCleanString, verifyAuthToken } from './security.ts';
 
 export const PERMISSIONS_KEY = 'restro_permissions';
-export const RequirePermissions = (...permissions: string[]) => SetMetadata(PERMISSIONS_KEY, permissions);
+export const RequirePermissions = (...permissions: string[]) =>
+  SetMetadata(PERMISSIONS_KEY, permissions);
 
 export interface AuthenticatedContext {
   userId: string;
@@ -34,20 +35,22 @@ export interface RequestWithAuth extends Request {
   auth?: AuthenticatedContext;
 }
 
-export const CurrentUser = createParamDecorator((_data: unknown, ctx: ExecutionContext): AuthenticatedContext => {
-  const req = ctx.switchToHttp().getRequest<RequestWithAuth>();
-  if (!req.auth) {
-    throw new UnauthorizedException('Authentication required');
+export const CurrentUser = createParamDecorator(
+  (_data: unknown, ctx: ExecutionContext): AuthenticatedContext => {
+    const req = ctx.switchToHttp().getRequest<RequestWithAuth>();
+    if (!req.auth) {
+      throw new UnauthorizedException('Authentication required');
+    }
+    return req.auth;
   }
-  return req.auth;
-});
+);
 
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
     @Inject(Reflector) private readonly reflector: Reflector,
     @Inject(getModelToken(User.name)) private readonly userModel: Model<User>,
-    @Inject(getModelToken(Role.name)) private readonly roleModel: Model<Role>,
+    @Inject(getModelToken(Role.name)) private readonly roleModel: Model<Role>
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -68,11 +71,14 @@ export class AuthGuard implements CanActivate {
     }
 
     const user = await this.userModel.findById(payload.sub).lean().exec();
-    if (!user || !user.isActive) {
+    if (!user?.isActive) {
       throw new UnauthorizedException('User account is inactive or missing');
     }
 
-    const role = await this.roleModel.findOne({ tenantId: user.tenantId, key: user.roleKey }).lean().exec();
+    const role = await this.roleModel
+      .findOne({ tenantId: user.tenantId, key: user.roleKey })
+      .lean()
+      .exec();
     const permissions = role?.permissions ?? [];
 
     let activeTenantId = String(user.tenantId);
@@ -104,10 +110,12 @@ export class AuthGuard implements CanActivate {
 
     if (requiredPermissions && requiredPermissions.length > 0) {
       const hasAll = requiredPermissions.every(
-        (perm) => permissions.includes(perm) || permissions.includes('platform:manage'),
+        perm => permissions.includes(perm) || permissions.includes('platform:manage')
       );
       if (!hasAll) {
-        throw new ForbiddenException(`Missing required permission: ${requiredPermissions.join(', ')}`);
+        throw new ForbiddenException(
+          `Missing required permission: ${requiredPermissions.join(', ')}`
+        );
       }
     }
 

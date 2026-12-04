@@ -10,3 +10,4 @@ dist-api/
 .mongo-data/
 uploads/
 upload/
+package-lock.json

@@ -28,7 +28,9 @@ function getTransporter(): { transporter: Transporter; fromAddress: string } | n
   const key = `${user}:${pass.length}`;
   if (!cachedTransporter || cachedKey !== key) {
     cachedTransporter = nodemailer.createTransport({
-      service: 'gmail',
+      host: 'smtp.gmail.com',
+      port: 465,
+      secure: true,
       auth: {
         user,
         pass,
