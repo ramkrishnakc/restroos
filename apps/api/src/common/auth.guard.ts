@@ -5,6 +5,7 @@ import {
   ForbiddenException,
   Inject,
   Injectable,
+  Optional,
   ServiceUnavailableException,
   SetMetadata,
   UnauthorizedException,
@@ -16,11 +17,16 @@ import { ALL_BRANCH_ROLES, ALL_PERMISSIONS, RoleKey } from '@restro/shared';
 import type { Request } from 'express';
 import { Model, Types } from 'mongoose';
 import { Branch, PlatformGlobalSettings, Role, Tenant, User } from '../database/schemas.ts';
+import { RedisService } from './redis.module.ts';
 import { asCleanString, verifyAuthToken } from './security.ts';
 
 export const PERMISSIONS_KEY = 'restro_permissions';
 export const RequirePermissions = (...permissions: string[]) =>
   SetMetadata(PERMISSIONS_KEY, permissions);
+
+export const ANY_PERMISSIONS_KEY = 'restro_any_permissions';
+export const RequireAnyPermissions = (...permissions: string[]) =>
+  SetMetadata(ANY_PERMISSIONS_KEY, permissions);
 
 export interface AuthenticatedContext {
   userId: string;
@@ -60,6 +66,7 @@ const SUSPENDED_MUTATION_ALLOWED_PREFIXES = [
   '/api/platform/settings',
   '/api/platform/roles',
   '/api/platform/subscriptions',
+  '/api/platform/plans',
 ];
 
 const PLATFORM_MODE_ALLOWED_PREFIXES = [
@@ -72,6 +79,65 @@ const PLATFORM_MODE_ALLOWED_PREFIXES = [
   '/api/media/',
 ];
 
+const FEATURE_PATH_RULES: Array<{ prefix: string; featureKey: string }> = [
+  { prefix: '/api/operations/pos', featureKey: 'pos' },
+  { prefix: '/api/operations/menu', featureKey: 'pos' },
+  { prefix: '/api/operations/menus', featureKey: 'pos' },
+  { prefix: '/api/operations/modifier-groups', featureKey: 'pos' },
+  { prefix: '/api/operations/price-lists', featureKey: 'pos' },
+  { prefix: '/api/operations/tax-categories', featureKey: 'pos' },
+  { prefix: '/api/operations/uoms', featureKey: 'pos' },
+  { prefix: '/api/operations/orders', featureKey: 'pos' },
+  { prefix: '/api/operations/kitchen', featureKey: 'kitchen' },
+  { prefix: '/api/operations/tables', featureKey: 'tables' },
+  { prefix: '/api/operations/reservations', featureKey: 'tables' },
+  { prefix: '/api/operations/online-orders', featureKey: 'onlineOrders' },
+  { prefix: '/api/operations/delivery', featureKey: 'delivery' },
+  { prefix: '/api/operations/deliveries', featureKey: 'delivery' },
+  { prefix: '/api/operations/catering', featureKey: 'catering' },
+  { prefix: '/api/operations/production', featureKey: 'production' },
+  { prefix: '/api/retail', featureKey: 'retail' },
+  { prefix: '/api/supply/inventory', featureKey: 'inventory' },
+  { prefix: '/api/supply/warehouses', featureKey: 'inventory' },
+  { prefix: '/api/supply/batches', featureKey: 'inventory' },
+  { prefix: '/api/supply/ledger', featureKey: 'inventory' },
+  { prefix: '/api/supply/adjustments', featureKey: 'inventory' },
+  { prefix: '/api/supply/counts', featureKey: 'inventory' },
+  { prefix: '/api/supply/issues', featureKey: 'inventory' },
+  { prefix: '/api/supply/receipts', featureKey: 'inventory' },
+  { prefix: '/api/supply/reservations', featureKey: 'inventory' },
+  { prefix: '/api/supply/transfers', featureKey: 'inventory' },
+  { prefix: '/api/supply/procurement', featureKey: 'procurement' },
+  { prefix: '/api/supply/suppliers', featureKey: 'procurement' },
+  { prefix: '/api/supply/purchase-orders', featureKey: 'procurement' },
+  { prefix: '/api/organization/hr', featureKey: 'hr' },
+  { prefix: '/api/organization/employees', featureKey: 'hr' },
+  { prefix: '/api/organization/attendance', featureKey: 'hr' },
+  { prefix: '/api/organization/leave', featureKey: 'hr' },
+  { prefix: '/api/organization/leaves', featureKey: 'hr' },
+  { prefix: '/api/organization/departments', featureKey: 'hr' },
+  { prefix: '/api/organization/designations', featureKey: 'hr' },
+  { prefix: '/api/organization/payroll', featureKey: 'payroll' },
+  { prefix: '/api/finance/payments', featureKey: 'finance' },
+  { prefix: '/api/finance/accounts', featureKey: 'finance' },
+  { prefix: '/api/finance/reconciliations', featureKey: 'finance' },
+  { prefix: '/api/finance/customers', featureKey: 'customers' },
+  { prefix: '/api/finance/campaigns', featureKey: 'customers' },
+  { prefix: '/api/governance/reports', featureKey: 'reports' },
+  { prefix: '/api/governance/audit', featureKey: 'reports' },
+  { prefix: '/api/governance/logs', featureKey: 'reports' },
+  { prefix: '/api/platform/integrations', featureKey: 'integrations' },
+];
+
+function resolveRequiredFeatureForPath(requestPath: string): string | null {
+  for (const rule of FEATURE_PATH_RULES) {
+    if (requestPath === rule.prefix || requestPath.startsWith(`${rule.prefix}/`)) {
+      return rule.featureKey;
+    }
+  }
+  return null;
+}
+
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
@@ -81,8 +147,57 @@ export class AuthGuard implements CanActivate {
     @Inject(getModelToken(Tenant.name)) private readonly tenantModel: Model<Tenant>,
     @Inject(getModelToken(Branch.name)) private readonly branchModel: Model<Branch>,
     @Inject(getModelToken(PlatformGlobalSettings.name))
-    private readonly globalSettingsModel: Model<PlatformGlobalSettings>
+    private readonly globalSettingsModel: Model<PlatformGlobalSettings>,
+    @Optional() @Inject(RedisService) private readonly redisService?: RedisService
   ) {}
+
+  private async getCachedGlobalSettings() {
+    const cacheKey = 'cache:global_settings';
+    const cached = await this.redisService?.getJson<{
+      maintenanceMode?: boolean;
+      maintenanceMessage?: string;
+    }>(cacheKey);
+    if (cached) return cached;
+
+    const fresh = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    if (fresh) {
+      await this.redisService?.setJson(
+        cacheKey,
+        {
+          maintenanceMode: Boolean(fresh.maintenanceMode),
+          maintenanceMessage: fresh.maintenanceMessage,
+        },
+        60
+      );
+    }
+    return fresh;
+  }
+
+  private async getCachedTenant(tenantId: string) {
+    const cacheKey = `cache:tenant:${tenantId}`;
+    const cached = await this.redisService?.getJson<{
+      _id: string;
+      name: string;
+      status: string;
+      featureMatrix?: Record<string, boolean>;
+    }>(cacheKey);
+    if (cached) return cached;
+
+    const fresh = await this.tenantModel.findById(tenantId).lean().exec();
+    if (fresh) {
+      await this.redisService?.setJson(
+        cacheKey,
+        {
+          _id: String(fresh._id),
+          name: fresh.name,
+          status: fresh.status,
+          featureMatrix: fresh.featureMatrix,
+        },
+        60
+      );
+    }
+    return fresh;
+  }
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const req = context.switchToHttp().getRequest<RequestWithAuth>();
@@ -101,6 +216,22 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid session subject');
     }
 
+    if (this.redisService) {
+      if (payload.jti) {
+        const isRevoked = await this.redisService.get(`revoked:jti:${payload.jti}`);
+        if (isRevoked) {
+          throw new UnauthorizedException('Session has been signed out. Please sign in again.');
+        }
+      }
+      const revokedBeforeRaw = await this.redisService.get(`revoked:user_before:${payload.sub}`);
+      if (revokedBeforeRaw) {
+        const revokedBefore = Number(revokedBeforeRaw);
+        if (Number.isFinite(revokedBefore) && (!payload.iat || payload.iat < revokedBefore)) {
+          throw new UnauthorizedException('Session invalidated due to account security update.');
+        }
+      }
+    }
+
     const user = await this.userModel.findById(payload.sub).lean().exec();
     if (!user?.isActive) {
       throw new UnauthorizedException('User account is inactive or missing');
@@ -109,7 +240,7 @@ export class AuthGuard implements CanActivate {
     const isSuperAdmin = user.roleKey === RoleKey.SUPER_ADMIN;
 
     const [globalSettings, role] = await Promise.all([
-      this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec(),
+      this.getCachedGlobalSettings(),
       isSuperAdmin
         ? this.roleModel
             .findOne({
@@ -165,7 +296,7 @@ export class AuthGuard implements CanActivate {
 
     const activeTenant =
       activeTenantId && Types.ObjectId.isValid(activeTenantId)
-        ? await this.tenantModel.findById(activeTenantId).lean().exec()
+        ? await this.getCachedTenant(activeTenantId)
         : null;
 
     if (!isSuperAdmin) {
@@ -175,6 +306,13 @@ export class AuthGuard implements CanActivate {
       if (activeTenant.status === 'Suspended') {
         throw new ForbiddenException(
           'This tenant workspace is suspended and frozen. Contact Platform Support.'
+        );
+      }
+
+      const featureKey = resolveRequiredFeatureForPath(requestPath);
+      if (featureKey && activeTenant.featureMatrix?.[featureKey] === false) {
+        throw new ForbiddenException(
+          `The "${featureKey}" module is disabled for your organization plan.`
         );
       }
     } else if (!activeTenantId) {
@@ -303,6 +441,22 @@ export class AuthGuard implements CanActivate {
       if (!hasAll) {
         throw new ForbiddenException(
           `Missing required permission: ${requiredPermissions.join(', ')}`
+        );
+      }
+    }
+
+    const requiredAnyPermissions = this.reflector.getAllAndOverride<string[]>(ANY_PERMISSIONS_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+
+    if (requiredAnyPermissions && requiredAnyPermissions.length > 0) {
+      const hasAny =
+        permissions.includes('platform:manage') ||
+        requiredAnyPermissions.some((perm) => permissions.includes(perm));
+      if (!hasAny) {
+        throw new ForbiddenException(
+          `Requires one of permissions: ${requiredAnyPermissions.join(', ')}`
         );
       }
     }

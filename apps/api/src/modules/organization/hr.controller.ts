@@ -19,6 +19,7 @@ import {
   AuthGuard,
   type AuthenticatedContext,
   CurrentUser,
+  RequireAnyPermissions,
   RequirePermissions,
 } from '../../common/auth.guard.ts';
 import {
@@ -908,6 +909,7 @@ export class HrController {
   }
 
   @Post('policies/:id/acknowledge')
+  @RequireAnyPermissions('hr:write', 'hr:read')
   async acknowledgePolicy(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,

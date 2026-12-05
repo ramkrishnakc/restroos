@@ -1624,6 +1624,43 @@ export class SubscriptionRecord extends Document {
 export const SubscriptionRecordSchema = SchemaFactory.createForClass(SubscriptionRecord);
 
 @Schema({ timestamps: true })
+export class SubscriptionPlan extends Document {
+  @Prop({ type: String, required: true, unique: true, trim: true })
+  code!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: '' })
+  tagline!: string;
+
+  @Prop({ type: Number, required: true })
+  monthlyPrice!: number;
+
+  @Prop({ type: Number, required: true })
+  annualPrice!: number;
+
+  @Prop({ type: Number, default: 1 })
+  maxBranches!: number;
+
+  @Prop({ type: Number, default: 15 })
+  maxUsers!: number;
+
+  @Prop({ type: [String], default: [] })
+  features!: string[];
+
+  @Prop({ type: Object, default: () => ({ ...DEFAULT_TENANT_FEATURES }) })
+  featureMatrix!: Record<string, boolean>;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+
+  @Prop({ type: Number, default: 0 })
+  sortOrder!: number;
+}
+export const SubscriptionPlanSchema = SchemaFactory.createForClass(SubscriptionPlan);
+
+@Schema({ timestamps: true })
 export class IntegrationConfig extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Tenant', required: false, index: true })
   tenantId?: Types.ObjectId;
@@ -1662,6 +1699,12 @@ export class StoredFile extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
   tenantId!: Types.ObjectId;
 
+  @Prop({ type: Types.ObjectId, ref: 'Branch', index: true })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
   @Prop({ type: String, required: true })
   originalName!: string;
 
@@ -1683,10 +1726,26 @@ export class StoredFile extends Document {
   @Prop({ type: String, default: '' })
   uploadedBy!: string;
 
+  @Prop({ type: String, default: '' })
+  uploadedByUserId!: string;
+
+  @Prop({ type: String, default: 'ALL_TENANT' })
+  visibilityScope!: 'ALL_TENANT' | 'ROLE_AND_USER' | 'ADMINS_ONLY';
+
+  @Prop({ type: [String], default: [] })
+  allowedRoleKeys!: string[];
+
+  @Prop({ type: [String], default: [] })
+  allowedUserIds!: string[];
+
+  @Prop({ type: [String], default: [] })
+  allowedPermissions!: string[];
+
   @Prop({ type: String, required: true })
   publicUrl!: string;
 }
 export const StoredFileSchema = SchemaFactory.createForClass(StoredFile);
+StoredFileSchema.index({ tenantId: 1, storedName: 1 });
 
 @Schema({ timestamps: true })
 export class AppNotification extends Document {
@@ -4299,8 +4358,14 @@ export class TenantSupportTicket extends Document {
   @Prop({ type: String, default: '' })
   tenantName!: string;
 
-  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  @Prop({ type: Types.ObjectId, ref: 'Branch', index: true })
   branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, default: '' })
+  branchCode!: string;
 
   @Prop({ type: String, required: true })
   ticketNumber!: string;
@@ -4312,7 +4377,16 @@ export class TenantSupportTicket extends Document {
   description!: string;
 
   @Prop({ type: String, default: 'Technical' })
-  category!: 'Billing' | 'Technical' | 'Security' | 'Feature Request' | 'Account' | 'Operations';
+  category!:
+    | 'Billing'
+    | 'Technical'
+    | 'Access & Roles'
+    | 'Integrations'
+    | 'Security'
+    | 'Feature Request'
+    | 'Account'
+    | 'Operations'
+    | 'Other';
 
   @Prop({ type: String, default: 'Medium' })
   priority!: 'Low' | 'Medium' | 'High' | 'Urgent';
@@ -4356,6 +4430,7 @@ export class TenantSupportTicket extends Document {
   }>;
 }
 export const TenantSupportTicketSchema = SchemaFactory.createForClass(TenantSupportTicket);
+TenantSupportTicketSchema.index({ tenantId: 1, branchId: 1 });
 
 @Schema({ timestamps: true })
 export class PlatformBroadcast extends Document {

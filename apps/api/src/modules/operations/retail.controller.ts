@@ -70,6 +70,7 @@ export class RetailController {
   }
 
   @Get('dashboard')
+  @RequirePermissions('pos:read')
   async getDashboard(
     @CurrentUser() auth: AuthenticatedContext,
     @Query('branchId') branchId?: string
@@ -144,6 +145,7 @@ export class RetailController {
 
   // --- BRANDS ---
   @Get('brands')
+  @RequirePermissions('pos:read')
   async listBrands(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -228,6 +230,7 @@ export class RetailController {
 
   // --- BUNDLES ---
   @Get('bundles')
+  @RequirePermissions('pos:read')
   async listBundles(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -322,6 +325,7 @@ export class RetailController {
 
   // --- LAYOUT ZONES ---
   @Get('layout-zones')
+  @RequirePermissions('pos:read')
   async listLayoutZones(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -423,6 +427,7 @@ export class RetailController {
 
   // --- SERIAL NUMBERS ---
   @Get('serials')
+  @RequirePermissions('pos:read')
   async listSerials(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -551,6 +556,7 @@ export class RetailController {
 
   // --- RETAIL RETURNS ---
   @Get('returns')
+  @RequirePermissions('pos:read')
   async listReturns(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -690,6 +696,7 @@ export class RetailController {
 
   // --- RETAIL SERVICES ---
   @Get('services')
+  @RequirePermissions('pos:read')
   async listServices(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -792,6 +799,7 @@ export class RetailController {
 
   // --- WARRANTIES ---
   @Get('warranties')
+  @RequirePermissions('pos:read')
   async listWarranties(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -923,6 +931,7 @@ export class RetailController {
 
   // --- RETAIL SETTINGS ---
   @Get('settings')
+  @RequirePermissions('pos:read')
   async getSettings(@CurrentUser() auth: AuthenticatedContext) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     return (

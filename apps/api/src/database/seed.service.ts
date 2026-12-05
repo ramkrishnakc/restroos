@@ -5,6 +5,7 @@ import {
   DEFAULT_TENANT_FEATURES,
   ROLE_DEFAULT_PERMISSIONS,
   RoleKey,
+  SUBSCRIPTION_PLANS,
   VenueType,
 } from '@restro/shared';
 import { Model, Types } from 'mongoose';
@@ -83,6 +84,7 @@ import {
   StockReceipt,
   StockReservation,
   StockTransfer,
+  SubscriptionPlan,
   SubscriptionRecord,
   Supplier,
   SupplierCatalogItem,
@@ -231,6 +233,8 @@ export class SeedService implements OnModuleInit {
     private readonly purchaseReturnModel: Model<PurchaseReturn>,
     @Inject(getModelToken(TenantSupportTicket.name))
     private readonly supportTicketModel: Model<TenantSupportTicket>,
+    @Inject(getModelToken(SubscriptionPlan.name))
+    private readonly subscriptionPlanModel: Model<SubscriptionPlan>,
     @Inject(getModelToken(PlatformBroadcast.name))
     private readonly broadcastModel: Model<PlatformBroadcast>,
     @Inject(getModelToken(PlatformGlobalSettings.name))
@@ -6485,14 +6489,58 @@ export class SeedService implements OnModuleInit {
       }
     }
 
-    // 5. Seed initial Help Desk support tickets if empty
+    // 4b. Seed database-backed SubscriptionPlan catalog if empty
+    if ((await this.subscriptionPlanModel.countDocuments().exec()) === 0) {
+      const planFeaturePresets: Record<string, Record<string, boolean>> = {
+        'starter-bistro': {
+          ...DEFAULT_TENANT_FEATURES,
+          catering: false,
+          production: false,
+          payroll: false,
+          procurement: false,
+          integrations: false,
+        },
+        'growth-multi-branch': {
+          ...DEFAULT_TENANT_FEATURES,
+          production: false,
+          payroll: false,
+        },
+        'enterprise-hospitality': { ...DEFAULT_TENANT_FEATURES },
+        'flagship-unlimited': { ...DEFAULT_TENANT_FEATURES },
+      };
+
+      await this.subscriptionPlanModel.create(
+        SUBSCRIPTION_PLANS.map((plan, idx) => ({
+          code: plan.id,
+          name: plan.name,
+          tagline: plan.tagline,
+          monthlyPrice: plan.monthlyPrice,
+          annualPrice: plan.annualPrice,
+          maxBranches: plan.maxBranches,
+          maxUsers: plan.maxUsers,
+          features: [...plan.features],
+          featureMatrix: planFeaturePresets[plan.id] ?? { ...DEFAULT_TENANT_FEATURES },
+          isActive: true,
+          sortOrder: idx + 1,
+        }))
+      );
+    }
+
+    // 5. Seed initial Help Desk support tickets if empty (branch-scoped)
     if ((await this.supportTicketModel.countDocuments().exec()) === 0 && allTenants.length > 0) {
       const t1 = allTenants.find((t) => t.slug === 'saffron-hearth') ?? allTenants[0]!;
       const t2 = allTenants.find((t) => t.slug === 'noir-bean-kitchens') ?? allTenants[0]!;
+      const [t1Flagship, t2Flagship] = await Promise.all([
+        this.branchModel.findOne({ tenantId: t1._id }).sort({ isFlagship: -1, createdAt: 1 }).lean().exec(),
+        this.branchModel.findOne({ tenantId: t2._id }).sort({ isFlagship: -1, createdAt: 1 }).lean().exec(),
+      ]);
       await this.supportTicketModel.create([
         {
           tenantId: t1._id,
           tenantName: t1.name,
+          branchId: t1Flagship?._id,
+          branchName: t1Flagship?.name ?? 'Main Branch',
+          branchCode: t1Flagship?.code ?? '',
           ticketNumber: 'SUP-2026-101',
           subject: 'IRD CBMS VAT webhook latency spike during dinner rush',
           description:
@@ -6523,6 +6571,9 @@ export class SeedService implements OnModuleInit {
         {
           tenantId: t2._id,
           tenantName: t2.name,
+          branchId: t2Flagship?._id,
+          branchName: t2Flagship?.name ?? 'Main Branch',
+          branchCode: t2Flagship?.code ?? '',
           ticketNumber: 'SUP-2026-102',
           subject: 'Requesting branch quota increase for Midtown expansion',
           description:
@@ -6535,6 +6586,22 @@ export class SeedService implements OnModuleInit {
           assignedToName: 'Platform Support',
         },
       ]);
+    } else {
+      // Backfill branchId/branchName/branchCode on existing support tickets missing branch metadata
+      const orphanTickets = await this.supportTicketModel
+        .find({ $or: [{ branchId: { $exists: false } }, { branchId: null }, { branchName: '' }] })
+        .exec();
+      for (const tk of orphanTickets) {
+        const b = tk.branchId
+          ? await this.branchModel.findById(tk.branchId).lean().exec()
+          : await this.branchModel.findOne({ tenantId: tk.tenantId }).sort({ isFlagship: -1, createdAt: 1 }).lean().exec();
+        if (b) {
+          tk.branchId = b._id as Types.ObjectId;
+          tk.branchName = b.name;
+          tk.branchCode = b.code;
+          await tk.save();
+        }
+      }
     }
 
     // 6. Seed initial platform broadcast if empty

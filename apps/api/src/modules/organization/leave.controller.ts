@@ -19,6 +19,7 @@ import {
   AuthGuard,
   type AuthenticatedContext,
   CurrentUser,
+  RequireAnyPermissions,
   RequirePermissions,
 } from '../../common/auth.guard.ts';
 import {
@@ -763,6 +764,7 @@ export class LeaveController {
   }
 
   @Post('requests')
+  @RequireAnyPermissions('hr:write', 'hr:read', 'attendance:read')
   async createRequest(
     @CurrentUser() auth: AuthenticatedContext,
     @Body() body: Record<string, unknown>
@@ -935,6 +937,7 @@ export class LeaveController {
   }
 
   @Patch('requests/:id/cancel')
+  @RequireAnyPermissions('hr:write', 'hr:read', 'attendance:read')
   async cancelRequest(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave request id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);

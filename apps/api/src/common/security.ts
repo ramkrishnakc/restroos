@@ -29,13 +29,21 @@ export interface TokenPayload {
   sub: string;
   tenantId: string;
   roleKey: string;
+  jti: string;
+  iat: number;
   exp: number;
 }
 
-export function signAuthToken(payload: Omit<TokenPayload, 'exp'>, ttlSeconds = 60 * 60 * 12): string {
+export function signAuthToken(
+  payload: Omit<TokenPayload, 'exp' | 'jti' | 'iat'>,
+  ttlSeconds = 60 * 60 * 12
+): string {
+  const nowSec = Math.floor(Date.now() / 1000);
   const fullPayload: TokenPayload = {
     ...payload,
-    exp: Math.floor(Date.now() / 1000) + ttlSeconds,
+    jti: crypto.randomUUID(),
+    iat: nowSec,
+    exp: nowSec + Math.max(60, ttlSeconds),
   };
   const encoded = Buffer.from(JSON.stringify(fullPayload)).toString('base64url');
   const sig = crypto.createHmac('sha256', getSessionSecret()).update(encoded).digest('base64url');
@@ -64,6 +72,34 @@ export function verifyAuthToken(token: string): TokenPayload | null {
     return parsed;
   } catch {
     return null;
+  }
+}
+
+export function sanitizeObjectInPlace(input: unknown, depth = 0): void {
+  if (!input || typeof input !== 'object' || depth > 10) return;
+  if (Array.isArray(input)) {
+    for (let i = 0; i < input.length; i++) {
+      const val = input[i];
+      if (typeof val === 'string' && val.includes('\0')) {
+        input[i] = val.replace(/\0/g, '');
+      } else {
+        sanitizeObjectInPlace(val, depth + 1);
+      }
+    }
+    return;
+  }
+  const obj = input as Record<string, unknown>;
+  for (const key of Object.keys(obj)) {
+    if (key.startsWith('$') || key === '__proto__' || key === 'constructor' || key === 'prototype') {
+      delete obj[key];
+      continue;
+    }
+    const val = obj[key];
+    if (typeof val === 'string' && val.includes('\0')) {
+      obj[key] = val.replace(/\0/g, '');
+    } else {
+      sanitizeObjectInPlace(val, depth + 1);
+    }
   }
 }
 

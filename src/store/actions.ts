@@ -103,6 +103,16 @@ export function logoutAction() {
   return { type: AUTH_LOGOUT };
 }
 
+export function logoutThunk() {
+  return async (dispatch: Dispatch) => {
+    try {
+      await apiClient.post('/auth/logout').catch(() => {});
+    } finally {
+      dispatch(logoutAction());
+    }
+  };
+}
+
 export function updateUserAction(user: Partial<AuthUserDTO>) {
   return { type: AUTH_UPDATE_USER, payload: user };
 }

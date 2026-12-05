@@ -24,6 +24,7 @@ import {
   AuthGuard,
   type AuthenticatedContext,
   CurrentUser,
+  RequireAnyPermissions,
   RequirePermissions,
 } from '../../common/auth.guard.ts';
 import { imageMulterOptions, MEDIA_ROOT } from '../../common/media.ts';
@@ -166,6 +167,7 @@ export class OperationsController {
   // =========================================================================
 
   @Get('menu')
+  @RequirePermissions('pos:read')
   async listMenuItems(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -348,6 +350,7 @@ export class OperationsController {
 
   // --- MENU CATEGORIES ---
   @Get('menu-categories')
+  @RequirePermissions('pos:read')
   async listMenuCategories(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -451,6 +454,7 @@ export class OperationsController {
 
   // --- MENUS & MENU BUILDER ---
   @Get('menus')
+  @RequirePermissions('pos:read')
   async listMenus(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -559,6 +563,7 @@ export class OperationsController {
 
   // --- MODIFIER GROUPS ---
   @Get('modifier-groups')
+  @RequirePermissions('pos:read')
   async listModifierGroups(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -669,6 +674,7 @@ export class OperationsController {
 
   // --- PRICE LISTS ---
   @Get('price-lists')
+  @RequirePermissions('pos:read')
   async listPriceLists(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -776,6 +782,7 @@ export class OperationsController {
 
   // --- TAX CATEGORIES ---
   @Get('tax-categories')
+  @RequirePermissions('pos:read')
   async listTaxCategories(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -864,6 +871,7 @@ export class OperationsController {
 
   // --- UNITS OF MEASUREMENT ---
   @Get('uoms')
+  @RequirePermissions('pos:read')
   async listUoms(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -927,6 +935,7 @@ export class OperationsController {
   // =========================================================================
 
   @Get('orders/summary')
+  @RequireAnyPermissions('pos:read', 'online_orders:read', 'delivery:read')
   async getOrdersSummary(
     @CurrentUser() auth: AuthenticatedContext,
     @Query('branchId') branchId?: string
@@ -973,6 +982,7 @@ export class OperationsController {
   }
 
   @Get('orders')
+  @RequireAnyPermissions('pos:read', 'online_orders:read', 'delivery:read')
   async listOrders(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -1028,6 +1038,7 @@ export class OperationsController {
   }
 
   @Get('orders/:id')
+  @RequireAnyPermissions('pos:read', 'online_orders:read', 'delivery:read')
   async getOrderDetails(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
@@ -1392,6 +1403,7 @@ export class OperationsController {
   }
 
   @Get('orders/:id/bill')
+  @RequirePermissions('pos:read')
   async getOrderIrdBill(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
@@ -1408,6 +1420,7 @@ export class OperationsController {
   }
 
   @Post('orders/:id/print')
+  @RequirePermissions('pos:write')
   async recordOrderBillPrint(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
@@ -1594,6 +1607,7 @@ export class OperationsController {
   // =========================================================================
 
   @Get('kitchen-tickets')
+  @RequirePermissions('kitchen:read')
   async listKitchenTickets(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -1707,6 +1721,7 @@ export class OperationsController {
   }
 
   @Get('kitchen-performance')
+  @RequirePermissions('kitchen:read')
   async getKitchenPerformance(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -1847,6 +1862,7 @@ export class OperationsController {
 
   // --- KITCHEN STATIONS ---
   @Get('kitchen-stations')
+  @RequirePermissions('kitchen:read')
   async listKitchenStations(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -1950,6 +1966,7 @@ export class OperationsController {
 
   // --- KITCHEN ROUTING RULES ---
   @Get('kitchen-routing')
+  @RequirePermissions('kitchen:read')
   async listKitchenRouting(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -3089,6 +3106,7 @@ export class OperationsController {
   }
 
   @Get('catering')
+  @RequirePermissions('catering:read')
   async listCatering(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -3184,6 +3202,7 @@ export class OperationsController {
   }
 
   @Get('production')
+  @RequirePermissions('production:read')
   async listProduction(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -3290,6 +3309,7 @@ export class OperationsController {
   }
 
   @Get('deliveries')
+  @RequirePermissions('delivery:read')
   async listDeliveries(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>

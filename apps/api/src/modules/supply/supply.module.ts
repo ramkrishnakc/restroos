@@ -19,6 +19,7 @@ import {
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { ALL_PERMISSIONS, PERMISSION_CATALOG, RoleKey } from '@restro/shared';
 import type { Response } from 'express';
 import { Model, Types } from 'mongoose';
 import crypto from 'node:crypto';
@@ -31,6 +32,7 @@ import {
   CurrentUser,
   RequirePermissions,
 } from '../../common/auth.guard.ts';
+import { RateLimit } from '../../common/rate-limit.guard.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -39,11 +41,13 @@ import {
   parsePaginationAndSort,
 } from '../../common/security.ts';
 import {
+  Branch,
   FinancialAccount,
   InventoryBatch,
   InventoryItem,
   InventoryLedgerEntry,
   PurchaseOrder,
+  Role,
   StockAdjustment,
   StockCount,
   StockIssue,
@@ -52,10 +56,73 @@ import {
   StockTransfer,
   StoredFile,
   Supplier,
+  User,
   Warehouse,
 } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
 import { ProcurementController } from './procurement.controller.ts';
+
+const ALLOWED_FILE_EXTENSIONS = new Set([
+  '.pdf',
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.webp',
+  '.gif',
+  '.csv',
+  '.txt',
+  '.xls',
+  '.xlsx',
+  '.doc',
+  '.docx',
+  '.json',
+  '.zip',
+]);
+
+const ALLOWED_FILE_MIME_PREFIXES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+  'application/pdf',
+  'text/csv',
+  'text/plain',
+  'application/json',
+  'application/zip',
+  'application/x-zip-compressed',
+  'application/msword',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.',
+];
+
+function parseStringArrayInput(raw: unknown, maxLen = 64): string[] {
+  if (Array.isArray(raw)) {
+    return Array.from(new Set(raw.map((v) => asCleanString(v, maxLen)).filter(Boolean)));
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return Array.from(new Set(parsed.map((v) => asCleanString(v, maxLen)).filter(Boolean)));
+        }
+      } catch {
+        // fall through to comma split
+      }
+    }
+    return Array.from(
+      new Set(
+        trimmed
+          .split(',')
+          .map((v) => asCleanString(v, maxLen))
+          .filter(Boolean)
+      )
+    );
+  }
+  return [];
+}
 
 const UPLOAD_ROOT = path.resolve(process.cwd(), 'uploads');
 fs.mkdirSync(UPLOAD_ROOT, { recursive: true });
@@ -106,10 +173,67 @@ export class SupplyController {
     @Inject(getModelToken(Supplier.name)) private readonly supplierModel: Model<Supplier>,
     @Inject(getModelToken(PurchaseOrder.name)) private readonly poModel: Model<PurchaseOrder>,
     @Inject(getModelToken(StoredFile.name)) private readonly fileModel: Model<StoredFile>,
+    @Inject(getModelToken(Branch.name)) private readonly branchModel: Model<Branch>,
+    @Inject(getModelToken(Role.name)) private readonly roleModel: Model<Role>,
+    @Inject(getModelToken(User.name)) private readonly userModel: Model<User>,
     @Inject(getModelToken(FinancialAccount.name))
     private readonly accountModel: Model<FinancialAccount>,
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
+
+  private canManageFileAcls(auth: AuthenticatedContext): boolean {
+    return (
+      auth.isSuperAdmin ||
+      auth.permissions.includes('platform:manage') ||
+      auth.roleKey === RoleKey.TENANT_OWNER ||
+      auth.roleKey === RoleKey.TENANT_ADMIN
+    );
+  }
+
+  private canUserAccessFile(
+    doc: {
+      tenantId?: Types.ObjectId | string;
+      branchId?: Types.ObjectId | string;
+      uploadedByUserId?: string;
+      visibilityScope?: string;
+      allowedRoleKeys?: string[];
+      allowedUserIds?: string[];
+      allowedPermissions?: string[];
+    },
+    auth: AuthenticatedContext
+  ): boolean {
+    if (!auth.isSuperAdmin && String(doc.tenantId) !== auth.activeTenantId) {
+      return false;
+    }
+    if (this.canManageFileAcls(auth)) {
+      return true;
+    }
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      doc.branchId &&
+      String(doc.branchId) !== auth.enforcedBranchId
+    ) {
+      return false;
+    }
+    if (doc.uploadedByUserId && doc.uploadedByUserId === auth.userId) {
+      return true;
+    }
+    const scope = doc.visibilityScope || 'ALL_TENANT';
+    if (scope === 'ADMINS_ONLY') {
+      return false;
+    }
+    if (scope === 'ALL_TENANT') {
+      return true;
+    }
+    if (scope === 'ROLE_AND_USER') {
+      if ((doc.allowedUserIds || []).includes(auth.userId)) return true;
+      if ((doc.allowedRoleKeys || []).includes(auth.roleKey)) return true;
+      if ((doc.allowedPermissions || []).some((p) => auth.permissions.includes(p))) return true;
+      return false;
+    }
+    return false;
+  }
 
   private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
     const bId =
@@ -1953,6 +2077,55 @@ export class SupplyController {
     return po;
   }
 
+  @Get('files/access-options')
+  @RequirePermissions('files:read')
+  async getFileAccessOptions(@CurrentUser() auth: AuthenticatedContext) {
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const [roles, users, branches] = await Promise.all([
+      this.roleModel
+        .find({ tenantId: tenantObj })
+        .select('key name isSystem')
+        .sort({ isSystem: -1, name: 1 })
+        .lean()
+        .exec(),
+      this.userModel
+        .find({ tenantId: tenantObj, isActive: true })
+        .select('name email roleKey branchId')
+        .sort({ name: 1 })
+        .lean()
+        .exec(),
+      this.branchModel
+        .find({ tenantId: tenantObj })
+        .select('name code isFlagship')
+        .sort({ isFlagship: -1, name: 1 })
+        .lean()
+        .exec(),
+    ]);
+
+    return {
+      canManageAccess: this.canManageFileAcls(auth),
+      roles: roles.map((r) => ({ key: r.key, name: r.name, isSystem: r.isSystem })),
+      users: users.map((u) => ({
+        _id: String(u._id),
+        name: u.name,
+        email: u.email,
+        roleKey: u.roleKey,
+        branchId: u.branchId ? String(u.branchId) : undefined,
+      })),
+      branches: branches.map((b) => ({
+        _id: String(b._id),
+        name: b.name,
+        code: b.code,
+        isFlagship: b.isFlagship,
+      })),
+      permissions: PERMISSION_CATALOG.map((p) => ({
+        key: p.key,
+        label: p.label,
+        module: p.module,
+      })),
+    };
+  }
+
   @Get('files')
   @RequirePermissions('files:read')
   async listFiles(
@@ -1967,14 +2140,63 @@ export class SupplyController {
       'folder',
       'storageProvider',
       'uploadedBy',
+      'visibilityScope',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const andClauses: Array<Record<string, unknown>> = [
+      { tenantId: new Types.ObjectId(auth.activeTenantId) },
+    ];
+
     const folder = asCleanString(query.category, 60);
-    if (folder && folder !== 'All') filter.folder = folder;
+    if (folder && folder !== 'All') andClauses.push({ folder });
+
+    const reqBranchId = asCleanString(query.branchId, 64);
+    if (reqBranchId && reqBranchId !== 'ALL' && Types.ObjectId.isValid(reqBranchId)) {
+      if (this.canManageFileAcls(auth)) {
+        andClauses.push({ branchId: new Types.ObjectId(reqBranchId) });
+      } else {
+        andClauses.push({
+          $or: [
+            { branchId: new Types.ObjectId(reqBranchId) },
+            { branchId: null },
+            { branchId: { $exists: false } },
+          ],
+        });
+      }
+    } else if (!auth.hasAllBranchAccess && auth.enforcedBranchId && Types.ObjectId.isValid(auth.enforcedBranchId)) {
+      andClauses.push({
+        $or: [
+          { branchId: new Types.ObjectId(auth.enforcedBranchId) },
+          { branchId: null },
+          { branchId: { $exists: false } },
+        ],
+      });
+    }
+
+    if (!this.canManageFileAcls(auth)) {
+      const aclOr: Array<Record<string, unknown>> = [
+        { visibilityScope: { $in: ['ALL_TENANT', null, ''] } },
+        { visibilityScope: { $exists: false } },
+        { uploadedByUserId: auth.userId },
+        { visibilityScope: 'ROLE_AND_USER', allowedUserIds: auth.userId },
+        { visibilityScope: 'ROLE_AND_USER', allowedRoleKeys: auth.roleKey },
+      ];
+      if (auth.permissions.length > 0) {
+        aclOr.push({
+          visibilityScope: 'ROLE_AND_USER',
+          allowedPermissions: { $in: auth.permissions },
+        });
+      }
+      andClauses.push({ $or: aclOr });
+    }
+
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ originalName: rx }, { folder: rx }, { mimeType: rx }];
+      andClauses.push({
+        $or: [{ originalName: rx }, { folder: rx }, { mimeType: rx }, { branchName: rx }],
+      });
     }
+
+    const filter = andClauses.length === 1 ? andClauses[0]! : { $and: andClauses };
     const [items, total] = await Promise.all([
       this.fileModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.fileModel.countDocuments(filter).exec(),
@@ -1983,26 +2205,101 @@ export class SupplyController {
       items,
       meta: buildPaginationMeta(page, limit, total),
       activeProvider: process.env.STORAGE_PROVIDER === 'cloud' ? 'cloud' : 'local',
+      canManageAccess: this.canManageFileAcls(auth),
     };
   }
 
   @Post('files/upload')
   @RequirePermissions('files:write')
+  @RateLimit({ bucket: 'files', limit: 40, windowSeconds: 60 })
   @UseInterceptors(
     FileInterceptor('file', {
       storage: diskStorage,
       limits: { fileSize: 10 * 1024 * 1024 },
+      fileFilter: (_req, file, cb) => {
+        const ext = path.extname(file.originalname || '').toLowerCase();
+        const mime = (file.mimetype || '').toLowerCase();
+        const extAllowed = ALLOWED_FILE_EXTENSIONS.has(ext);
+        const mimeAllowed =
+          mime === 'application/octet-stream' ||
+          ALLOWED_FILE_MIME_PREFIXES.some((prefix) => mime.startsWith(prefix));
+        if (!extAllowed || !mimeAllowed) {
+          cb(
+            new BadRequestException(
+              'Unsupported file type. Allowed formats: PDF, PNG, JPG, WEBP, GIF, CSV, TXT, XLS/XLSX, DOC/DOCX, JSON, ZIP.'
+            ),
+            false
+          );
+          return;
+        }
+        cb(null, true);
+      },
     })
   )
   async uploadFile(
     @CurrentUser() auth: AuthenticatedContext,
     @UploadedFile() file: Express.Multer.File | undefined,
-    @Body() body: { folder?: string; storageProvider?: string }
+    @Body()
+    body: {
+      folder?: string;
+      storageProvider?: string;
+      branchId?: string;
+      visibilityScope?: string;
+      allowedRoleKeys?: unknown;
+      allowedUserIds?: unknown;
+      allowedPermissions?: unknown;
+    }
   ) {
     if (!file) throw new BadRequestException('Please select a file to upload.');
+
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const canManageAcls = this.canManageFileAcls(auth);
+
+    let resolvedBranchId: Types.ObjectId | undefined;
+    let resolvedBranchName = '';
+    const requestedBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64) || auth.branchId || '';
+
+    if (requestedBranchId && requestedBranchId !== 'ALL' && Types.ObjectId.isValid(requestedBranchId)) {
+      const branch = await this.branchModel
+        .findOne({ _id: new Types.ObjectId(requestedBranchId), tenantId: tenantObj })
+        .select('name')
+        .lean()
+        .exec();
+      if (branch) {
+        resolvedBranchId = branch._id as Types.ObjectId;
+        resolvedBranchName = branch.name;
+      }
+    }
+
+    let visibilityScope: 'ALL_TENANT' | 'ROLE_AND_USER' | 'ADMINS_ONLY' = 'ALL_TENANT';
+    let allowedRoleKeys: string[] = [];
+    let allowedUserIds: string[] = [];
+    let allowedPermissions: string[] = [];
+
+    if (canManageAcls) {
+      if (body?.visibilityScope === 'ADMINS_ONLY' || body?.visibilityScope === 'ROLE_AND_USER') {
+        visibilityScope = body.visibilityScope;
+      }
+      if (visibilityScope === 'ROLE_AND_USER') {
+        allowedRoleKeys = parseStringArrayInput(body?.allowedRoleKeys, 60);
+        allowedUserIds = parseStringArrayInput(body?.allowedUserIds, 64).filter((id) =>
+          Types.ObjectId.isValid(id)
+        );
+        const validPerms = new Set<string>(ALL_PERMISSIONS);
+        allowedPermissions = parseStringArrayInput(body?.allowedPermissions, 60).filter((p) =>
+          validPerms.has(p)
+        );
+      }
+    }
+
     const storageProvider = body?.storageProvider === 'cloud' ? 'cloud' : 'local';
     const created = await this.fileModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
+      tenantId: tenantObj,
+      branchId: resolvedBranchId,
+      branchName: resolvedBranchName,
       originalName: asCleanString(file.originalname, 180) || file.filename,
       storedName: file.filename,
       mimeType: file.mimetype || 'application/octet-stream',
@@ -2010,6 +2307,11 @@ export class SupplyController {
       storageProvider,
       folder: asCleanString(body?.folder, 60) || 'Invoices & Menus',
       uploadedBy: auth.name,
+      uploadedByUserId: auth.userId,
+      visibilityScope,
+      allowedRoleKeys,
+      allowedUserIds,
+      allowedPermissions,
       publicUrl: `/api/supply/files/download/${file.filename}`,
     });
 
@@ -2020,19 +2322,140 @@ export class SupplyController {
       action: 'UPLOAD',
       resource: 'FileAsset',
       resourceId: String(created._id),
-      summary: `Uploaded ${created.originalName} (${Math.round(created.sizeBytes / 1024)} KB) via ${storageProvider} storage`,
+      summary: `Uploaded ${created.originalName} (${Math.round(created.sizeBytes / 1024)} KB, scope: ${visibilityScope})`,
     });
 
     return created;
   }
 
+  @Patch('files/:id/access')
+  @RequirePermissions('files:write')
+  async updateFileAccess(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      folder?: string;
+      branchId?: string;
+      visibilityScope?: 'ALL_TENANT' | 'ROLE_AND_USER' | 'ADMINS_ONLY';
+      allowedRoleKeys?: unknown;
+      allowedUserIds?: unknown;
+      allowedPermissions?: unknown;
+    }
+  ) {
+    if (!this.canManageFileAcls(auth)) {
+      throw new ForbiddenException(
+        'Only Tenant Owners and Tenant Admins can configure file access policies.'
+      );
+    }
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid file id');
+
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const doc = await this.fileModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec();
+    if (!doc) throw new NotFoundException('File asset not found.');
+
+    if (body?.folder !== undefined) {
+      const folder = asCleanString(body.folder, 60);
+      if (folder) doc.folder = folder;
+    }
+
+    if (body?.branchId !== undefined) {
+      const rawBranchId = asCleanString(body.branchId, 64);
+      if (!rawBranchId || rawBranchId === 'ALL') {
+        doc.branchId = undefined;
+        doc.branchName = '';
+      } else if (Types.ObjectId.isValid(rawBranchId)) {
+        const branch = await this.branchModel
+          .findOne({ _id: new Types.ObjectId(rawBranchId), tenantId: tenantObj })
+          .select('name')
+          .lean()
+          .exec();
+        if (!branch) throw new BadRequestException('Target branch not found in workspace.');
+        doc.branchId = branch._id as Types.ObjectId;
+        doc.branchName = branch.name;
+      }
+    }
+
+    if (
+      body?.visibilityScope === 'ALL_TENANT' ||
+      body?.visibilityScope === 'ROLE_AND_USER' ||
+      body?.visibilityScope === 'ADMINS_ONLY'
+    ) {
+      doc.visibilityScope = body.visibilityScope;
+    }
+
+    if (doc.visibilityScope === 'ROLE_AND_USER') {
+      if (body?.allowedRoleKeys !== undefined) {
+        doc.allowedRoleKeys = parseStringArrayInput(body.allowedRoleKeys, 60);
+      }
+      if (body?.allowedUserIds !== undefined) {
+        doc.allowedUserIds = parseStringArrayInput(body.allowedUserIds, 64).filter((uid) =>
+          Types.ObjectId.isValid(uid)
+        );
+      }
+      if (body?.allowedPermissions !== undefined) {
+        const validPerms = new Set<string>(ALL_PERMISSIONS);
+        doc.allowedPermissions = parseStringArrayInput(body.allowedPermissions, 60).filter((p) =>
+          validPerms.has(p)
+        );
+      }
+    } else {
+      doc.allowedRoleKeys = [];
+      doc.allowedUserIds = [];
+      doc.allowedPermissions = [];
+    }
+
+    await doc.save();
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'FileAccessControl',
+      resourceId: id,
+      summary: `Updated access policy for ${doc.originalName} (${doc.visibilityScope})`,
+    });
+
+    return doc.toObject();
+  }
+
   @Get('files/download/:storedName')
-  async downloadFile(@Param('storedName') storedName: string, @Res() res: Response) {
-    const safeName = path.basename(storedName);
+  @RequirePermissions('files:read')
+  @RateLimit({ bucket: 'files', limit: 80, windowSeconds: 60 })
+  async downloadFile(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('storedName') storedName: string,
+    @Res() res: Response
+  ) {
+    const safeName = path.basename(asCleanString(storedName, 160));
+    if (!safeName) throw new NotFoundException('File not found');
+
+    const docFilter: Record<string, unknown> = { storedName: safeName };
+    if (!auth.isSuperAdmin) {
+      docFilter.tenantId = new Types.ObjectId(auth.activeTenantId);
+    }
+
+    const doc = await this.fileModel.findOne(docFilter).lean().exec();
+    if (!doc) {
+      throw new NotFoundException('File record not found');
+    }
+
+    if (!this.canUserAccessFile(doc, auth)) {
+      throw new ForbiddenException('You do not have permission to access or download this file.');
+    }
+
     const resolved = path.resolve(UPLOAD_ROOT, safeName);
     if (!resolved.startsWith(UPLOAD_ROOT + path.sep) || !fs.existsSync(resolved)) {
-      throw new NotFoundException('File not found');
+      throw new NotFoundException('File not found on storage volume');
     }
+
+    const cleanDownloadName = (doc.originalName || safeName)
+      .replace(/["\\\r\n]/g, '_')
+      .slice(0, 180);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Content-Disposition', `attachment; filename="${cleanDownloadName}"`);
     res.sendFile(resolved);
   }
 
@@ -2041,19 +2464,38 @@ export class SupplyController {
   async deleteFile(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid file id');
     const doc = await this.fileModel
-      .findOneAndDelete({
+      .findOne({
         _id: new Types.ObjectId(id),
         tenantId: new Types.ObjectId(auth.activeTenantId),
       })
       .lean()
       .exec();
-    if (doc) {
-      const safeName = path.basename(doc.storedName);
-      const resolved = path.resolve(UPLOAD_ROOT, safeName);
-      if (resolved.startsWith(UPLOAD_ROOT + path.sep) && fs.existsSync(resolved)) {
-        fs.unlinkSync(resolved);
-      }
+    if (!doc) throw new NotFoundException('File record not found');
+
+    if (!this.canManageFileAcls(auth) && doc.uploadedByUserId !== auth.userId) {
+      throw new ForbiddenException('Only admins or the file uploader can delete this file.');
     }
+
+    await this.fileModel
+      .deleteOne({ _id: doc._id, tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
+
+    const safeName = path.basename(doc.storedName);
+    const resolved = path.resolve(UPLOAD_ROOT, safeName);
+    if (resolved.startsWith(UPLOAD_ROOT + path.sep) && fs.existsSync(resolved)) {
+      fs.unlinkSync(resolved);
+    }
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'FileAsset',
+      resourceId: id,
+      summary: `Deleted file ${doc.originalName}`,
+    });
+
     return { ok: true };
   }
 }

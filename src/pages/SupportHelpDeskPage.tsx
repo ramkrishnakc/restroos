@@ -5,7 +5,16 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
-import { selectActiveTenant, selectHasPermission, selectIsSuperAdmin, selectTenants } from '../store/selectors';
+import {
+  selectActiveBranchId,
+  selectActiveTenant,
+  selectAuthUser,
+  selectBranches,
+  selectHasAllBranchAccess,
+  selectHasPermission,
+  selectIsSuperAdmin,
+  selectTenants,
+} from '../store/selectors';
 
 interface TicketComment {
   authorName: string;
@@ -15,14 +24,23 @@ interface TicketComment {
   createdAt: string;
 }
 
+interface BranchOption {
+  _id: string;
+  name: string;
+  code: string;
+}
+
 interface SupportTicketRow {
   _id: string;
   tenantId: string;
   tenantName: string;
+  branchId?: string;
+  branchName?: string;
+  branchCode?: string;
   ticketNumber: string;
   subject: string;
   description: string;
-  category: 'Technical' | 'Billing' | 'Access & Roles' | 'Integrations' | 'Feature Request' | 'Other';
+  category: string;
   priority: 'Low' | 'Medium' | 'High' | 'Urgent';
   status: 'Open' | 'In Progress' | 'Waiting on Tenant' | 'Resolved' | 'Closed';
   createdByName: string;
@@ -41,15 +59,29 @@ interface TicketSummary {
   urgent: number;
 }
 
-const CATEGORIES = ['Technical', 'Billing', 'Access & Roles', 'Integrations', 'Feature Request', 'Other'] as const;
+const CATEGORIES = [
+  'Technical',
+  'Billing',
+  'Access & Roles',
+  'Integrations',
+  'Security',
+  'Account',
+  'Operations',
+  'Feature Request',
+  'Other',
+] as const;
 const PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'] as const;
 const STATUSES = ['Open', 'In Progress', 'Waiting on Tenant', 'Resolved', 'Closed'] as const;
 
 export function SupportHelpDeskPage() {
   const isSuperAdmin = useAppSelector(selectIsSuperAdmin);
   const canWrite = useAppSelector((s) => selectHasPermission(s, 'support:write'));
+  const authUser = useAppSelector(selectAuthUser);
   const activeTenant = useAppSelector(selectActiveTenant);
   const tenants = useAppSelector(selectTenants);
+  const workspaceBranches = useAppSelector(selectBranches);
+  const activeBranchId = useAppSelector(selectActiveBranchId);
+  const hasAllBranchAccess = useAppSelector(selectHasAllBranchAccess);
 
   const [tickets, setTickets] = useState<SupportTicketRow[]>([]);
   const [summary, setSummary] = useState<TicketSummary>({ open: 0, inProgress: 0, resolved: 0, urgent: 0 });
@@ -57,13 +89,20 @@ export function SupportHelpDeskPage() {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
+  const [tenantFilter, setTenantFilter] = useState('ALL');
+  const [branchFilter, setBranchFilter] = useState(
+    !hasAllBranchAccess && !isSuperAdmin && authUser?.branchId ? authUser.branchId : 'ALL',
+  );
+  const [filterBranches, setFilterBranches] = useState<BranchOption[]>([]);
+  const [formBranches, setFormBranches] = useState<BranchOption[]>([]);
   const [page, setPage] = useState(1);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [form, setForm] = useState({
-    tenantId: activeTenant?._id ?? '',
+    tenantId: activeTenant?._id ?? tenants[0]?._id ?? '',
+    branchId: !hasAllBranchAccess && authUser?.branchId ? authUser.branchId : activeBranchId || '',
     subject: '',
     category: 'Technical',
     priority: 'Medium',
@@ -80,6 +119,56 @@ export function SupportHelpDeskPage() {
   });
   const [updating, setUpdating] = useState(false);
 
+  // Load branch choices for filter bar
+  useEffect(() => {
+    if (isSuperAdmin) {
+      const targetTenant = tenantFilter !== 'ALL' ? tenantFilter : activeTenant?._id;
+      if (!targetTenant) {
+        setFilterBranches([]);
+        return;
+      }
+      apiClient
+        .get('/platform/branches', { params: { tenantId: targetTenant, limit: 50 } })
+        .then((res) => setFilterBranches(res.data?.items ?? []))
+        .catch(() => setFilterBranches([]));
+    } else {
+      setFilterBranches(workspaceBranches.map((b) => ({ _id: b._id, name: b.name, code: b.code })));
+    }
+  }, [isSuperAdmin, tenantFilter, activeTenant?._id, workspaceBranches]);
+
+  // Load branch choices for Create Modal
+  useEffect(() => {
+    if (isSuperAdmin) {
+      const tid = form.tenantId || activeTenant?._id || tenants[0]?._id;
+      if (!tid) {
+        setFormBranches([]);
+        return;
+      }
+      apiClient
+        .get('/platform/branches', { params: { tenantId: tid, limit: 50 } })
+        .then((res) => {
+          const list = (res.data?.items ?? []) as BranchOption[];
+          setFormBranches(list);
+          setForm((prev) => ({
+            ...prev,
+            branchId: list.some((b) => b._id === prev.branchId) ? prev.branchId : list[0]?._id ?? '',
+          }));
+        })
+        .catch(() => setFormBranches([]));
+    } else {
+      const list = workspaceBranches.map((b) => ({ _id: b._id, name: b.name, code: b.code }));
+      setFormBranches(list);
+      if (!hasAllBranchAccess && authUser?.branchId) {
+        setForm((prev) => ({ ...prev, branchId: authUser.branchId ?? '' }));
+      } else if (!form.branchId && (activeBranchId || list[0]?._id)) {
+        setForm((prev) => ({ ...prev, branchId: activeBranchId || list[0]?._id || '' }));
+      }
+    }
+  }, [isSuperAdmin, form.tenantId, activeTenant?._id, tenants, workspaceBranches, hasAllBranchAccess, authUser?.branchId, activeBranchId]);
+
+  const effectiveBranchFilter =
+    !hasAllBranchAccess && !isSuperAdmin && authUser?.branchId ? authUser.branchId : branchFilter;
+
   const loadTickets = useCallback(async () => {
     setLoading(true);
     setError('');
@@ -90,6 +179,8 @@ export function SupportHelpDeskPage() {
       });
       if (search.trim()) params.set('search', search.trim());
       if (statusFilter !== 'All') params.set('status', statusFilter);
+      if (isSuperAdmin && tenantFilter !== 'ALL') params.set('tenantId', tenantFilter);
+      if (effectiveBranchFilter && effectiveBranchFilter !== 'ALL') params.set('branchId', effectiveBranchFilter);
 
       const res = await apiClient.get(`/platform/support-tickets?${params.toString()}`);
       setTickets(res.data.items ?? []);
@@ -101,17 +192,18 @@ export function SupportHelpDeskPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, statusFilter]);
+  }, [page, search, statusFilter, isSuperAdmin, tenantFilter, effectiveBranchFilter]);
 
   useEffect(() => {
     void loadTickets();
   }, [loadTickets]);
 
   useEffect(() => {
-    if (activeTenant?._id && !form.tenantId) {
-      setForm((prev) => ({ ...prev, tenantId: activeTenant._id }));
+    const nextTid = activeTenant?._id ?? tenants[0]?._id ?? '';
+    if (nextTid && !form.tenantId) {
+      setForm((prev) => ({ ...prev, tenantId: nextTid }));
     }
-  }, [activeTenant?._id, form.tenantId]);
+  }, [activeTenant?._id, tenants, form.tenantId]);
 
   const openDetailModal = (ticket: SupportTicketRow) => {
     setSelectedTicket(ticket);
@@ -135,6 +227,7 @@ export function SupportHelpDeskPage() {
     try {
       await apiClient.post('/platform/support-tickets', {
         tenantId: isSuperAdmin && form.tenantId ? form.tenantId : undefined,
+        branchId: form.branchId || undefined,
         subject: form.subject.trim(),
         category: form.category,
         priority: form.priority,
@@ -142,7 +235,8 @@ export function SupportHelpDeskPage() {
       });
       setCreateOpen(false);
       setForm({
-        tenantId: activeTenant?._id ?? '',
+        tenantId: activeTenant?._id ?? tenants[0]?._id ?? '',
+        branchId: !hasAllBranchAccess && authUser?.branchId ? authUser.branchId : activeBranchId || formBranches[0]?._id || '',
         subject: '',
         category: 'Technical',
         priority: 'Medium',
@@ -231,13 +325,28 @@ export function SupportHelpDeskPage() {
       ? [
           {
             key: 'tenantName',
-            label: 'Tenant',
+            label: 'Tenant / Branch',
             render: (row: SupportTicketRow) => (
-              <span className="text-xs font-medium text-slate-800 dark:text-slate-200">{row.tenantName}</span>
+              <div>
+                <div className="text-xs font-medium text-slate-800 dark:text-slate-200">{row.tenantName}</div>
+                <div className="text-[11px] text-slate-500">
+                  {row.branchName ? `${row.branchName}${row.branchCode ? ` (${row.branchCode})` : ''}` : 'Workspace-wide'}
+                </div>
+              </div>
             ),
           },
         ]
-      : []),
+      : [
+          {
+            key: 'branchName',
+            label: 'Branch',
+            render: (row: SupportTicketRow) => (
+              <span className="text-xs text-slate-700 dark:text-slate-300">
+                {row.branchName ? `${row.branchName}${row.branchCode ? ` (${row.branchCode})` : ''}` : 'All Branches'}
+              </span>
+            ),
+          },
+        ]),
     {
       key: 'subject',
       label: 'Subject',
@@ -289,11 +398,11 @@ export function SupportHelpDeskPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Tenant Support Help Desk"
+        title="Tenant & Branch Support Help Desk"
         subtitle={
           isSuperAdmin
-            ? 'Review, triage, and resolve help desk issues raised across all platform tenants.'
-            : 'Report technical, billing, or access issues directly to the Platform Super Admin help desk.'
+            ? 'Review, triage, and resolve help desk issues filtered by tenant and branch location.'
+            : 'Report branch-level or workspace issues directly to the Platform Super Admin help desk.'
         }
         actions={
           canWrite ? (
@@ -343,17 +452,56 @@ export function SupportHelpDeskPage() {
           setSearch(val);
           setPage(1);
         }}
-        searchPlaceholder="Search ticket #, subject, or description..."
+        searchPlaceholder="Search ticket #, branch, subject, or description..."
         filterOptions={['All', ...STATUSES]}
         activeFilter={statusFilter}
         onFilterChange={(val) => {
           setStatusFilter(val);
           setPage(1);
         }}
+        toolbarExtra={
+          <div className="flex flex-wrap items-center gap-2">
+            {isSuperAdmin && tenants.length > 0 && (
+              <select
+                value={tenantFilter}
+                onChange={(e) => {
+                  setTenantFilter(e.target.value);
+                  setBranchFilter('ALL');
+                  setPage(1);
+                }}
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="ALL">All Tenants</option>
+                {tenants.map((t) => (
+                  <option key={t._id} value={t._id}>
+                    {t.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            {(hasAllBranchAccess || isSuperAdmin) && filterBranches.length > 0 && (
+              <select
+                value={branchFilter}
+                onChange={(e) => {
+                  setBranchFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="ALL">All Branches</option>
+                {filterBranches.map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.name} ({b.code})
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+        }
         meta={meta}
         onPageChange={setPage}
         emptyTitle="No support tickets found"
-        emptySubtitle="Submit a new help desk ticket if your team needs platform assistance."
+        emptySubtitle="Submit a new help desk ticket if your branch or workspace needs platform assistance."
         emptyAction={
           canWrite ? (
             <button
@@ -372,27 +520,48 @@ export function SupportHelpDeskPage() {
         isOpen={createOpen}
         onClose={() => setCreateOpen(false)}
         title="Submit Support Ticket"
-        subtitle="Provide clear details so the Platform Super Admin team can diagnose and act promptly."
+        subtitle="Specify the affected tenant & branch so the Platform Super Admin team can diagnose and act promptly."
       >
         <form onSubmit={handleCreateTicket} className="space-y-4">
-          {isSuperAdmin && tenants.length > 0 && (
-            <div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {isSuperAdmin && tenants.length > 0 && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Tenant Workspace
+                </label>
+                <select
+                  value={form.tenantId}
+                  onChange={(e) => setForm((prev) => ({ ...prev, tenantId: e.target.value, branchId: '' }))}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  {tenants.map((t) => (
+                    <option key={t._id} value={t._id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className={isSuperAdmin && tenants.length > 0 ? '' : 'sm:col-span-2'}>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                Tenant Workspace
+                Affected Branch
               </label>
               <select
-                value={form.tenantId}
-                onChange={(e) => setForm((prev) => ({ ...prev, tenantId: e.target.value }))}
-                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                value={form.branchId}
+                disabled={!hasAllBranchAccess && !isSuperAdmin}
+                onChange={(e) => setForm((prev) => ({ ...prev, branchId: e.target.value }))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-60"
               >
-                {tenants.map((t) => (
-                  <option key={t._id} value={t._id}>
-                    {t.name}
+                {(hasAllBranchAccess || isSuperAdmin) && <option value="">Workspace-wide / Flagship</option>}
+                {formBranches.map((b) => (
+                  <option key={b._id} value={b._id}>
+                    {b.name} ({b.code})
                   </option>
                 ))}
               </select>
             </div>
-          )}
+          </div>
 
           <div>
             <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
@@ -484,7 +653,7 @@ export function SupportHelpDeskPage() {
         title={selectedTicket ? `${selectedTicket.ticketNumber} · ${selectedTicket.subject}` : ''}
         subtitle={
           selectedTicket
-            ? `${selectedTicket.tenantName} · ${selectedTicket.category} · Opened by ${selectedTicket.createdByName}`
+            ? `${selectedTicket.tenantName}${selectedTicket.branchName ? ` · ${selectedTicket.branchName}${selectedTicket.branchCode ? ` (${selectedTicket.branchCode})` : ''}` : ''} · ${selectedTicket.category} · Opened by ${selectedTicket.createdByName}`
             : ''
         }
         maxWidthClass="max-w-2xl"

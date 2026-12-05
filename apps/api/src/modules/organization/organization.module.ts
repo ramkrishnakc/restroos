@@ -8,6 +8,7 @@ import {
   Inject,
   Module,
   NotFoundException,
+  Optional,
   Param,
   Patch,
   Post,
@@ -37,8 +38,10 @@ import {
   AuthGuard,
   type AuthenticatedContext,
   CurrentUser,
+  RequireAnyPermissions,
   RequirePermissions,
 } from '../../common/auth.guard.ts';
+import { RedisService } from '../../common/redis.module.ts';
 import { imageMulterOptions, MEDIA_ROOT } from '../../common/media.ts';
 import { sendEmail } from '../../common/mailer.ts';
 import { welcomeAccountTemplate } from '../../common/email-templates.ts';
@@ -94,7 +97,8 @@ export class OrganizationController {
     private readonly salaryStructModel: Model<SalaryStructure>,
     @Inject(getModelToken(PlatformGlobalSettings.name))
     private readonly globalSettingsModel: Model<PlatformGlobalSettings>,
-    @Inject(GovernanceService) private readonly governanceService: GovernanceService
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+    @Optional() @Inject(RedisService) private readonly redisService?: RedisService
   ) {}
 
   private sanitizeAvatarUrl(rawUrl: unknown): string | undefined {
@@ -135,6 +139,7 @@ export class OrganizationController {
   }
 
   @Get('overview')
+  @RequireAnyPermissions('users:read', 'hr:read', 'roles:manage', 'branch:manage', 'tenant:manage')
   async getOrganizationOverview(@CurrentUser() auth: AuthenticatedContext) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const [tenant, sub, departments, designations, branches, users, roles, employees] =
@@ -271,6 +276,7 @@ export class OrganizationController {
   }
 
   @Get('departments')
+  @RequirePermissions('hr:read')
   async listDepartments(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -418,6 +424,7 @@ export class OrganizationController {
   }
 
   @Get('designations')
+  @RequirePermissions('hr:read')
   async listDesignations(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -732,6 +739,7 @@ export class OrganizationController {
   }
 
   @Get('roles')
+  @RequireAnyPermissions('roles:manage', 'users:read', 'users:write', 'files:read', 'files:write')
   async listRoles(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -953,6 +961,20 @@ export class OrganizationController {
       .lean()
       .exec();
 
+    if (permissions && updated && this.redisService) {
+      const affectedUsers = await this.userModel
+        .find({ tenantId: tenantObj, roleKey: updated.key })
+        .select('_id')
+        .lean()
+        .exec();
+      const nowSec = String(Math.floor(Date.now() / 1000));
+      await Promise.all(
+        affectedUsers.map(u =>
+          this.redisService!.set(`revoked:user_before:${String(u._id)}`, nowSec, 7 * 86400)
+        )
+      );
+    }
+
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
       actorName: auth.name,
@@ -1099,6 +1121,19 @@ export class OrganizationController {
         const isCustomRole = !role.isSystem;
         role.permissions = this.sanitizePermissions(entry.permissions, auth.permissions, isCustomRole);
         await role.save();
+        if (this.redisService) {
+          const affectedUsers = await this.userModel
+            .find({ tenantId: tenantObj, roleKey: role.key })
+            .select('_id')
+            .lean()
+            .exec();
+          const nowSec = String(Math.floor(Date.now() / 1000));
+          await Promise.all(
+            affectedUsers.map(u =>
+              this.redisService!.set(`revoked:user_before:${String(u._id)}`, nowSec, 7 * 86400)
+            )
+          );
+        }
         return true;
       })
     );
@@ -1443,6 +1478,19 @@ export class OrganizationController {
       .lean()
       .exec();
 
+    if (
+      this.redisService &&
+      (update.isActive === false ||
+        update.roleKey !== undefined ||
+        update.passwordHash !== undefined)
+    ) {
+      await this.redisService.set(
+        `revoked:user_before:${String(existing._id)}`,
+        String(Math.floor(Date.now() / 1000)),
+        7 * 86400
+      );
+    }
+
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
       actorName: auth.name,
@@ -1484,6 +1532,13 @@ export class OrganizationController {
       throw new BadRequestException('You cannot delete your own active account.');
 
     await this.userModel.deleteOne({ _id: existing._id, tenantId: tenantObj }).exec();
+    if (this.redisService) {
+      await this.redisService.set(
+        `revoked:user_before:${String(existing._id)}`,
+        String(Math.floor(Date.now() / 1000)),
+        7 * 86400
+      );
+    }
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
       actorName: auth.name,
@@ -1864,6 +1919,7 @@ export class OrganizationController {
   }
 
   @Post('leaves')
+  @RequireAnyPermissions('hr:write', 'hr:read', 'attendance:read')
   async requestLeave(
     @CurrentUser() auth: AuthenticatedContext,
     @Body()

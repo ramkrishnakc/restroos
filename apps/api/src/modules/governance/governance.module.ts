@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Global,
   Inject,
@@ -20,6 +21,7 @@ import {
   AuthGuard,
   type AuthenticatedContext,
   CurrentUser,
+  RequireAnyPermissions,
   RequirePermissions,
 } from '../../common/auth.guard.ts';
 import {
@@ -370,7 +372,14 @@ export class GovernanceService {
     const results = await Promise.all(
       mutations.map(async mut => {
         try {
+          const canPerform = (perm: string) =>
+            auth.isSuperAdmin ||
+            auth.permissions.includes('platform:manage') ||
+            auth.permissions.includes(perm);
           if (mut.entity === 'pos_order') {
+            if (!canPerform('pos:write')) {
+              return { id: mut.id, status: 'failed', detail: 'Missing pos:write permission' };
+            }
             const clientId = asCleanString(mut.id, 80);
             const duplicate = await this.orderModel
               .findOne({ tenantId: tenantObj, offlineClientId: clientId })
@@ -464,6 +473,9 @@ export class GovernanceService {
 
             return { id: mut.id, status: 'synced', detail: `Created order ${orderNumber}` };
           } else if (mut.entity === 'table_status') {
+            if (!canPerform('tables:write')) {
+              return { id: mut.id, status: 'failed', detail: 'Missing tables:write permission' };
+            }
             const tableId = asCleanString(mut.payload.tableId, 64);
             const nextStatus = asCleanString(mut.payload.status, 32);
             const branchGuard =
@@ -487,6 +499,9 @@ export class GovernanceService {
               detail: `Updated table status to ${nextStatus}`,
             };
           } else if (mut.entity === 'inventory_adjust') {
+            if (!canPerform('inventory:write')) {
+              return { id: mut.id, status: 'failed', detail: 'Missing inventory:write permission' };
+            }
             const itemId = asCleanString(mut.payload.itemId, 64);
             const delta = Number(mut.payload.delta) || 0;
             const branchGuard =
@@ -557,6 +572,7 @@ export class GovernanceController {
   }
 
   @Get('logs')
+  @RequirePermissions('audit:read')
   listLogs(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
     return this.governanceService.listSystemLogs(auth.activeTenantId, query);
   }
@@ -619,6 +635,7 @@ export class GovernanceController {
   }
 
   @Post('sync')
+  @RequireAnyPermissions('pos:write', 'kitchen:write', 'inventory:write', 'tables:write')
   syncOfflineQueue(
     @CurrentUser() auth: AuthenticatedContext,
     @Body()
@@ -633,6 +650,17 @@ export class GovernanceController {
     }
   ) {
     const mutations = Array.isArray(body?.mutations) ? body.mutations : [];
+    const perms = new Set(auth.permissions ?? []);
+    const hasPlatform = auth.isSuperAdmin || perms.has('platform:manage');
+    if (
+      !hasPlatform &&
+      !perms.has('pos:write') &&
+      !perms.has('kitchen:write') &&
+      !perms.has('inventory:write') &&
+      !perms.has('tables:write')
+    ) {
+      throw new ForbiddenException('Missing offline sync write permissions.');
+    }
     return this.governanceService.processOfflineSync(auth, mutations);
   }
 }

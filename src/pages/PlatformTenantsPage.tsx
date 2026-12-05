@@ -117,6 +117,21 @@ interface SubscriptionRow {
   notes?: string;
 }
 
+interface SubscriptionPlanRow {
+  _id: string;
+  code: string;
+  name: string;
+  tagline: string;
+  monthlyPrice: number;
+  annualPrice?: number;
+  maxBranches: number;
+  maxUsers: number;
+  features: string[];
+  featureMatrix: Record<string, boolean>;
+  isActive: boolean;
+  sortOrder: number;
+}
+
 interface SupportTicketComment {
   authorName: string;
   authorRole: string;
@@ -129,6 +144,9 @@ interface SupportTicketRow {
   _id: string;
   tenantId: string;
   tenantName: string;
+  branchId?: string;
+  branchName?: string;
+  branchCode?: string;
   ticketNumber: string;
   subject: string;
   description: string;
@@ -216,6 +234,13 @@ interface HealthData {
   uptimeSeconds: number;
   nodeVersion: string;
   database: { engine: string; state: string; host: string };
+  redis?: {
+    mode: string;
+    connected: boolean;
+    latencyMs?: number;
+    keysCount?: number;
+    message?: string;
+  };
   storageProvider: string;
   memoryMb: { rss: number; heapUsed: number; heapTotal: number };
   counts: {
@@ -314,6 +339,7 @@ export function PlatformTenantsPage() {
   const [tenantRows, setTenantRows] = useState<TenantRow[]>([]);
   const [branchRows, setBranchRows] = useState<BranchRow[]>([]);
   const [subs, setSubs] = useState<SubscriptionRow[]>([]);
+  const [plans, setPlans] = useState<SubscriptionPlanRow[]>([]);
   const [subTenantsList, setSubTenantsList] = useState<Array<{ _id: string; name: string }>>([]);
   const [usage, setUsage] = useState<{ branchesUsed: number; usersUsed: number }>({
     branchesUsed: 0,
@@ -330,6 +356,9 @@ export function PlatformTenantsPage() {
     resolved: 0,
     urgent: 0,
   });
+  const [supportTenantFilter, setSupportTenantFilter] = useState('ALL');
+  const [supportBranchFilter, setSupportBranchFilter] = useState('ALL');
+  const [supportBranches, setSupportBranches] = useState<Array<{ _id: string; name: string; code: string }>>([]);
   const [ticketModal, setTicketModal] = useState<SupportTicketRow | null>(null);
   const [triageStatus, setTriageStatus] = useState('Open');
   const [triagePriority, setTriagePriority] = useState('Medium');
@@ -421,6 +450,24 @@ export function PlatformTenantsPage() {
   const [sLast4, setSLast4] = useState('4242');
   const [sAutoRenew, setSAutoRenew] = useState(true);
   const [sNotes, setSNotes] = useState('');
+  const [sApplyPlanFeatures, setSApplyPlanFeatures] = useState(false);
+
+  // DB Subscription Plan Catalog Modal
+  const [planModal, setPlanModal] = useState(false);
+  const [editingPlanId, setEditingPlanId] = useState<string | null>(null);
+  const [pCode, setPCode] = useState('');
+  const [pName, setPName] = useState('');
+  const [pTagline, setPTagline] = useState('');
+  const [pMonthlyPrice, setPMonthlyPrice] = useState(99);
+  const [pAnnualPrice, setPAnnualPrice] = useState(990);
+  const [pMaxBranches, setPMaxBranches] = useState(5);
+  const [pMaxUsers, setPMaxUsers] = useState(40);
+  const [pFeaturesText, setPFeaturesText] = useState('');
+  const [pIsActive, setPIsActive] = useState(true);
+  const [pSortOrder, setPSortOrder] = useState(1);
+  const [pFeatureMatrix, setPFeatureMatrix] = useState<Record<string, boolean>>({ ...DEFAULT_TENANT_FEATURES });
+  const [pSyncTenantsOnPlan, setPSyncTenantsOnPlan] = useState(false);
+  const [planSaving, setPlanSaving] = useState(false);
 
   // Theme & Brand Tagline
   const [themeSaving, setThemeSaving] = useState(false);
@@ -446,6 +493,33 @@ export function PlatformTenantsPage() {
       setTab(visibleTabs[0].id);
     }
   }, [visibleTabs, tab]);
+
+  const planCatalog: SubscriptionPlanRow[] = useMemo(() => {
+    if (plans.length > 0) return plans;
+    return SUBSCRIPTION_PLANS.map((p, idx) => ({
+      _id: p.id,
+      code: p.id,
+      name: p.name,
+      tagline: p.tagline,
+      monthlyPrice: p.monthlyPrice,
+      annualPrice: p.monthlyPrice * 10,
+      maxBranches: p.maxBranches,
+      maxUsers: p.maxUsers,
+      features: [...p.features],
+      featureMatrix: { ...DEFAULT_TENANT_FEATURES },
+      isActive: true,
+      sortOrder: idx + 1,
+    }));
+  }, [plans]);
+
+  const loadPlans = () => {
+    apiClient
+      .get('/platform/plans', { params: { includeInactive: isPlatformAdmin ? 'true' : undefined } })
+      .then(res => {
+        if (Array.isArray(res.data?.items)) setPlans(res.data.items);
+      })
+      .catch(() => {});
+  };
 
   const loadOverview = () => {
     apiClient
@@ -498,8 +572,8 @@ export function PlatformTenantsPage() {
         )
         .finally(() => setLoading(false));
     } else if (tab === 'subscriptions') {
-      apiClient
-        .get('/platform/subscriptions', {
+      Promise.all([
+        apiClient.get('/platform/subscriptions', {
           params: {
             page,
             limit: 10,
@@ -509,34 +583,54 @@ export function PlatformTenantsPage() {
             sortBy: sortBy || 'createdAt',
             sortOrder,
           },
-        })
-        .then(res => {
-          setSubs(res.data.items ?? []);
-          setMeta(res.data.meta);
-          if (res.data.usage) setUsage(res.data.usage);
-          if (Array.isArray(res.data.tenants)) setSubTenantsList(res.data.tenants);
+        }),
+        apiClient
+          .get('/platform/plans', { params: { includeInactive: isPlatformAdmin ? 'true' : undefined } })
+          .catch(() => null),
+      ])
+        .then(([subRes, plansRes]) => {
+          setSubs(subRes.data.items ?? []);
+          setMeta(subRes.data.meta);
+          if (subRes.data.usage) setUsage(subRes.data.usage);
+          if (Array.isArray(subRes.data.tenants)) setSubTenantsList(subRes.data.tenants);
+          if (Array.isArray(plansRes?.data?.items)) {
+            setPlans(plansRes.data.items);
+          } else if (Array.isArray(subRes.data.plans)) {
+            setPlans(subRes.data.plans);
+          }
         })
         .catch(err =>
           setBanner({ type: 'error', text: getApiError(err, 'Failed to load subscriptions.') })
         )
         .finally(() => setLoading(false));
     } else if (tab === 'support' && isPlatformAdmin) {
-      apiClient
-        .get('/platform/support-tickets', {
+      Promise.all([
+        apiClient.get('/platform/support-tickets', {
           params: {
             page,
             limit: 10,
             search: search || undefined,
             status: statusFilter !== 'All' ? statusFilter : undefined,
             priority: categoryFilter !== 'All' ? categoryFilter : undefined,
+            tenantId: supportTenantFilter !== 'ALL' ? supportTenantFilter : undefined,
+            branchId: supportBranchFilter !== 'ALL' ? supportBranchFilter : undefined,
             sortBy: sortBy || 'createdAt',
             sortOrder,
           },
-        })
-        .then(res => {
+        }),
+        allTenantsForPicker.length === 0
+          ? apiClient.get('/platform/tenants', { params: { page: 1, limit: 100 } }).catch(() => null)
+          : Promise.resolve(null),
+      ])
+        .then(([res, tRes]) => {
           setTickets(res.data.items ?? []);
           setMeta(res.data.meta);
           if (res.data.summary) setTicketSummary(res.data.summary);
+          if (tRes?.data?.items) {
+            setAllTenantsForPicker(
+              (tRes.data.items ?? []).map((t: TenantRow) => ({ _id: t._id, name: t.name }))
+            );
+          }
         })
         .catch(err =>
           setBanner({ type: 'error', text: getApiError(err, 'Failed to load support tickets.') })
@@ -610,6 +704,7 @@ export function PlatformTenantsPage() {
 
   useEffect(() => {
     loadOverview();
+    loadPlans();
     if (activeTenant) {
       setIrdLegalName(activeTenant.legalName || activeTenant.name || '');
       setIrdPan(activeTenant.panNumber || '604829135');
@@ -627,6 +722,17 @@ export function PlatformTenantsPage() {
   }, [activeTenant?._id]);
 
   useEffect(() => {
+    if (!isPlatformAdmin || supportTenantFilter === 'ALL') {
+      setSupportBranches([]);
+      return;
+    }
+    apiClient
+      .get('/platform/branches', { params: { tenantId: supportTenantFilter, limit: 50 } })
+      .then(res => setSupportBranches(res.data?.items ?? []))
+      .catch(() => setSupportBranches([]));
+  }, [isPlatformAdmin, supportTenantFilter]);
+
+  useEffect(() => {
     loadTabData();
   }, [
     tab,
@@ -635,6 +741,8 @@ export function PlatformTenantsPage() {
     statusFilter,
     categoryFilter,
     roleTenantFilter,
+    supportTenantFilter,
+    supportBranchFilter,
     sortBy,
     sortOrder,
     activeTenant?._id,
@@ -667,11 +775,12 @@ export function PlatformTenantsPage() {
 
   // Tenant CRUD
   const openCreateTenant = () => {
+    const defaultPlan = planCatalog.find(p => p.isActive !== false) ?? planCatalog[0];
     setEditingTenantId(null);
     setTName('');
     setTLegalName('');
     setTVenueType(VenueType.CAFE);
-    setTPlan(SUBSCRIPTION_PLANS[1].name);
+    setTPlan(defaultPlan?.name ?? SUBSCRIPTION_PLANS[1].name);
     setTCycle('Monthly');
     setTBillingEmail('');
     setTCurrency('NPR');
@@ -684,7 +793,7 @@ export function PlatformTenantsPage() {
     setTAdminName('');
     setTAdminEmail('');
     setTAdminPassword('');
-    setTFeatures({ ...DEFAULT_TENANT_FEATURES });
+    setTFeatures({ ...DEFAULT_TENANT_FEATURES, ...(defaultPlan?.featureMatrix ?? {}) });
     setTenantModal(true);
   };
 
@@ -927,7 +1036,7 @@ export function PlatformTenantsPage() {
   const openCreateSub = () => {
     setEditingSubId(null);
     setSTenantId(activeTenant?._id ?? subTenantsList[0]?._id ?? '');
-    const preset = SUBSCRIPTION_PLANS[1];
+    const preset = planCatalog.find(p => p.isActive !== false) ?? planCatalog[0];
     setSPlanName(preset.name);
     setSCycle('Monthly');
     setSPrice(preset.monthlyPrice);
@@ -939,6 +1048,7 @@ export function PlatformTenantsPage() {
     setSLast4('4242');
     setSAutoRenew(true);
     setSNotes('');
+    setSApplyPlanFeatures(true);
     setSubModal(true);
   };
 
@@ -956,12 +1066,13 @@ export function PlatformTenantsPage() {
     setSLast4(sub.paymentMethodLast4 || '4242');
     setSAutoRenew(sub.autoRenew !== false);
     setSNotes(sub.notes || '');
+    setSApplyPlanFeatures(false);
     setSubModal(true);
   };
 
   const applyPlanPreset = (planName: string) => {
     setSPlanName(planName);
-    const preset = SUBSCRIPTION_PLANS.find(p => p.name === planName);
+    const preset = planCatalog.find(p => p.name === planName);
     if (preset) {
       setSPrice(preset.monthlyPrice);
       setSMaxBranches(preset.maxBranches);
@@ -985,6 +1096,7 @@ export function PlatformTenantsPage() {
         paymentMethodLast4: sLast4,
         autoRenew: sAutoRenew,
         notes: sNotes,
+        applyPlanFeatureMatrix: sApplyPlanFeatures,
       };
       if (editingSubId) {
         await apiClient.patch(`/platform/subscriptions/${editingSubId}`, payload);
@@ -1027,6 +1139,93 @@ export function PlatformTenantsPage() {
       loadTabData();
     } catch (err) {
       setBanner({ type: 'error', text: getApiError(err, 'Failed to remove subscription.') });
+    }
+  };
+
+  // Database Subscription Plan CRUD (SUPER_ADMIN only)
+  const openCreatePlan = () => {
+    setEditingPlanId(null);
+    setPCode('');
+    setPName('');
+    setPTagline('');
+    setPMonthlyPrice(99);
+    setPAnnualPrice(990);
+    setPMaxBranches(5);
+    setPMaxUsers(50);
+    setPFeaturesText('POS Terminal & Billing\nKitchen Display System\nInventory & Stock Control');
+    setPIsActive(true);
+    setPSortOrder(planCatalog.length + 1);
+    setPFeatureMatrix({ ...DEFAULT_TENANT_FEATURES });
+    setPSyncTenantsOnPlan(false);
+    setPlanModal(true);
+  };
+
+  const openEditPlan = (plan: SubscriptionPlanRow) => {
+    setEditingPlanId(plan._id);
+    setPCode(plan.code);
+    setPName(plan.name);
+    setPTagline(plan.tagline || '');
+    setPMonthlyPrice(plan.monthlyPrice);
+    setPAnnualPrice(plan.annualPrice ?? plan.monthlyPrice * 10);
+    setPMaxBranches(plan.maxBranches);
+    setPMaxUsers(plan.maxUsers);
+    setPFeaturesText((plan.features ?? []).join('\n'));
+    setPIsActive(plan.isActive !== false);
+    setPSortOrder(plan.sortOrder ?? 1);
+    setPFeatureMatrix({ ...DEFAULT_TENANT_FEATURES, ...(plan.featureMatrix ?? {}) });
+    setPSyncTenantsOnPlan(false);
+    setPlanModal(true);
+  };
+
+  const savePlan = async (e: React.SubmitEvent<HTMLElement>) => {
+    e.preventDefault();
+    setPlanSaving(true);
+    try {
+      const features = pFeaturesText
+        .split('\n')
+        .map(line => line.trim())
+        .filter(Boolean);
+      const payload = {
+        code: pCode || undefined,
+        name: pName,
+        tagline: pTagline,
+        monthlyPrice: pMonthlyPrice,
+        annualPrice: pAnnualPrice,
+        maxBranches: pMaxBranches,
+        maxUsers: pMaxUsers,
+        features,
+        featureMatrix: pFeatureMatrix,
+        isActive: pIsActive,
+        sortOrder: pSortOrder,
+        syncTenantsOnPlan: editingPlanId ? pSyncTenantsOnPlan : undefined,
+      };
+      if (editingPlanId) {
+        await apiClient.patch(`/platform/plans/${editingPlanId}`, payload);
+        setBanner({ type: 'success', text: `Updated subscription plan "${pName}".` });
+      } else {
+        await apiClient.post('/platform/plans', payload);
+        setBanner({ type: 'success', text: `Created subscription plan "${pName}".` });
+      }
+      setPlanModal(false);
+      await dispatch(fetchWorkspaceContext() as never);
+      loadPlans();
+      loadOverview();
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to save subscription plan.') });
+    } finally {
+      setPlanSaving(false);
+    }
+  };
+
+  const deletePlan = async (plan: SubscriptionPlanRow) => {
+    try {
+      await apiClient.delete(`/platform/plans/${plan._id}`);
+      setBanner({ type: 'success', text: `Deleted plan "${plan.name}".` });
+      loadPlans();
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to delete plan.') });
     }
   };
 
@@ -1218,14 +1417,23 @@ export function PlatformTenantsPage() {
                 Add Branch
               </button>
             )}
-            {canManageSubs && tab === 'subscriptions' && (
-              <button
-                type="button"
-                onClick={openCreateSub}
-                className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
-              >
-                Provision Subscription
-              </button>
+            {isPlatformAdmin && tab === 'subscriptions' && (
+              <>
+                <button
+                  type="button"
+                  onClick={openCreatePlan}
+                  className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+                >
+                  New Plan
+                </button>
+                <button
+                  type="button"
+                  onClick={openCreateSub}
+                  className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+                >
+                  Provision Subscription
+                </button>
+              </>
             )}
             {isPlatformAdmin && tab === 'broadcasts' && (
               <button
@@ -1657,72 +1865,169 @@ export function PlatformTenantsPage() {
             </div>
           </div>
 
+          {!isPlatformAdmin && (
+            <div className="px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 text-xs text-slate-600 dark:text-slate-300 flex items-center gap-2">
+              <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+              <span>
+                Subscriptions, billing quotas, and module entitlements are managed centrally by Platform Super Admin. Contact support to upgrade or modify your plan.
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-            {SUBSCRIPTION_PLANS.map(plan => {
-              const isCurrent = activeSub?.planName === plan.name;
-              return (
-                <div
-                  key={plan.id}
-                  className={`bg-white dark:bg-slate-900 border rounded-xl p-4 flex flex-col justify-between gap-3 ${
-                    isCurrent
-                      ? 'border-emerald-600 ring-1 ring-emerald-600/30'
-                      : 'border-slate-200 dark:border-slate-800'
-                  }`}
-                >
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold">{plan.name}</span>
-                      {isCurrent && (
-                        <span className="text-[10px] font-semibold text-emerald-600">CURRENT</span>
-                      )}
+            {planCatalog
+              .filter(plan => plan.isActive !== false)
+              .map(plan => {
+                const isCurrent = activeSub?.planName === plan.name;
+                const enabledCount = Object.values(plan.featureMatrix ?? DEFAULT_TENANT_FEATURES).filter(Boolean).length;
+                return (
+                  <div
+                    key={plan._id || plan.code}
+                    className={`bg-white dark:bg-slate-900 border rounded-xl p-4 flex flex-col justify-between gap-3 ${
+                      isCurrent
+                        ? 'border-emerald-600 ring-1 ring-emerald-600/30'
+                        : 'border-slate-200 dark:border-slate-800'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold">{plan.name}</span>
+                        {isCurrent && (
+                          <span className="text-[10px] font-semibold text-emerald-600">CURRENT</span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">{plan.tagline}</p>
+                      <div className="mt-2 font-mono text-lg font-semibold">
+                        {formatMoney(plan.monthlyPrice)}
+                        <span className="text-xs font-normal text-slate-500">/mo</span>
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                        {plan.maxBranches} br · {plan.maxUsers} users · {enabledCount} modules
+                      </div>
+                      <ul className="mt-2 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
+                        {(plan.features ?? []).map(f => (
+                          <li key={f}>• {f}</li>
+                        ))}
+                      </ul>
                     </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{plan.tagline}</p>
-                    <div className="mt-2 font-mono text-lg font-semibold">
-                      {formatMoney(plan.monthlyPrice)}
-                      <span className="text-xs font-normal text-slate-500">/mo</span>
-                    </div>
-                    <ul className="mt-2 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
-                      {plan.features.map(f => (
-                        <li key={f}>• {f}</li>
-                      ))}
-                    </ul>
-                  </div>
-                  {canManageSubs && activeSub && !isCurrent && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        apiClient
-                          .patch(`/platform/subscriptions/${activeSub._id}`, {
-                            planName: plan.name,
-                            monthlyPrice: plan.monthlyPrice,
-                            maxBranches: plan.maxBranches,
-                            maxUsers: plan.maxUsers,
-                          })
-                          .then(() => {
-                            setBanner({
-                              type: 'success',
-                              text: `Switched workspace to ${plan.name}.`,
-                            });
-                            dispatch(fetchWorkspaceContext() as never);
-                            loadOverview();
-                            loadTabData();
-                          })
-                          .catch(err =>
-                            setBanner({
-                              type: 'error',
-                              text: getApiError(err, 'Failed to switch plan.'),
+                    {isPlatformAdmin && activeSub && !isCurrent && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          apiClient
+                            .patch(`/platform/subscriptions/${activeSub._id}`, {
+                              planName: plan.name,
+                              monthlyPrice: plan.monthlyPrice,
+                              maxBranches: plan.maxBranches,
+                              maxUsers: plan.maxUsers,
+                              applyPlanFeatureMatrix: true,
                             })
-                          );
-                      }}
-                      className="w-full py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
-                    >
-                      Switch to {plan.name}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+                            .then(() => {
+                              setBanner({
+                                type: 'success',
+                                text: `Switched workspace to ${plan.name} and synced module features.`,
+                              });
+                              dispatch(fetchWorkspaceContext() as never);
+                              loadOverview();
+                              loadTabData();
+                            })
+                            .catch(err =>
+                              setBanner({
+                                type: 'error',
+                                text: getApiError(err, 'Failed to switch plan.'),
+                              })
+                            );
+                        }}
+                        className="w-full py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+                      >
+                        Switch to {plan.name}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
           </div>
+
+          {isPlatformAdmin && (
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-semibold">
+                    Database Subscription Plan Catalog &amp; Default Feature Matrices
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Manage pricing tiers, user/branch quotas, and default module entitlements stored in MongoDB.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={openCreatePlan}
+                  className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Create Plan
+                </button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 dark:border-slate-800 text-slate-500">
+                    <tr>
+                      <th className="py-2 pr-3 font-medium">Plan &amp; Code</th>
+                      <th className="py-2 pr-3 font-medium">Pricing</th>
+                      <th className="py-2 pr-3 font-medium">Quotas</th>
+                      <th className="py-2 pr-3 font-medium">Modules Enabled</th>
+                      <th className="py-2 pr-3 font-medium">Status</th>
+                      <th className="py-2 text-right font-medium">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {planCatalog.map(plan => {
+                      const modCount = Object.values(plan.featureMatrix ?? DEFAULT_TENANT_FEATURES).filter(Boolean).length;
+                      return (
+                        <tr key={plan._id}>
+                          <td className="py-2.5 pr-3">
+                            <div className="font-medium text-slate-900 dark:text-slate-100">{plan.name}</div>
+                            <div className="text-[11px] font-mono text-slate-400">{plan.code}</div>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono">
+                            {formatMoney(plan.monthlyPrice)}/mo · {formatMoney(plan.annualPrice ?? plan.monthlyPrice * 10)}/yr
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono">
+                            {plan.maxBranches} br · {plan.maxUsers} usr
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono">
+                            {modCount}/{TENANT_FEATURE_DEFINITIONS.length} modules
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <span
+                              className={`text-xs font-medium ${plan.isActive !== false ? 'text-emerald-600' : 'text-slate-400'}`}
+                            >
+                              {plan.isActive !== false ? 'Active' : 'Archived'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-right space-x-3">
+                            <button
+                              type="button"
+                              onClick={() => openEditPlan(plan)}
+                              className="text-xs font-medium text-accent hover:underline"
+                            >
+                              Edit Plan &amp; Matrix
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void deletePlan(plan)}
+                              className="text-xs font-medium text-rose-600 hover:underline"
+                            >
+                              Delete
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <DataTable
             rows={subs}
@@ -1833,7 +2138,7 @@ export function PlatformTenantsPage() {
                 align: 'right',
                 render: r => (
                   <div className="inline-flex items-center gap-2">
-                    {canManageSubs && (
+                    {isPlatformAdmin ? (
                       <>
                         <button
                           type="button"
@@ -1849,16 +2154,16 @@ export function PlatformTenantsPage() {
                         >
                           <RefreshCw className="w-3.5 h-3.5" /> Renew
                         </button>
-                        {isPlatformAdmin && (
-                          <button
-                            type="button"
-                            onClick={() => deleteSub(r)}
-                            className="text-xs font-medium text-rose-600 hover:underline inline-flex items-center gap-1"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" /> Delete
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => deleteSub(r)}
+                          className="text-xs font-medium text-rose-600 hover:underline inline-flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" /> Delete
+                        </button>
                       </>
+                    ) : (
+                      <span className="text-[11px] text-slate-400">Read-only</span>
                     )}
                   </div>
                 ),
@@ -1910,20 +2215,57 @@ export function PlatformTenantsPage() {
             meta={meta}
             onPageChange={setPage}
             toolbarExtra={
-              <select
-                value={categoryFilter}
-                onChange={e => {
-                  setCategoryFilter(e.target.value);
-                  setPage(1);
-                }}
-                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-              >
-                <option value="All">All Priorities</option>
-                <option value="Urgent">Urgent</option>
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-                <option value="Low">Low</option>
-              </select>
+              <div className="flex flex-wrap items-center gap-2">
+                {allTenantsForPicker.length > 0 && (
+                  <select
+                    value={supportTenantFilter}
+                    onChange={e => {
+                      setSupportTenantFilter(e.target.value);
+                      setSupportBranchFilter('ALL');
+                      setPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  >
+                    <option value="ALL">All Tenants</option>
+                    {allTenantsForPicker.map(t => (
+                      <option key={t._id} value={t._id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {supportBranches.length > 0 && (
+                  <select
+                    value={supportBranchFilter}
+                    onChange={e => {
+                      setSupportBranchFilter(e.target.value);
+                      setPage(1);
+                    }}
+                    className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  >
+                    <option value="ALL">All Branches</option>
+                    {supportBranches.map(b => (
+                      <option key={b._id} value={b._id}>
+                        {b.name} ({b.code})
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <select
+                  value={categoryFilter}
+                  onChange={e => {
+                    setCategoryFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="All">All Priorities</option>
+                  <option value="Urgent">Urgent</option>
+                  <option value="High">High</option>
+                  <option value="Medium">Medium</option>
+                  <option value="Low">Low</option>
+                </select>
+              </div>
             }
             columns={[
               {
@@ -1941,11 +2283,18 @@ export function PlatformTenantsPage() {
               },
               {
                 key: 'tenantName',
-                label: 'Tenant & Reporter',
+                label: 'Tenant, Branch & Reporter',
                 sortable: true,
                 render: r => (
                   <div>
-                    <div className="text-xs font-medium">{r.tenantName}</div>
+                    <div className="text-xs font-medium">
+                      {r.tenantName}
+                      {r.branchName ? (
+                        <span className="text-slate-500 font-normal">
+                          {' '}· {r.branchName}{r.branchCode ? ` (${r.branchCode})` : ''}
+                        </span>
+                      ) : null}
+                    </div>
                     <div className="text-[11px] text-slate-500">
                       {r.createdByName} ({r.createdByEmail})
                     </div>
@@ -2827,7 +3176,7 @@ export function PlatformTenantsPage() {
               <RefreshCw className="w-3.5 h-3.5" /> Refresh Telemetry
             </button>
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-5 gap-4">
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
               <div className="text-xs text-slate-500">Runtime Status</div>
               <div className="mt-1 text-xl font-semibold text-emerald-600">{health.status}</div>
@@ -2839,6 +3188,20 @@ export function PlatformTenantsPage() {
               <div className="text-xs text-slate-500">Database Connectivity</div>
               <div className="mt-1 text-xl font-semibold">{health.database.state}</div>
               <div className="mt-1 text-xs font-mono text-slate-500">{health.database.engine}</div>
+            </div>
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+              <div className="text-xs text-slate-500">Redis Cache &amp; Security</div>
+              <div
+                className={`mt-1 text-xl font-semibold ${
+                  health.redis?.connected ? 'text-emerald-600' : 'text-amber-600'
+                }`}
+              >
+                {health.redis?.mode === 'redis' ? 'Redis Active' : 'Memory Fallback'}
+              </div>
+              <div className="mt-1 text-xs font-mono text-slate-500">
+                {typeof health.redis?.latencyMs === 'number' ? `${health.redis.latencyMs}ms · ` : ''}
+                {health.redis?.keysCount ?? 0} cached keys
+              </div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
               <div className="text-xs text-slate-500">Memory Footprint</div>
@@ -2923,14 +3286,25 @@ export function PlatformTenantsPage() {
               <select
                 id="tPlan"
                 value={tPlan}
-                onChange={e => setTPlan(e.target.value)}
+                onChange={e => {
+                  const chosenName = e.target.value;
+                  setTPlan(chosenName);
+                  if (!editingTenantId) {
+                    const matched = planCatalog.find(p => p.name === chosenName);
+                    if (matched?.featureMatrix) {
+                      setTFeatures({ ...DEFAULT_TENANT_FEATURES, ...matched.featureMatrix });
+                    }
+                  }
+                }}
                 className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
-                {SUBSCRIPTION_PLANS.map(p => (
-                  <option key={p.id} value={p.name}>
-                    {p.name}
-                  </option>
-                ))}
+                {planCatalog
+                  .filter(p => p.isActive !== false || p.name === tPlan)
+                  .map(p => (
+                    <option key={p._id || p.code} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
               </select>
             </div>
           </div>
@@ -3193,6 +3567,9 @@ export function PlatformTenantsPage() {
                 {ticketModal.description}
               </p>
               <div className="text-[11px] text-slate-500 mt-2">
+                {ticketModal.branchName
+                  ? `Branch: ${ticketModal.branchName}${ticketModal.branchCode ? ` (${ticketModal.branchCode})` : ''} · `
+                  : ''}
                 Submitted by {ticketModal.createdByName} ({ticketModal.createdByEmail}) ·{' '}
                 {ticketModal.category}
               </div>
@@ -3671,11 +4048,13 @@ export function PlatformTenantsPage() {
                 onChange={e => applyPlanPreset(e.target.value)}
                 className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
-                {SUBSCRIPTION_PLANS.map(p => (
-                  <option key={p.id} value={p.name}>
-                    {p.name}
-                  </option>
-                ))}
+                {planCatalog
+                  .filter(p => p.isActive !== false || p.name === sPlanName)
+                  .map(p => (
+                    <option key={p._id || p.code} value={p.name}>
+                      {p.name}
+                    </option>
+                  ))}
               </select>
             </div>
             <div>
@@ -3814,6 +4193,15 @@ export function PlatformTenantsPage() {
             />
             <span>Enable automatic subscription renewal on due date</span>
           </label>
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              checked={sApplyPlanFeatures}
+              onChange={e => setSApplyPlanFeatures(e.target.checked)}
+              className="rounded"
+            />
+            <span>Apply selected plan&apos;s default module feature matrix to this tenant</span>
+          </label>
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -3824,6 +4212,175 @@ export function PlatformTenantsPage() {
             </button>
             <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
               Save Subscription
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Database Subscription Plan Modal */}
+      <Modal
+        isOpen={planModal}
+        onClose={() => setPlanModal(false)}
+        title={editingPlanId ? `Edit Subscription Plan — ${pName}` : 'Create Subscription Plan'}
+      >
+        <form onSubmit={savePlan} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Plan Name</label>
+              <input
+                type="text"
+                required
+                value={pName}
+                onChange={e => setPName(e.target.value)}
+                placeholder="Enterprise Flagship"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Plan Code</label>
+              <input
+                type="text"
+                value={pCode}
+                disabled={Boolean(editingPlanId)}
+                onChange={e => setPCode(e.target.value)}
+                placeholder="enterprise-flagship"
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-60"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Tagline</label>
+            <input
+              type="text"
+              value={pTagline}
+              onChange={e => setPTagline(e.target.value)}
+              placeholder="Multi-venue hospitality & full finance suite"
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Monthly ($)</label>
+              <input
+                type="number"
+                min={0}
+                value={pMonthlyPrice}
+                onChange={e => setPMonthlyPrice(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Annual ($)</label>
+              <input
+                type="number"
+                min={0}
+                value={pAnnualPrice}
+                onChange={e => setPAnnualPrice(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Max Branches</label>
+              <input
+                type="number"
+                min={1}
+                value={pMaxBranches}
+                onChange={e => setPMaxBranches(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Max Users</label>
+              <input
+                type="number"
+                min={1}
+                value={pMaxUsers}
+                onChange={e => setPMaxUsers(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Included Features (one per line)</label>
+            <textarea
+              rows={3}
+              value={pFeaturesText}
+              onChange={e => setPFeaturesText(e.target.value)}
+              className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
+          </div>
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-medium">
+              <span>Default Module Feature Matrix</span>
+              <button
+                type="button"
+                onClick={() => setPFeatureMatrix({ ...DEFAULT_TENANT_FEATURES })}
+                className="text-accent hover:underline text-[11px]"
+              >
+                Enable All
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto p-2.5 rounded-lg border border-slate-200 dark:border-slate-800">
+              {TENANT_FEATURE_DEFINITIONS.map(def => (
+                <label key={def.key} className="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pFeatureMatrix[def.key] !== false}
+                    onChange={e =>
+                      setPFeatureMatrix({ ...pFeatureMatrix, [def.key]: e.target.checked })
+                    }
+                    className="rounded"
+                  />
+                  <span className="truncate">{def.label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3 items-center">
+            <label className="flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={pIsActive}
+                onChange={e => setPIsActive(e.target.checked)}
+                className="rounded"
+              />
+              <span>Plan Active for Tenant Assignment</span>
+            </label>
+            <div>
+              <label className="block text-[11px] font-medium mb-1">Sort Order</label>
+              <input
+                type="number"
+                value={pSortOrder}
+                onChange={e => setPSortOrder(Number(e.target.value))}
+                className="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+          </div>
+          {editingPlanId && (
+            <label className="flex items-center gap-2 text-xs text-indigo-700 dark:text-indigo-300">
+              <input
+                type="checkbox"
+                checked={pSyncTenantsOnPlan}
+                onChange={e => setPSyncTenantsOnPlan(e.target.checked)}
+                className="rounded"
+              />
+              <span>Propagate this feature matrix to all tenants currently on this plan</span>
+            </label>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setPlanModal(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={planSaving}
+              className="btn-accent px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-50"
+            >
+              {planSaving ? 'Saving...' : editingPlanId ? 'Save Plan Changes' : 'Create Plan'}
             </button>
           </div>
         </form>

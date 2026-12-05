@@ -1,4 +1,7 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { RateLimitGuard } from './common/rate-limit.guard.ts';
+import { RedisModule } from './common/redis.module.ts';
 import { DatabaseModule } from './database/database.module.ts';
 import { SeedService } from './database/seed.service.ts';
 import { AuthModule } from './modules/auth/auth.module.ts';
@@ -11,6 +14,7 @@ import { SupplyModule } from './modules/supply/supply.module.ts';
 
 @Module({
   imports: [
+    RedisModule,
     DatabaseModule,
     GovernanceModule,
     AuthModule,
@@ -20,6 +24,12 @@ import { SupplyModule } from './modules/supply/supply.module.ts';
     SupplyModule,
     FinanceModule,
   ],
-  providers: [SeedService],
+  providers: [
+    SeedService,
+    {
+      provide: APP_GUARD,
+      useClass: RateLimitGuard,
+    },
+  ],
 })
 export class AppModule {}

@@ -62,6 +62,7 @@ export class ProductionController {
   }
 
   @Get('dashboard')
+  @RequirePermissions('production:read')
   async getDashboard(
     @CurrentUser() auth: AuthenticatedContext,
     @Query('branchId') branchId?: string
@@ -137,6 +138,7 @@ export class ProductionController {
 
   // --- RECIPES (BILL OF MATERIALS) ---
   @Get('recipes')
+  @RequirePermissions('production:read')
   async listRecipes(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -272,6 +274,7 @@ export class ProductionController {
 
   // --- PRODUCTION PLANS ---
   @Get('plans')
+  @RequirePermissions('production:read')
   async listPlans(
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
@@ -423,6 +426,7 @@ export class ProductionController {
 
   // --- PRODUCTION SIMULATOR ---
   @Post('simulate')
+  @RequirePermissions('production:write')
   async simulateProduction(
     @CurrentUser() auth: AuthenticatedContext,
     @Body() body: { scenarios?: Array<{ recipeId?: string; batchMultiplier?: number }> }

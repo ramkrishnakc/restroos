@@ -45,7 +45,7 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { apiClient } from '../../services/api';
 import { useAppDispatch, useAppSelector } from '../../store';
 import {
-  logoutAction,
+  logoutThunk,
   setActiveBranchAction,
   switchTenantThunk,
   switchToPlatformModeThunk,
@@ -463,6 +463,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     [user?.roleKey, isPlatformMode, isSuperAdmin],
   );
 
+  const { canAccessOfflineSync, canAccessNotifications } = useMemo(() => {
+    const perms = new Set(user?.permissions ?? []);
+    const hasPlatform = isSuperAdmin || perms.has('platform:manage');
+    const offlineOk =
+      hasPlatform ||
+      ['pos:write', 'kitchen:write', 'inventory:write', 'tables:write'].some((p) => perms.has(p));
+    const reportsEnabled = featureMatrix.reports !== false;
+    const notifOk =
+      hasPlatform ||
+      (reportsEnabled && (perms.has('audit:read') || perms.has('reports:read')));
+    return { canAccessOfflineSync: offlineOk, canAccessNotifications: notifOk };
+  }, [user?.permissions, isSuperAdmin, featureMatrix]);
+
   const visibleSections = useMemo(() => {
     if (isSuperAdmin && isPlatformMode) {
       return PLATFORM_MODE_SECTIONS;
@@ -606,7 +619,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="p-3 border-t border-slate-200 dark:border-slate-800 shrink-0">
           <button
             type="button"
-            onClick={() => dispatch(logoutAction())}
+            onClick={() => void dispatch(logoutThunk() as never)}
             className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
           >
             <LogOut className="w-3.5 h-3.5" />
@@ -680,7 +693,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {!isPlatformMode && (
+            {!isPlatformMode && canAccessOfflineSync && (
               <button
                 type="button"
                 onClick={() => navigate('/offline-sync')}
@@ -703,19 +716,21 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => navigate('/notifications')}
-              aria-label="Notifications"
-              className="relative p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-semibold text-white bg-red-600 rounded-full tabular-nums">
-                  {unreadCount}
-                </span>
-              )}
-            </button>
+            {canAccessNotifications && (
+              <button
+                type="button"
+                onClick={() => navigate('/notifications')}
+                aria-label="Notifications"
+                className="relative p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors"
+              >
+                <Bell className="w-4 h-4" />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-0.5 -right-0.5 min-w-[16px] h-4 px-1 flex items-center justify-center text-[10px] font-semibold text-white bg-red-600 rounded-full tabular-nums">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+            )}
 
             <button
               type="button"

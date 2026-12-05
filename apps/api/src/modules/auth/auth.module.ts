@@ -4,8 +4,11 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  HttpException,
+  HttpStatus,
   Inject,
   Module,
+  Optional,
   Patch,
   Post,
   Req,
@@ -18,6 +21,7 @@ import {
 import { getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ALL_BRANCH_ROLES, ALL_PERMISSIONS, RoleKey } from '@restro/shared';
+import type { Request } from 'express';
 import { Model, Types } from 'mongoose';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -25,11 +29,14 @@ import crypto from 'node:crypto';
 
 import { AuthGuard, type AuthenticatedContext, CurrentUser } from '../../common/auth.guard.ts';
 import { imageMulterOptions, MEDIA_ROOT, MediaController } from '../../common/media.ts';
+import { RateLimit, resolveClientIp } from '../../common/rate-limit.guard.ts';
+import { RedisService } from '../../common/redis.module.ts';
 import {
   asCleanString,
   hashPassword,
   signAuthToken,
   validatePasswordAgainstPolicy,
+  verifyAuthToken,
   verifyPassword,
 } from '../../common/security.ts';
 import { isGmailMailerConfigured, sendEmail } from '../../common/mailer.ts';
@@ -107,8 +114,16 @@ export class AuthController {
     @Inject(getModelToken(Employee.name)) private readonly empModel: Model<Employee>,
     @Inject(getModelToken(PlatformGlobalSettings.name))
     private readonly globalSettingsModel: Model<PlatformGlobalSettings>,
-    @Inject(GovernanceService) private readonly governanceService: GovernanceService
+    @Inject(GovernanceService) private readonly governanceService: GovernanceService,
+    @Optional() @Inject(RedisService) private readonly redisService?: RedisService
   ) {}
+
+  private resolveSessionTtlSeconds(settings?: {
+    securityPolicy?: { sessionTimeoutMinutes?: number };
+  } | null): number {
+    const mins = Number(settings?.securityPolicy?.sessionTimeoutMinutes) || 480;
+    return Math.max(5, Math.min(43200, mins)) * 60;
+  }
 
   private async resolveRoleAndPermissions(user: {
     tenantId?: Types.ObjectId | null;
@@ -157,6 +172,7 @@ export class AuthController {
   }
 
   @Post('claim-owner')
+  @RateLimit({ bucket: 'claim-owner', limit: 5, windowSeconds: 300 })
   async claimOwner(
     @Body() body: { name?: string; email?: string; password?: string; workspaceName?: string },
     @Req() req: HeaderRequest
@@ -184,6 +200,7 @@ export class AuthController {
       const appName = asCleanString(body?.workspaceName, 100);
       if (appName) settings.appName = appName;
       await settings.save();
+      await this.redisService?.del('cache:global_settings');
     }
     if (ownerTenant) {
       ownerTenant.isClaimed = true;
@@ -200,11 +217,14 @@ export class AuthController {
     await superAdmin.save();
 
     const { roleName, permissions } = await this.resolveRoleAndPermissions(superAdmin);
-    const token = signAuthToken({
-      sub: String(superAdmin._id),
-      tenantId: '',
-      roleKey: RoleKey.SUPER_ADMIN,
-    });
+    const token = signAuthToken(
+      {
+        sub: String(superAdmin._id),
+        tenantId: '',
+        roleKey: RoleKey.SUPER_ADMIN,
+      },
+      this.resolveSessionTtlSeconds(settings)
+    );
 
     const baseUrl = resolveAppBaseUrl(req);
     const welcomeMail = welcomeAccountTemplate({
@@ -256,18 +276,59 @@ export class AuthController {
   }
 
   @Post('login')
-  async login(@Body() body: { email?: string; password?: string }) {
+  @RateLimit({ bucket: 'login', limit: 20, windowSeconds: 60 })
+  async login(@Body() body: { email?: string; password?: string }, @Req() req: Request) {
     const email = asCleanString(body?.email, 120).toLowerCase();
     const password = typeof body?.password === 'string' ? body.password : '';
     if (!email || !password) {
       throw new UnauthorizedException('Email and password are required.');
     }
 
+    const clientIp = resolveClientIp(req);
+    const lockKey = `auth:lock:${email}:${clientIp}`;
+    const failKey = `auth:fail:${email}:${clientIp}`;
+    if (this.redisService) {
+      const lockVal = await this.redisService.get(lockKey);
+      if (lockVal) {
+        const rem = await this.redisService.ttl(lockKey);
+        const waitSec = rem > 0 ? rem : 60;
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            message: `Too many failed sign-in attempts. Account temporarily locked for ${Math.ceil(waitSec / 60)} minute(s).`,
+            retryAfterSeconds: waitSec,
+          },
+          HttpStatus.TOO_MANY_REQUESTS
+        );
+      }
+    }
+
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    const maxFailedLogins = Math.max(3, Number(settings?.securityPolicy?.maxFailedLogins) || 5);
+
+    const recordFailedAttempt = async () => {
+      if (!this.redisService) return;
+      const { count } = await this.redisService.incrWithTtl(failKey, 900);
+      if (count >= maxFailedLogins) {
+        await this.redisService.set(lockKey, '1', 900);
+        throw new HttpException(
+          {
+            statusCode: HttpStatus.TOO_MANY_REQUESTS,
+            message: `Too many failed sign-in attempts (${maxFailedLogins}). Account locked for 15 minutes.`,
+            retryAfterSeconds: 900,
+          },
+          HttpStatus.TOO_MANY_REQUESTS
+        );
+      }
+    };
+
     const user = await this.userModel.findOne({ email }).exec();
-    if (!user?.isActive) throw new UnauthorizedException('Invalid credentials.');
+    if (!user?.isActive) {
+      await recordFailedAttempt();
+      throw new UnauthorizedException('Invalid credentials.');
+    }
 
     const isSuperAdmin = user.roleKey === RoleKey.SUPER_ADMIN;
-    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
     if (settings?.maintenanceMode && !isSuperAdmin) {
       throw new ServiceUnavailableException(
         settings.maintenanceMessage || 'Platform is undergoing scheduled maintenance.'
@@ -294,7 +355,12 @@ export class AuthController {
     );
     const matchesHash = verifyPassword(password, user.passwordHash);
     if (!matchesEnvPasscode && !matchesHash) {
+      await recordFailedAttempt();
       throw new UnauthorizedException('Invalid email or password.');
+    }
+
+    if (this.redisService) {
+      await Promise.all([this.redisService.del(failKey), this.redisService.del(lockKey)]);
     }
 
     const requiresAdmin2fa =
@@ -331,11 +397,14 @@ export class AuthController {
     await user.save();
 
     const { roleName, permissions } = await this.resolveRoleAndPermissions(user);
-    const token = signAuthToken({
-      sub: String(user._id),
-      tenantId: user.tenantId ? String(user.tenantId) : '',
-      roleKey: user.roleKey,
-    });
+    const token = signAuthToken(
+      {
+        sub: String(user._id),
+        tenantId: user.tenantId ? String(user.tenantId) : '',
+        roleKey: user.roleKey,
+      },
+      this.resolveSessionTtlSeconds(settings)
+    );
 
     await this.governanceService.recordLog({
       tenantId: user.tenantId ? String(user.tenantId) : undefined,
@@ -369,6 +438,7 @@ export class AuthController {
   }
 
   @Post('verify-2fa')
+  @RateLimit({ bucket: 'verify-2fa', limit: 10, windowSeconds: 60 })
   async verify2fa(@Body() body: { email?: string; code?: string }) {
     const email = asCleanString(body?.email, 120).toLowerCase();
     const code = asCleanString(body?.code, 10);
@@ -404,12 +474,19 @@ export class AuthController {
     user.refreshToken = refreshToken;
     await user.save();
 
-    const { roleName, permissions } = await this.resolveRoleAndPermissions(user);
-    const token = signAuthToken({
-      sub: String(user._id),
-      tenantId: user.tenantId ? String(user.tenantId) : '',
-      roleKey: user.roleKey,
-    });
+    const [settings, roleData] = await Promise.all([
+      this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec(),
+      this.resolveRoleAndPermissions(user),
+    ]);
+    const { roleName, permissions } = roleData;
+    const token = signAuthToken(
+      {
+        sub: String(user._id),
+        tenantId: user.tenantId ? String(user.tenantId) : '',
+        roleKey: user.roleKey,
+      },
+      this.resolveSessionTtlSeconds(settings)
+    );
 
     return {
       token,
@@ -435,6 +512,7 @@ export class AuthController {
   }
 
   @Post('refresh')
+  @RateLimit({ bucket: 'refresh', limit: 20, windowSeconds: 60 })
   async refreshAccessToken(@Body() body: { refreshToken?: string }) {
     const refreshToken = asCleanString(body?.refreshToken, 256);
     if (!refreshToken) {
@@ -453,11 +531,15 @@ export class AuthController {
       }
     }
 
-    const newAccessToken = signAuthToken({
-      sub: String(user._id),
-      tenantId: user.tenantId ? String(user.tenantId) : '',
-      roleKey: user.roleKey,
-    });
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    const newAccessToken = signAuthToken(
+      {
+        sub: String(user._id),
+        tenantId: user.tenantId ? String(user.tenantId) : '',
+        roleKey: user.roleKey,
+      },
+      this.resolveSessionTtlSeconds(settings)
+    );
     const newRefreshToken = crypto.randomBytes(32).toString('hex');
     user.refreshToken = newRefreshToken;
     await user.save();
@@ -468,7 +550,22 @@ export class AuthController {
     };
   }
 
+  @Post('logout')
+  @UseGuards(AuthGuard)
+  async logout(@CurrentUser() auth: AuthenticatedContext, @Req() req: Request) {
+    const authHeader = req.headers.authorization;
+    const token = authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const payload = token ? verifyAuthToken(token) : null;
+    if (payload?.jti && this.redisService) {
+      const remainingTtl = Math.max(60, payload.exp - Math.floor(Date.now() / 1000));
+      await this.redisService.set(`revoked:jti:${payload.jti}`, '1', remainingTtl);
+    }
+    await this.userModel.updateOne({ _id: auth.userId }, { $set: { refreshToken: '' } }).exec();
+    return { ok: true };
+  }
+
   @Post('forgot-password')
+  @RateLimit({ bucket: 'forgot-password', limit: 5, windowSeconds: 300 })
   async forgotPassword(@Body() body: { email?: string }, @Req() req: HeaderRequest) {
     const email = asCleanString(body?.email, 120).toLowerCase();
     if (!email || !email.includes('@')) {
@@ -502,6 +599,7 @@ export class AuthController {
   }
 
   @Post('reset-password')
+  @RateLimit({ bucket: 'reset-password', limit: 8, windowSeconds: 300 })
   async resetPassword(
     @Body() body: { email?: string; token?: string; newPassword?: string },
     @Req() req: HeaderRequest
@@ -532,7 +630,17 @@ export class AuthController {
     user.passwordHash = hashPassword(newPassword);
     user.resetPasswordToken = '';
     user.resetPasswordExpires = undefined;
+    user.refreshToken = '';
     await user.save();
+
+    if (this.redisService) {
+      const ttl = this.resolveSessionTtlSeconds(settings);
+      await this.redisService.set(
+        `revoked:user_before:${String(user._id)}`,
+        String(Math.floor(Date.now() / 1000)),
+        ttl
+      );
+    }
 
     const baseUrl = resolveAppBaseUrl(req);
     const successMail = passwordResetSuccessTemplate({
@@ -695,11 +803,15 @@ export class AuthController {
       await user.save();
     }
 
-    const newToken = signAuthToken({
-      sub: String(user._id),
-      tenantId: user.tenantId ? String(user.tenantId) : '',
-      roleKey: user.roleKey,
-    });
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    const newToken = signAuthToken(
+      {
+        sub: String(user._id),
+        tenantId: user.tenantId ? String(user.tenantId) : '',
+        roleKey: user.roleKey,
+      },
+      this.resolveSessionTtlSeconds(settings)
+    );
 
     return {
       token: newToken,
@@ -821,6 +933,14 @@ export class AuthController {
         throw new BadRequestException('Current password verification failed.');
       }
       user.passwordHash = hashPassword(body.newPassword);
+      user.refreshToken = '';
+      if (this.redisService) {
+        await this.redisService.set(
+          `revoked:user_before:${String(user._id)}`,
+          String(Math.floor(Date.now() / 1000)),
+          this.resolveSessionTtlSeconds(settings)
+        );
+      }
     }
 
     await user.save();

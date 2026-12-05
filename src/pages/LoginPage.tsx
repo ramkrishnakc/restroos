@@ -139,7 +139,7 @@ export function LoginPage() {
     } catch (err: unknown) {
       const resp = (err as { response?: { status?: number; data?: { message?: string } } })?.response;
       const msg = resp?.data?.message;
-      setErrorTone(resp?.status === 503 ? 'warn' : 'error');
+      setErrorTone(resp?.status === 503 || resp?.status === 429 ? 'warn' : 'error');
       setError(msg || 'Authentication failed. Please check your credentials.');
     } finally {
       setSubmitting(false);

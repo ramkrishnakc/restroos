@@ -3,6 +3,7 @@ import axios, { type InternalAxiosRequestConfig } from 'axios';
 let tokenGetter: () => string | null = () => null;
 let tenantIdGetter: () => string | null = () => null;
 let branchIdGetter: () => string | null = () => null;
+let unauthorizedHandler: (() => void) | null = null;
 
 export function bindStoreGetters(
   getToken: () => string | null,
@@ -12,6 +13,10 @@ export function bindStoreGetters(
   tokenGetter = getToken;
   tenantIdGetter = getTenantId;
   branchIdGetter = getBranchId;
+}
+
+export function bindUnauthorizedHandler(handler: () => void) {
+  unauthorizedHandler = handler;
 }
 
 export const apiClient = axios.create({
@@ -37,3 +42,22 @@ apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
   }
   return config;
 });
+
+apiClient.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const reqUrl = String(error?.config?.url ?? '');
+    const hadAuth = Boolean(error?.config?.headers?.Authorization || tokenGetter());
+    const isAuthPublicEndpoint =
+      reqUrl.includes('/auth/login') ||
+      reqUrl.includes('/auth/verify-2fa') ||
+      reqUrl.includes('/auth/claim-owner') ||
+      reqUrl.includes('/auth/reset-password') ||
+      reqUrl.includes('/auth/forgot-password');
+    if (status === 401 && hadAuth && !isAuthPublicEndpoint && unauthorizedHandler) {
+      unauthorizedHandler();
+    }
+    return Promise.reject(error);
+  },
+);

@@ -15,6 +15,15 @@ async function startServer() {
   outerApp.disable("x-powered-by");
   outerApp.set("trust proxy", 1);
 
+  outerApp.use((_req, res, next) => {
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Referrer-Policy", "strict-origin-when-cross-origin");
+    res.setHeader("X-DNS-Prefetch-Control", "off");
+    res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+    res.setHeader("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    next();
+  });
+
   outerApp.use((req, res, next) => {
     if (req.path === "/api" || req.path.startsWith("/api/")) {
       return nestExpressApp(req, res, next);

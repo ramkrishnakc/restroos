@@ -1,7 +1,8 @@
 import { ALL_BRANCH_ROLES, RoleKey } from '@restro/shared';
 import { configureStore } from '@reduxjs/toolkit';
 import { type TypedUseSelectorHook, useDispatch, useSelector } from 'react-redux';
-import { bindStoreGetters } from '../services/api';
+import { bindStoreGetters, bindUnauthorizedHandler } from '../services/api';
+import { logoutAction } from './actions';
 import { rootReducer, type RootState } from './reducers';
 
 export const store = configureStore({
@@ -42,6 +43,12 @@ bindStoreGetters(
     return user.branchId || state.workspace.activeBranchId || null;
   },
 );
+
+bindUnauthorizedHandler(() => {
+  if (store.getState().auth.token) {
+    store.dispatch(logoutAction());
+  }
+});
 
 export type AppDispatch = typeof store.dispatch;
 export const useAppDispatch = () => useDispatch<AppDispatch>();
