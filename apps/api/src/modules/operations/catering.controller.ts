@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
   NotFoundException,
@@ -138,6 +139,239 @@ export class CateringController {
       upcomingEvents: activeEvents.slice(0, 6),
       recentInquiries: inquiries.slice(0, 5),
       pendingContracts: contracts.filter((c) => c.status !== 'Completed' && c.status !== 'Cancelled').slice(0, 5),
+    };
+  }
+
+  @Get('modules')
+  @RequirePermissions('catering:read')
+  async getModulesWorkspace(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query('branchId') queryBranchId?: string
+  ) {
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const scope = this.branchScope(auth, queryBranchId);
+
+    const [events, employees, equipment, packages, menus, contracts, inquiries, quotes] =
+      await Promise.all([
+        this.eventModel.find({ tenantId: tenantObj, ...scope }).sort({ eventDate: 1 }).lean().exec(),
+        this.employeeModel
+          .find({ tenantId: tenantObj, status: 'Active' })
+          .select('fullName departmentName designationTitle')
+          .lean()
+          .exec(),
+        this.equipmentModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.packageModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.menuModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.contractModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.inquiryModel.find({ tenantId: tenantObj, ...scope }).lean().exec(),
+        this.quoteModel.find({ tenantId: tenantObj, ...scope }).lean().exec(),
+      ]);
+
+    const activeEvents = events.filter((e) => e.status !== 'Cancelled');
+
+    const costs: Array<{
+      eventId: string;
+      eventNumber: string;
+      eventName: string;
+      eventDate: string;
+      eventStatus: string;
+      index: number;
+      category: string;
+      description: string;
+      budgetedAmount: number;
+      actualAmount: number;
+    }> = [];
+
+    const staff: Array<{
+      eventId: string;
+      eventNumber: string;
+      eventName: string;
+      eventDate: string;
+      index: number;
+      employeeId: string;
+      staffName: string;
+      role: string;
+      shiftStart: string;
+      shiftEnd: string;
+      payRate: number;
+      status: string;
+    }> = [];
+
+    const production: Array<{
+      eventId: string;
+      eventNumber: string;
+      eventName: string;
+      eventDate: string;
+      taskCode: string;
+      dishOrPrepName: string;
+      department: string;
+      targetQty: number;
+      unit: string;
+      dueTime: string;
+      assignedChef: string;
+      status: string;
+    }> = [];
+
+    const logistics: Array<{
+      eventId: string;
+      eventNumber: string;
+      eventName: string;
+      clientName: string;
+      eventDate: string;
+      venueAddress: string;
+      guestCount: number;
+      eventStatus: string;
+      logistics: {
+        dispatchVehicle: string;
+        driverName: string;
+        loadTime: string;
+        departureTime: string;
+        setupTime: string;
+        teardownTime: string;
+        routeNotes: string;
+        dispatchStatus: string;
+      };
+    }> = [];
+
+    const equipmentAllocations: Array<{
+      eventId: string;
+      eventNumber: string;
+      eventName: string;
+      eventDate: string;
+      equipmentId: string;
+      itemName: string;
+      qty: number;
+      status: string;
+      rentalFee: number;
+    }> = [];
+
+    let budgetedCost = 0;
+    let actualCost = 0;
+    let totalStaffPayroll = 0;
+    let checkedInStaff = 0;
+    let prodPacked = 0;
+
+    for (const ev of activeEvents) {
+      const evId = String(ev._id);
+      (ev.costs ?? []).forEach((c, idx) => {
+        budgetedCost += Number(c.budgetedAmount || 0);
+        actualCost += Number(c.actualAmount || 0);
+        costs.push({
+          eventId: evId,
+          eventNumber: ev.eventNumber,
+          eventName: ev.eventName,
+          eventDate: ev.eventDate,
+          eventStatus: ev.status,
+          index: idx,
+          category: c.category,
+          description: c.description,
+          budgetedAmount: Number(c.budgetedAmount || 0),
+          actualAmount: Number(c.actualAmount || 0),
+        });
+      });
+
+      (ev.staffAssignments ?? []).forEach((st, idx) => {
+        totalStaffPayroll += Number(st.payRate || 0);
+        if (st.status === 'Checked In') checkedInStaff += 1;
+        staff.push({
+          eventId: evId,
+          eventNumber: ev.eventNumber,
+          eventName: ev.eventName,
+          eventDate: ev.eventDate,
+          index: idx,
+          employeeId: st.employeeId || '',
+          staffName: st.staffName,
+          role: st.role,
+          shiftStart: st.shiftStart,
+          shiftEnd: st.shiftEnd,
+          payRate: Number(st.payRate || 0),
+          status: st.status,
+        });
+      });
+
+      (ev.productionTasks ?? []).forEach((t) => {
+        if (t.status === 'Packed') prodPacked += 1;
+        production.push({
+          eventId: evId,
+          eventNumber: ev.eventNumber,
+          eventName: ev.eventName,
+          eventDate: ev.eventDate,
+          taskCode: t.taskCode,
+          dishOrPrepName: t.dishOrPrepName,
+          department: t.department,
+          targetQty: Number(t.targetQty || 0),
+          unit: t.unit,
+          dueTime: t.dueTime,
+          assignedChef: t.assignedChef,
+          status: t.status,
+        });
+      });
+
+      (ev.equipmentAllocations ?? []).forEach((a) => {
+        equipmentAllocations.push({
+          eventId: evId,
+          eventNumber: ev.eventNumber,
+          eventName: ev.eventName,
+          eventDate: ev.eventDate,
+          equipmentId: a.equipmentId,
+          itemName: a.itemName,
+          qty: Number(a.qty || 0),
+          status: a.status,
+          rentalFee: Number(a.rentalFee || 0),
+        });
+      });
+
+      logistics.push({
+        eventId: evId,
+        eventNumber: ev.eventNumber,
+        eventName: ev.eventName,
+        clientName: ev.clientName,
+        eventDate: ev.eventDate,
+        venueAddress: ev.venueAddress || 'Client Venue TBD',
+        guestCount: Number(ev.guestCount || 0),
+        eventStatus: ev.status,
+        logistics: ev.logistics ?? {
+          dispatchVehicle: '',
+          driverName: '',
+          loadTime: '',
+          departureTime: '',
+          setupTime: '',
+          teardownTime: '',
+          routeNotes: '',
+          dispatchStatus: 'Pending',
+        },
+      });
+    }
+
+    return {
+      summary: {
+        activeEvents: activeEvents.length,
+        budgetedCost: Number(budgetedCost.toFixed(2)),
+        actualCost: Number(actualCost.toFixed(2)),
+        costVariance: Number((budgetedCost - actualCost).toFixed(2)),
+        staffCount: staff.length,
+        checkedInStaff,
+        totalStaffPayroll: Number(totalStaffPayroll.toFixed(2)),
+        prodTotal: production.length,
+        prodPacked,
+        logisticsTotal: logistics.length,
+        logisticsEnRouteOrOnSite: logistics.filter(
+          (l) => l.logistics.dispatchStatus === 'En Route' || l.logistics.dispatchStatus === 'On Site'
+        ).length,
+        equipmentAllocatedUnits: equipment.reduce((s, e) => s + Number(e.allocatedQty || 0), 0),
+        equipmentTotalUnits: equipment.reduce((s, e) => s + Number(e.totalQty || 0), 0),
+        packagesActive: packages.filter((p) => p.isActive !== false).length,
+        menusActive: menus.filter((m) => m.isActive !== false).length,
+        contractsSigned: contracts.filter((c) => c.status === 'Signed' || c.status === 'Completed').length,
+        openInquiries: inquiries.filter((i) => i.status === 'New' || i.status === 'Qualified').length,
+        activeQuotes: quotes.filter((q) => q.status !== 'Declined' && q.status !== 'Converted').length,
+      },
+      costs,
+      staff,
+      production,
+      logistics,
+      equipmentAllocations,
+      employees,
     };
   }
 
@@ -316,6 +550,26 @@ export class CateringController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid catering event id');
     const updates: Record<string, unknown> = {};
+    if (body.eventName !== undefined) {
+      const name = asCleanString(body.eventName, 140);
+      if (name) updates.eventName = name;
+    }
+    if (body.clientName !== undefined) {
+      const client = asCleanString(body.clientName, 120);
+      if (client) updates.clientName = client;
+    }
+    if (body.clientContact !== undefined)
+      updates.clientContact = asCleanString(body.clientContact, 120);
+    if (body.eventDate !== undefined) {
+      const dt = asCleanString(body.eventDate, 30);
+      if (dt) updates.eventDate = dt;
+    }
+    if (body.eventStartTime !== undefined)
+      updates.eventStartTime = asCleanString(body.eventStartTime, 20);
+    if (body.eventEndTime !== undefined)
+      updates.eventEndTime = asCleanString(body.eventEndTime, 20);
+    if (body.packageName !== undefined)
+      updates.packageName = asCleanString(body.packageName, 100);
     if (body.status !== undefined) updates.status = asCleanString(body.status, 30);
     if (body.depositPaid !== undefined)
       updates.depositPaid = Math.max(0, Number(body.depositPaid || 0));
@@ -387,6 +641,72 @@ export class CateringController {
       budgetedAmount: Math.max(0, Number(body.budgetedAmount || 0)),
       actualAmount: Math.max(0, Number(body.actualAmount || 0)),
     });
+    await event.save();
+    return event.toObject();
+  }
+
+  @Patch('events/:id/costs/:index')
+  @RequirePermissions('catering:write')
+  async updateEventCost(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Param('index') indexStr: string,
+    @Body()
+    body: {
+      category?: 'Food & Ingredients' | 'Beverage' | 'Labor' | 'Equipment' | 'Logistics' | 'Other';
+      description?: string;
+      budgetedAmount?: number;
+      actualAmount?: number;
+    }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid event id');
+    const idx = Number(indexStr);
+    if (!Number.isInteger(idx) || idx < 0) throw new BadRequestException('Invalid cost line index');
+    const event = await this.eventModel
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
+      .exec();
+    if (!event) throw new NotFoundException('Event not found');
+    const cost = event.costs[idx];
+    if (!cost) throw new NotFoundException('Cost item not found');
+
+    if (body.category) cost.category = body.category;
+    if (body.description !== undefined) {
+      cost.description = asCleanString(body.description, 160) || cost.description;
+    }
+    if (body.budgetedAmount !== undefined) {
+      cost.budgetedAmount = Math.max(0, Number(body.budgetedAmount || 0));
+    }
+    if (body.actualAmount !== undefined) {
+      cost.actualAmount = Math.max(0, Number(body.actualAmount || 0));
+    }
+    await event.save();
+    return event.toObject();
+  }
+
+  @Delete('events/:id/costs/:index')
+  @RequirePermissions('catering:write')
+  async deleteEventCost(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Param('index') indexStr: string
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid event id');
+    const idx = Number(indexStr);
+    if (!Number.isInteger(idx) || idx < 0) throw new BadRequestException('Invalid cost line index');
+    const event = await this.eventModel
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
+      .exec();
+    if (!event) throw new NotFoundException('Event not found');
+    if (!event.costs[idx]) throw new NotFoundException('Cost item not found');
+    event.costs.splice(idx, 1);
     await event.save();
     return event.toObject();
   }
@@ -510,6 +830,71 @@ export class CateringController {
     return event.toObject();
   }
 
+  @Patch('events/:id/staff/:index')
+  @RequirePermissions('catering:write')
+  async updateEventStaff(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Param('index') indexStr: string,
+    @Body()
+    body: {
+      role?: string;
+      shiftStart?: string;
+      shiftEnd?: string;
+      payRate?: number;
+      status?: 'Scheduled' | 'Confirmed' | 'Checked In';
+    }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid event id');
+    const idx = Number(indexStr);
+    if (!Number.isInteger(idx) || idx < 0) throw new BadRequestException('Invalid staff index');
+    const event = await this.eventModel
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
+      .exec();
+    if (!event) throw new NotFoundException('Event not found');
+    const st = event.staffAssignments[idx];
+    if (!st) throw new NotFoundException('Staff assignment not found');
+
+    if (body.status && ['Scheduled', 'Confirmed', 'Checked In'].includes(body.status)) {
+      st.status = body.status;
+    }
+    if (body.role !== undefined) st.role = asCleanString(body.role, 60) || st.role;
+    if (body.shiftStart !== undefined) st.shiftStart = asCleanString(body.shiftStart, 20) || st.shiftStart;
+    if (body.shiftEnd !== undefined) st.shiftEnd = asCleanString(body.shiftEnd, 20) || st.shiftEnd;
+    if (body.payRate !== undefined) st.payRate = Math.max(0, Number(body.payRate || 0));
+
+    await event.save();
+    return event.toObject();
+  }
+
+  @Delete('events/:id/staff/:index')
+  @RequirePermissions('catering:write')
+  async deleteEventStaff(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Param('index') indexStr: string
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid event id');
+    const idx = Number(indexStr);
+    if (!Number.isInteger(idx) || idx < 0) throw new BadRequestException('Invalid staff index');
+    const event = await this.eventModel
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
+      .exec();
+    if (!event) throw new NotFoundException('Event not found');
+    if (!event.staffAssignments[idx]) throw new NotFoundException('Staff assignment not found');
+    event.staffAssignments.splice(idx, 1);
+    await event.save();
+    return event.toObject();
+  }
+
   @Post('events/:id/production')
   @RequirePermissions('catering:write')
   async upsertEventProductionTask(
@@ -561,6 +946,29 @@ export class CateringController {
         status: body.status || 'Pending',
       });
     }
+    await event.save();
+    return event.toObject();
+  }
+
+  @Delete('events/:id/production/:taskCode')
+  @RequirePermissions('catering:write')
+  async deleteEventProductionTask(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Param('taskCode') taskCode: string
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid event id');
+    const event = await this.eventModel
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
+      .exec();
+    if (!event) throw new NotFoundException('Event not found');
+    const idx = event.productionTasks.findIndex((t) => t.taskCode === taskCode);
+    if (idx === -1) throw new NotFoundException('Production task not found');
+    event.productionTasks.splice(idx, 1);
     await event.save();
     return event.toObject();
   }
@@ -675,15 +1083,39 @@ export class CateringController {
     @Body() body: Record<string, unknown>
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid inquiry id');
+    const updates: Record<string, unknown> = {};
+    if (body.clientName !== undefined) {
+      const val = asCleanString(body.clientName, 120);
+      if (val) updates.clientName = val;
+    }
+    if (body.organization !== undefined) updates.organization = asCleanString(body.organization, 120);
+    if (body.contactEmail !== undefined) updates.contactEmail = asCleanString(body.contactEmail, 120);
+    if (body.contactPhone !== undefined) updates.contactPhone = asCleanString(body.contactPhone, 40);
+    if (body.eventType !== undefined) updates.eventType = asCleanString(body.eventType, 80);
+    if (body.eventDate !== undefined) updates.eventDate = asCleanString(body.eventDate, 30);
+    if (body.venuePreference !== undefined)
+      updates.venuePreference = asCleanString(body.venuePreference, 160);
+    if (body.estimatedGuests !== undefined)
+      updates.estimatedGuests = Math.max(10, asPositiveNumber(body.estimatedGuests, 50));
+    if (body.estimatedBudget !== undefined)
+      updates.estimatedBudget = Math.max(0, Number(body.estimatedBudget || 0));
+    if (body.dietaryNotes !== undefined) updates.dietaryNotes = asCleanString(body.dietaryNotes, 220);
+    if (body.assignedCoordinator !== undefined)
+      updates.assignedCoordinator = asCleanString(body.assignedCoordinator, 80);
+    if (
+      body.status &&
+      ['New', 'Qualified', 'Quoted', 'Converted', 'Archived'].includes(
+        asCleanString(body.status, 30)
+      )
+    ) {
+      updates.status = asCleanString(body.status, 30);
+    }
+    if (body.notes !== undefined) updates.notes = asCleanString(body.notes, 240);
+
     const updated = await this.inquiryModel
       .findOneAndUpdate(
         { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-        {
-          $set: {
-            ...(body.status ? { status: asCleanString(body.status, 30) } : {}),
-            ...(body.notes !== undefined ? { notes: asCleanString(body.notes, 240) } : {}),
-          },
-        },
+        { $set: updates },
         { returnDocument: 'after' }
       )
       .lean()
@@ -868,24 +1300,82 @@ export class CateringController {
   async updateQuote(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { status?: string; notes?: string }
+    @Body() body: Record<string, unknown>
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid quote id');
-    const updated = await this.quoteModel
-      .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-        {
-          $set: {
-            ...(body.status ? { status: asCleanString(body.status, 30) } : {}),
-            ...(body.notes !== undefined ? { notes: asCleanString(body.notes, 240) } : {}),
-          },
-        },
-        { returnDocument: 'after' }
-      )
-      .lean()
+    const existing = await this.quoteModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
       .exec();
-    if (!updated) throw new NotFoundException('Quote not found');
-    return updated;
+    if (!existing) throw new NotFoundException('Quote not found');
+
+    if (body.clientName !== undefined) {
+      const c = asCleanString(body.clientName, 120);
+      if (c) existing.clientName = c;
+    }
+    if (body.contactEmail !== undefined) existing.contactEmail = asCleanString(body.contactEmail, 120);
+    if (body.eventName !== undefined) {
+      const e = asCleanString(body.eventName, 140);
+      if (e) existing.eventName = e;
+    }
+    if (body.eventDate !== undefined) existing.eventDate = asCleanString(body.eventDate, 30);
+    if (body.venueAddress !== undefined) existing.venueAddress = asCleanString(body.venueAddress, 200);
+    if (body.guestCount !== undefined) {
+      existing.guestCount = Math.max(10, asPositiveNumber(body.guestCount, existing.guestCount));
+    }
+    if (body.packageName !== undefined) existing.packageName = asCleanString(body.packageName, 100);
+    if (body.menuName !== undefined) existing.menuName = asCleanString(body.menuName, 100);
+    if (body.validUntil !== undefined) existing.validUntil = asCleanString(body.validUntil, 30);
+    if (
+      body.status &&
+      ['Draft', 'Sent', 'Accepted', 'Declined', 'Converted'].includes(
+        asCleanString(body.status, 30)
+      )
+    ) {
+      existing.status = asCleanString(body.status, 30) as
+        | 'Draft'
+        | 'Sent'
+        | 'Accepted'
+        | 'Declined'
+        | 'Converted';
+    }
+    if (body.notes !== undefined) existing.notes = asCleanString(body.notes, 240);
+
+    let recalc = false;
+    if (Array.isArray(body.lineItems)) {
+      existing.lineItems = body.lineItems.map((l: Record<string, unknown>) => {
+        const qty = Math.max(1, Number(l.qty || 1));
+        const unitPrice = Math.max(0, Number(l.unitPrice || 0));
+        const unitCost = Math.max(0, Number(l.unitCost || 0));
+        return {
+          category: asCleanString(l.category, 50) || 'Package & Menu',
+          description: asCleanString(l.description, 160) || 'Catering service item',
+          qty,
+          unitPrice,
+          unitCost,
+          totalPrice: Number((qty * unitPrice).toFixed(2)),
+          totalCost: Number((qty * unitCost).toFixed(2)),
+        };
+      });
+      recalc = true;
+    }
+    if (body.taxRate !== undefined) {
+      existing.taxRate = Math.max(0, Number(body.taxRate || 0));
+      recalc = true;
+    }
+    if (recalc) {
+      const subtotal = existing.lineItems.reduce((s, l) => s + Number(l.totalPrice || 0), 0);
+      const estimatedCost = existing.lineItems.reduce((s, l) => s + Number(l.totalCost || 0), 0);
+      const taxAmount = Number(((subtotal * existing.taxRate) / 100).toFixed(2));
+      existing.subtotal = Number(subtotal.toFixed(2));
+      existing.taxAmount = taxAmount;
+      existing.totalQuoteValue = Number((subtotal + taxAmount).toFixed(2));
+      existing.estimatedCost = Number(estimatedCost.toFixed(2));
+      existing.projectedMarginPct =
+        subtotal > 0 ? Number((((subtotal - estimatedCost) / subtotal) * 100).toFixed(1)) : 0;
+    }
+
+    await existing.save();
+    return existing.toObject();
   }
 
   @Post('quotes/:id/convert-event')
@@ -1143,6 +1633,68 @@ export class CateringController {
     });
   }
 
+  @Patch('packages/:id')
+  @RequirePermissions('catering:write')
+  async updatePackage(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid package id');
+    const updates: Record<string, unknown> = {};
+    if (body.name !== undefined) {
+      const name = asCleanString(body.name, 100);
+      if (name) updates.name = name;
+    }
+    if (
+      body.tier &&
+      ['Essential', 'Executive', 'Royal', 'Signature'].includes(asCleanString(body.tier, 30))
+    ) {
+      updates.tier = asCleanString(body.tier, 30);
+    }
+    if (body.pricePerGuest !== undefined)
+      updates.pricePerGuest = Math.max(0, Number(body.pricePerGuest || 0));
+    if (body.costPerGuest !== undefined)
+      updates.costPerGuest = Math.max(0, Number(body.costPerGuest || 0));
+    if (body.minGuests !== undefined)
+      updates.minGuests = Math.max(5, asPositiveNumber(body.minGuests, 25));
+    if (
+      body.serviceStyle &&
+      ['Buffet', 'Cocktail & Canapés', 'Family Style', 'Plated'].includes(
+        asCleanString(body.serviceStyle, 40)
+      )
+    ) {
+      updates.serviceStyle = asCleanString(body.serviceStyle, 40);
+    }
+    if (Array.isArray(body.includedCourses)) {
+      updates.includedCourses = body.includedCourses.map((c) => asCleanString(c, 80)).filter(Boolean);
+    }
+    if (Array.isArray(body.includedEquipment)) {
+      updates.includedEquipment = body.includedEquipment
+        .map((c) => asCleanString(c, 80))
+        .filter(Boolean);
+    }
+    if (body.staffRatioGuestsPerServer !== undefined) {
+      updates.staffRatioGuestsPerServer = Math.max(
+        5,
+        asPositiveNumber(body.staffRatioGuestsPerServer, 15)
+      );
+    }
+    if (body.description !== undefined) updates.description = asCleanString(body.description, 240);
+    if (typeof body.isActive === 'boolean') updates.isActive = body.isActive;
+
+    const updated = await this.packageModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: updates },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Catering package not found');
+    return updated;
+  }
+
   // --- CATERING MENUS ---
 
   @Get('menus')
@@ -1185,6 +1737,48 @@ export class CateringController {
       items,
       isActive: true,
     });
+  }
+
+  @Patch('menus/:id')
+  @RequirePermissions('catering:write')
+  async updateMenu(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid menu id');
+    const updates: Record<string, unknown> = {};
+    if (body.name !== undefined) {
+      const name = asCleanString(body.name, 100);
+      if (name) updates.name = name;
+    }
+    if (body.cuisineStyle !== undefined) updates.cuisineStyle = asCleanString(body.cuisineStyle, 80);
+    if (body.courseType !== undefined) updates.courseType = asCleanString(body.courseType, 60);
+    if (body.pricePerGuest !== undefined)
+      updates.pricePerGuest = Math.max(0, Number(body.pricePerGuest || 0));
+    if (body.foodCostPerGuest !== undefined)
+      updates.foodCostPerGuest = Math.max(0, Number(body.foodCostPerGuest || 0));
+    if (Array.isArray(body.items)) {
+      updates.items = body.items.map((it: Record<string, unknown>) => ({
+        name: asCleanString(it.name, 100) || 'Banquet Course',
+        course: asCleanString(it.course, 40) || 'Main',
+        dietaryTag: asCleanString(it.dietaryTag, 40),
+        allergens: asCleanString(it.allergens, 80),
+        portionNote: asCleanString(it.portionNote, 40),
+      }));
+    }
+    if (typeof body.isActive === 'boolean') updates.isActive = body.isActive;
+
+    const updated = await this.menuModel
+      .findOneAndUpdate(
+        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { $set: updates },
+        { returnDocument: 'after' }
+      )
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Catering menu not found');
+    return updated;
   }
 
   // --- EQUIPMENT ---
@@ -1235,5 +1829,63 @@ export class CateringController {
         : 'Excellent') as 'Excellent' | 'Good' | 'Maintenance',
       notes: asCleanString(body?.notes, 200),
     });
+  }
+
+  @Patch('equipment/:id')
+  @RequirePermissions('catering:write')
+  async updateEquipment(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid equipment id');
+    const eq = await this.equipmentModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .exec();
+    if (!eq) throw new NotFoundException('Equipment item not found');
+
+    if (body.name !== undefined) {
+      const name = asCleanString(body.name, 120);
+      if (name) eq.name = name;
+    }
+    if (
+      body.category &&
+      [
+        'Bar & Beverage',
+        'Chafing & Heating',
+        'Linen & Decor',
+        'Tableware & Glass',
+        'Transport & Warmers',
+      ].includes(asCleanString(body.category, 60))
+    ) {
+      eq.category = asCleanString(body.category, 60) as typeof eq.category;
+    }
+    if (body.totalQty !== undefined) {
+      const nextTotal = Math.max(1, asPositiveNumber(body.totalQty, eq.totalQty));
+      if (nextTotal < Number(eq.allocatedQty || 0)) {
+        throw new BadRequestException(
+          `Total stock cannot be lower than currently allocated quantity (${eq.allocatedQty}).`
+        );
+      }
+      eq.totalQty = nextTotal;
+    }
+    if (body.unitRentalRate !== undefined) {
+      eq.unitRentalRate = Math.max(0, Number(body.unitRentalRate || 0));
+    }
+    if (body.replacementCost !== undefined) {
+      eq.replacementCost = Math.max(0, Number(body.replacementCost || 0));
+    }
+    if (
+      body.condition &&
+      ['Excellent', 'Good', 'Maintenance'].includes(asCleanString(body.condition, 30))
+    ) {
+      eq.condition = asCleanString(body.condition, 30) as 'Excellent' | 'Good' | 'Maintenance';
+    }
+    if (body.notes !== undefined) {
+      eq.notes = asCleanString(body.notes, 200);
+    }
+
+    await eq.save();
+    return eq.toObject();
   }
 }

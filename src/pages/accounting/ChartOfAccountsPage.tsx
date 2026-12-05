@@ -1,5 +1,6 @@
 import { Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { apiClient } from '../../services/api';
@@ -58,6 +59,9 @@ export function ChartOfAccountsPage() {
         setAccounts(res.data.items ?? []);
         setTrialBalance(res.data.trialBalance ?? { totalDebits: 0, totalCredits: 0, difference: 0 });
       })
+      .catch((err) =>
+        setErrorMsg(err?.response?.data?.message || 'Unable to load Chart of Accounts.')
+      )
       .finally(() => setLoading(false));
   };
 
@@ -118,10 +122,16 @@ export function ChartOfAccountsPage() {
   };
 
   const toggleStatus = async (acc: CoaAccount) => {
-    await apiClient.patch(`/finance/accounting/coa/${acc._id}`, {
-      status: acc.status === 'Active' ? 'Inactive' : 'Active',
-    });
-    loadCoa();
+    setErrorMsg('');
+    try {
+      await apiClient.patch(`/finance/accounting/coa/${acc._id}`, {
+        status: acc.status === 'Active' ? 'Inactive' : 'Active',
+      });
+      loadCoa();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Could not update account status.');
+    }
   };
 
   return (
@@ -144,6 +154,12 @@ export function ChartOfAccountsPage() {
       />
 
       <AccountingNav />
+
+      {errorMsg && !modalOpen && (
+        <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+          {errorMsg}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
         <div className="flex flex-wrap items-center gap-1">
@@ -187,7 +203,7 @@ export function ChartOfAccountsPage() {
                 <th className="py-2.5 px-4 font-medium">Normal</th>
                 <th className="py-2.5 px-4 font-medium text-right">Balance</th>
                 <th className="py-2.5 px-4 font-medium text-right">Status</th>
-                {canWrite && <th className="py-2.5 px-4 font-medium text-right">Action</th>}
+                <th className="py-2.5 px-4 font-medium text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800 text-xs">
@@ -230,26 +246,34 @@ export function ChartOfAccountsPage() {
                         {acc.status}
                       </span>
                     </td>
-                    {canWrite && (
-                      <td className="py-2.5 px-4 text-right space-x-3">
-                        <button
-                          type="button"
-                          onClick={() => openEdit(acc)}
-                          className="text-accent hover:underline font-medium"
-                        >
-                          Edit
-                        </button>
-                        {!acc.isSystem && (
+                    <td className="py-2.5 px-4 text-right space-x-3">
+                      <Link
+                        to={`/accounting/ledgers?accountCode=${encodeURIComponent(acc.code)}`}
+                        className="text-slate-600 dark:text-slate-300 hover:underline"
+                      >
+                        Ledger
+                      </Link>
+                      {canWrite && (
+                        <>
                           <button
                             type="button"
-                            onClick={() => toggleStatus(acc)}
-                            className="text-slate-500 hover:underline"
+                            onClick={() => openEdit(acc)}
+                            className="text-accent hover:underline font-medium"
                           >
-                            {acc.status === 'Active' ? 'Deactivate' : 'Activate'}
+                            Edit
                           </button>
-                        )}
-                      </td>
-                    )}
+                          {!acc.isSystem && (
+                            <button
+                              type="button"
+                              onClick={() => toggleStatus(acc)}
+                              className="text-slate-500 hover:underline"
+                            >
+                              {acc.status === 'Active' ? 'Deactivate' : 'Activate'}
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </td>
                   </tr>
                 ))
               )}

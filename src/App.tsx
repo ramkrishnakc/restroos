@@ -177,7 +177,7 @@ export default function App() {
       <Route path="/accounting/periods" element={<ProtectedShell requiredAnyPermissions={['accounting:read', 'periods:manage']} featureKey="finance"><PeriodsPage /></ProtectedShell>} />
       <Route path="/accounting/taxes" element={<ProtectedShell requiredAnyPermissions={['accounting:read', 'taxes:manage']} featureKey="finance"><TaxesPage /></ProtectedShell>} />
       <Route path="/finance" element={<ProtectedShell requiredAnyPermissions={['finance:read']} featureKey="finance"><FinancePage /></ProtectedShell>} />
-      <Route path="/reconciliation" element={<ProtectedShell requiredAnyPermissions={['reconciliation:manage']} featureKey="finance"><ReconciliationPage /></ProtectedShell>} />
+      <Route path="/reconciliation" element={<ProtectedShell requiredAnyPermissions={['reconciliation:manage', 'accounting:read']} featureKey="finance"><ReconciliationPage /></ProtectedShell>} />
       <Route path="/customers" element={<ProtectedShell requiredAnyPermissions={['customers:read', 'marketing:read']} featureKey="customers"><CustomersMarketingPage /></ProtectedShell>} />
       <Route path="/reports" element={<ProtectedShell requiredAnyPermissions={['reports:read']} featureKey="reports"><ReportsPage /></ProtectedShell>} />
       <Route path="/files" element={<ProtectedShell requiredAnyPermissions={['files:read']}><FilesPage /></ProtectedShell>} />

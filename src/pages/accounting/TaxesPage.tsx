@@ -1,4 +1,4 @@
-import { Plus } from 'lucide-react';
+import { Edit3, Plus } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { Modal } from '../../components/ui/Modal';
 import { PageHeader } from '../../components/ui/PageHeader';
@@ -12,6 +12,7 @@ interface TaxCodeItem {
   _id: string;
   name: string;
   code: string;
+  taxType?: 'VAT' | 'Sales Tax' | 'Service Charge' | 'Excise' | 'Exempt';
   ratePercent: number;
   inclusive: boolean;
   isDefault: boolean;
@@ -52,17 +53,22 @@ export function TaxesPage() {
     estimatedNetPayable: 0,
   });
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState('');
   const [codeModal, setCodeModal] = useState(false);
+  const [editingCode, setEditingCode] = useState<TaxCodeItem | null>(null);
   const [filingModal, setFilingModal] = useState(false);
 
   const [codeName, setCodeName] = useState('');
   const [codeSlug, setCodeSlug] = useState('');
+  const [taxType, setTaxType] = useState<'VAT' | 'Sales Tax' | 'Service Charge' | 'Excise' | 'Exempt'>('VAT');
   const [ratePercent, setRatePercent] = useState(13);
   const [inclusive, setInclusive] = useState(false);
+  const [isDefault, setIsDefault] = useState(false);
 
   const [periodCode, setPeriodCode] = useState('2026-12');
   const [taxAuthority, setTaxAuthority] = useState('IRD VAT Return (13%)');
   const [adjustments, setAdjustments] = useState(0);
+  const [filingNotes, setFilingNotes] = useState('');
 
   const loadTaxes = () => {
     setLoading(true);
@@ -82,6 +88,9 @@ export function TaxesPage() {
           }
         );
       })
+      .catch((err) =>
+        setErrorMsg(err?.response?.data?.message || 'Unable to load taxes and filings.')
+      )
       .finally(() => setLoading(false));
   };
 
@@ -89,37 +98,104 @@ export function TaxesPage() {
     loadTaxes();
   }, [tenant?._id]);
 
-  const handleCreateCode = async (e: FormEvent) => {
-    e.preventDefault();
-    await apiClient.post('/finance/accounting/taxes/codes', {
-      name: codeName,
-      code: codeSlug,
-      ratePercent,
-      inclusive,
-    });
-    setCodeModal(false);
+  const openCreateCode = () => {
+    setErrorMsg('');
+    setEditingCode(null);
     setCodeName('');
     setCodeSlug('');
-    loadTaxes();
+    setTaxType('VAT');
+    setRatePercent(13);
+    setInclusive(false);
+    setIsDefault(false);
+    setCodeModal(true);
+  };
+
+  const openEditCode = (tc: TaxCodeItem) => {
+    setErrorMsg('');
+    setEditingCode(tc);
+    setCodeName(tc.name);
+    setCodeSlug(tc.code);
+    setTaxType(tc.taxType ?? 'VAT');
+    setRatePercent(tc.ratePercent);
+    setInclusive(tc.inclusive);
+    setIsDefault(Boolean(tc.isDefault));
+    setCodeModal(true);
+  };
+
+  const handleSaveCode = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    try {
+      if (editingCode) {
+        await apiClient.patch(`/finance/accounting/taxes/codes/${editingCode._id}`, {
+          name: codeName,
+          taxType,
+          ratePercent,
+          inclusive,
+          isDefault,
+        });
+      } else {
+        await apiClient.post('/finance/accounting/taxes/codes', {
+          name: codeName,
+          code: codeSlug,
+          taxType,
+          ratePercent,
+          inclusive,
+          isDefault,
+        });
+      }
+      setCodeModal(false);
+      loadTaxes();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Failed to save tax code.');
+    }
+  };
+
+  const toggleCodeActive = async (tc: TaxCodeItem) => {
+    setErrorMsg('');
+    try {
+      await apiClient.patch(`/finance/accounting/taxes/codes/${tc._id}`, {
+        isActive: !tc.isActive,
+      });
+      loadTaxes();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Failed to toggle tax code status.');
+    }
   };
 
   const handleCreateFiling = async (e: FormEvent) => {
     e.preventDefault();
-    await apiClient.post('/finance/accounting/taxes/filings', {
-      periodCode,
-      taxAuthority,
-      adjustments,
-    });
-    setFilingModal(false);
-    loadTaxes();
+    setErrorMsg('');
+    try {
+      await apiClient.post('/finance/accounting/taxes/filings', {
+        periodCode,
+        taxAuthority,
+        adjustments,
+        notes: filingNotes,
+      });
+      setFilingModal(false);
+      setFilingNotes('');
+      loadTaxes();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Failed to generate VAT return.');
+    }
   };
 
   const transitionFiling = async (id: string, status: 'Filed' | 'Paid') => {
-    await apiClient.patch(`/finance/accounting/taxes/filings/${id}/status`, {
-      status,
-      paymentRef: status === 'Paid' ? `IRD-CHALLAN-${Date.now().toString().slice(-5)}` : undefined,
-    });
-    loadTaxes();
+    setErrorMsg('');
+    try {
+      await apiClient.patch(`/finance/accounting/taxes/filings/${id}/status`, {
+        status,
+        paymentRef: status === 'Paid' ? `IRD-CHALLAN-${Date.now().toString().slice(-5)}` : undefined,
+      });
+      loadTaxes();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Failed to update tax filing status.');
+    }
   };
 
   return (
@@ -132,7 +208,7 @@ export function TaxesPage() {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => setCodeModal(true)}
+                onClick={openCreateCode}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -140,7 +216,10 @@ export function TaxesPage() {
               </button>
               <button
                 type="button"
-                onClick={() => setFilingModal(true)}
+                onClick={() => {
+                  setErrorMsg('');
+                  setFilingModal(true);
+                }}
                 className="btn-accent inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg"
               >
                 <Plus className="w-3.5 h-3.5" />
@@ -152,6 +231,12 @@ export function TaxesPage() {
       />
 
       <AccountingNav />
+
+      {errorMsg && !codeModal && !filingModal && (
+        <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+          {errorMsg}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl">
@@ -213,7 +298,10 @@ export function TaxesPage() {
                 ) : (
                   filings.map((f) => (
                     <tr key={f._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                      <td className="py-2.5 px-4 font-mono font-semibold">{f.filingNumber}</td>
+                      <td className="py-2.5 px-4">
+                        <div className="font-mono font-semibold">{f.filingNumber}</div>
+                        <div className="text-[11px] text-slate-500">{f.taxAuthority}</div>
+                      </td>
                       <td className="py-2.5 px-4 font-mono">{f.periodCode}</td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums">{format(f.outputVat)}</td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums">{format(f.inputVat)}</td>
@@ -272,18 +360,45 @@ export function TaxesPage() {
           </div>
           <div className="divide-y divide-slate-100 dark:divide-slate-800">
             {taxCodes.map((tc) => (
-              <div key={tc._id} className="px-4 py-3 flex items-center justify-between text-xs">
+              <div key={tc._id} className="px-4 py-3 flex items-center justify-between gap-2 text-xs">
                 <div>
-                  <div className="font-medium text-slate-900 dark:text-slate-100">{tc.name}</div>
+                  <div className="font-medium text-slate-900 dark:text-slate-100">
+                    {tc.name}{' '}
+                    {tc.isDefault && (
+                      <span className="ml-1 text-[10px] font-semibold text-accent">(Default)</span>
+                    )}
+                  </div>
                   <div className="text-[11px] text-slate-500 font-mono">
-                    {tc.code} · {tc.inclusive ? 'Tax-Inclusive' : 'Tax-Exclusive'}
+                    {tc.code} · {tc.taxType || 'VAT'} · {tc.inclusive ? 'Inclusive' : 'Exclusive'}
                   </div>
                 </div>
-                <div className="text-right font-mono font-semibold">
-                  {tc.ratePercent}%
-                  <div className={`text-[11px] font-sans ${tc.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>
-                    {tc.isActive ? 'Active' : 'Inactive'}
-                  </div>
+                <div className="text-right font-mono font-semibold shrink-0">
+                  <div>{tc.ratePercent}%</div>
+                  {canManage ? (
+                    <div className="flex items-center justify-end gap-2 mt-0.5 font-sans font-normal">
+                      <button
+                        type="button"
+                        onClick={() => openEditCode(tc)}
+                        className="inline-flex items-center gap-0.5 text-[11px] text-accent hover:underline"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>Edit</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => toggleCodeActive(tc)}
+                        className={`text-[11px] hover:underline ${
+                          tc.isActive ? 'text-emerald-600' : 'text-slate-400'
+                        }`}
+                      >
+                        {tc.isActive ? 'Active' : 'Inactive'}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className={`text-[11px] font-sans ${tc.isActive ? 'text-emerald-600' : 'text-slate-400'}`}>
+                      {tc.isActive ? 'Active' : 'Inactive'}
+                    </div>
+                  )}
                 </div>
               </div>
             ))}
@@ -294,8 +409,17 @@ export function TaxesPage() {
         </div>
       </div>
 
-      <Modal isOpen={codeModal} onClose={() => setCodeModal(false)} title="Create Tax Code">
-        <form onSubmit={handleCreateCode} className="space-y-4">
+      <Modal
+        isOpen={codeModal}
+        onClose={() => setCodeModal(false)}
+        title={editingCode ? `Edit Tax Code ${editingCode.code}` : 'Create Tax Code'}
+      >
+        <form onSubmit={handleSaveCode} className="space-y-4">
+          {errorMsg && (
+            <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+              {errorMsg}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium mb-1">Tax Name</label>
@@ -313,31 +437,59 @@ export function TaxesPage() {
               <input
                 type="text"
                 required
+                disabled={Boolean(editingCode)}
                 value={codeSlug}
                 onChange={(e) => setCodeSlug(e.target.value)}
                 placeholder="VAT13"
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-60"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">Tax Type</label>
+              <select
+                value={taxType}
+                onChange={(e) => setTaxType(e.target.value as TaxCodeItem['taxType'] & string)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="VAT">VAT</option>
+                <option value="Sales Tax">Sales Tax</option>
+                <option value="Service Charge">Service Charge</option>
+                <option value="Excise">Excise</option>
+                <option value="Exempt">Exempt</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Rate (%)</label>
+              <input
+                type="number"
+                step="0.1"
+                min={0}
+                value={ratePercent}
+                onChange={(e) => setRatePercent(Number(e.target.value))}
                 className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               />
             </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium mb-1">Rate (%)</label>
-            <input
-              type="number"
-              step="0.1"
-              value={ratePercent}
-              onChange={(e) => setRatePercent(Number(e.target.value))}
-              className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-            />
+          <div className="flex flex-wrap items-center gap-4">
+            <label className="inline-flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={inclusive}
+                onChange={(e) => setInclusive(e.target.checked)}
+              />
+              <span>Tax-inclusive pricing</span>
+            </label>
+            <label className="inline-flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={isDefault}
+                onChange={(e) => setIsDefault(e.target.checked)}
+              />
+              <span>Default tax rule</span>
+            </label>
           </div>
-          <label className="inline-flex items-center gap-2 text-xs">
-            <input
-              type="checkbox"
-              checked={inclusive}
-              onChange={(e) => setInclusive(e.target.checked)}
-            />
-            <span>Tax-inclusive pricing</span>
-          </label>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -347,7 +499,7 @@ export function TaxesPage() {
               Cancel
             </button>
             <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
-              Save Tax Code
+              {editingCode ? 'Update Tax Code' : 'Save Tax Code'}
             </button>
           </div>
         </form>
@@ -355,6 +507,14 @@ export function TaxesPage() {
 
       <Modal isOpen={filingModal} onClose={() => setFilingModal(false)} title="Prepare VAT Return Filing">
         <form onSubmit={handleCreateFiling} className="space-y-4">
+          {errorMsg && (
+            <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
+              {errorMsg}
+            </div>
+          )}
+          <p className="text-xs text-slate-500">
+            Output VAT from POS &amp; AR invoices and Input VAT from POs &amp; supplier bills are automatically aggregated for the selected period.
+          </p>
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium mb-1">Period Code</label>
@@ -384,6 +544,16 @@ export function TaxesPage() {
               required
               value={taxAuthority}
               onChange={(e) => setTaxAuthority(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1">Notes</label>
+            <input
+              type="text"
+              value={filingNotes}
+              onChange={(e) => setFilingNotes(e.target.value)}
+              placeholder="Optional return notes or audit reference"
               className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
             />
           </div>

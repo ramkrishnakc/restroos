@@ -92,6 +92,7 @@ export class AnalyticsController {
       : '30d';
     const rangeDays = range === '7d' ? 7 : range === '90d' ? 90 : 30;
     const sinceDate = new Date(Date.now() - rangeDays * 24 * 60 * 60 * 1000);
+    const sinceDateStr = sinceDate.toISOString().slice(0, 10);
 
     const isExecutiveSwitcher =
       auth.isSuperAdmin ||
@@ -106,7 +107,9 @@ export class AnalyticsController {
         );
       }
       if (requested === RoleKey.SUPER_ADMIN && !auth.isSuperAdmin) {
-        throw new ForbiddenException('Only Platform Super Admins can access platform-wide analytics.');
+        throw new ForbiddenException(
+          'Only Platform Super Admins can access platform-wide analytics.'
+        );
       }
       const validPerspectives: string[] = Object.values(RoleKey);
       if (!validPerspectives.includes(requested)) {
@@ -139,12 +142,15 @@ export class AnalyticsController {
 
     // 1. Platform Super Admin Analytics
     if (effectiveRole === RoleKey.SUPER_ADMIN) {
+      if (!auth.isSuperAdmin) {
+        throw new ForbiddenException('Only Platform Super Admins can view platform analytics.');
+      }
       const [tenants, branches, users, subs, tickets] = await Promise.all([
         this.tenantModel.find().lean().exec(),
         this.branchModel.find().lean().exec(),
         this.userModel.find().select('tenantId isActive roleKey').lean().exec(),
         this.subModel.find().lean().exec(),
-        this.supportModel.find().lean().exec(),
+        this.supportModel.find({ createdAt: { $gte: sinceDate } }).lean().exec(),
       ]);
 
       const mrr = subs
@@ -180,7 +186,7 @@ export class AnalyticsController {
           venueType: t.venueType,
           status: t.status,
           plan: tSub?.planName ?? 'Enterprise',
-          monthlyPrice: tSub?.monthlyPrice ?? 0,
+          monthlyPrice: Number(tSub?.monthlyPrice ?? 0),
           branches: tBranches,
           activeUsers: tUsers,
           supportTickets: tTickets,
@@ -190,19 +196,49 @@ export class AnalyticsController {
       return {
         perspective: RoleKey.SUPER_ADMIN,
         title: 'Platform Governance & SaaS Portfolio Analytics',
-        subtitle: 'Multi-tenant subscription health, branch footprint, and SLA support telemetry',
+        subtitle: `Multi-tenant subscription health, branch footprint, and SLA support telemetry (${range})`,
         range,
+        scopeLabel: 'Global Platform Portfolio',
         canSwitchPerspective: isExecutiveSwitcher,
         availablePerspectives,
         kpis: [
-          { label: 'Active Tenants', value: String(activeTenants), helper: `${tenants.length} total organizations`, tone: 'emerald' },
-          { label: 'Platform MRR', value: `$${mrr.toFixed(0)}`, helper: 'Recurring active plans', tone: 'indigo' },
-          { label: 'Managed Branches', value: String(branches.length), helper: `${users.filter((u) => u.isActive).length} active users`, tone: 'slate' },
-          { label: 'Open Support SLAs', value: String(openTickets), helper: `${tickets.length} total tickets`, tone: openTickets > 0 ? 'amber' : 'emerald' },
+          {
+            label: 'Active Tenants',
+            value: String(activeTenants),
+            numericValue: activeTenants,
+            unit: 'number',
+            helper: `${tenants.length} total organizations`,
+            tone: 'emerald',
+          },
+          {
+            label: 'Platform MRR',
+            value: `$${mrr.toFixed(2)}`,
+            numericValue: Number(mrr.toFixed(2)),
+            unit: 'usd',
+            helper: 'Recurring active plans',
+            tone: 'indigo',
+          },
+          {
+            label: 'Managed Branches',
+            value: String(branches.length),
+            numericValue: branches.length,
+            unit: 'number',
+            helper: `${users.filter((u) => u.isActive).length} active users`,
+            tone: 'slate',
+          },
+          {
+            label: `Support SLAs (${range})`,
+            value: String(openTickets),
+            numericValue: openTickets,
+            unit: 'number',
+            helper: `${tickets.length} tickets in window`,
+            tone: openTickets > 0 ? 'amber' : 'emerald',
+          },
         ],
         primaryChart: {
-          title: 'Monthly Recurring Revenue by Plan',
+          title: 'Monthly Recurring Revenue by Plan (USD)',
           type: 'bar',
+          valueType: 'usd',
           items: Array.from(planCounts.entries()).map(([label, d]) => ({
             label,
             value: Number(d.mrr.toFixed(2)),
@@ -211,8 +247,9 @@ export class AnalyticsController {
           })),
         },
         secondaryChart: {
-          title: 'Support Help Desk Pipeline',
+          title: `Support Help Desk Pipeline (${range})`,
           type: 'breakdown',
+          valueType: 'count',
           items: Array.from(ticketStatusMap.entries()).map(([label, value]) => ({
             label,
             value,
@@ -220,7 +257,7 @@ export class AnalyticsController {
         },
         table: {
           title: 'Tenant Organization Footprint',
-          columns: ['Organization', 'Venue', 'Plan', 'Branches', 'Users', 'Tickets', 'MRR', 'Status'],
+          columns: ['Organization', 'Venue', 'Plan', 'Branches', 'Users', 'Tickets', 'MRR (USD)', 'Status'],
           rows: tenantBreakdown.map((t) => ({
             Organization: t.name,
             Venue: t.venueType,
@@ -228,7 +265,7 @@ export class AnalyticsController {
             Branches: t.branches,
             Users: t.activeUsers,
             Tickets: t.supportTickets,
-            MRR: `$${Number(t.monthlyPrice).toFixed(0)}`,
+            'MRR (USD)': `$${t.monthlyPrice.toFixed(2)}`,
             Status: t.status,
           })),
         },
@@ -245,22 +282,42 @@ export class AnalyticsController {
         ? auth.enforcedBranchId
         : asCleanString(requestedBranchId, 64);
     const branchMatch =
-      effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+      effectiveBranchId && effectiveBranchId !== 'All' && Types.ObjectId.isValid(effectiveBranchId)
         ? { branchId: new Types.ObjectId(effectiveBranchId) }
         : {};
+    const scopeLabel =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? 'Enforced Branch Scope'
+        : effectiveBranchId && effectiveBranchId !== 'All'
+          ? 'Selected Branch Scope'
+          : 'All Tenant Branches';
 
     // 2. Owner / Tenant Admin Executive Financial & Multi-Branch Analytics
     if (effectiveRole === RoleKey.TENANT_OWNER || effectiveRole === RoleKey.TENANT_ADMIN) {
       const [orders, accounts, invoices, branches, cateringEvents, payrollRuns] = await Promise.all([
         this.orderModel
-          .find({ tenantId: tenantObj, ...branchMatch, status: { $ne: 'Cancelled' } })
+          .find({
+            tenantId: tenantObj,
+            ...branchMatch,
+            status: { $ne: 'Cancelled' },
+            createdAt: { $gte: sinceDate },
+          })
           .lean()
           .exec(),
         this.accountModel.find({ tenantId: tenantObj }).lean().exec(),
-        this.invoiceModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.invoiceModel
+          .find({ tenantId: tenantObj, issueDate: { $gte: sinceDateStr } })
+          .lean()
+          .exec(),
         this.branchModel.find({ tenantId: tenantObj }).lean().exec(),
-        this.cateringModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-        this.payrollModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.cateringModel
+          .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
+        this.payrollModel
+          .find({ tenantId: tenantObj, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
       ]);
 
       const posRevenue = orders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
@@ -307,7 +364,7 @@ export class AnalyticsController {
       }
       const topItems = Array.from(itemTotals.entries())
         .sort((a, b) => b[1].rev - a[1].rev)
-        .slice(0, 6);
+        .slice(0, 8);
 
       const totalPayroll = payrollRuns.reduce((s, p) => s + Number(p.netPay || 0), 0);
       const cateringPipeline = cateringEvents.reduce((s, e) => s + Number(e.totalValue || 0), 0);
@@ -317,25 +374,56 @@ export class AnalyticsController {
         title: 'Executive Financial & Portfolio Performance',
         subtitle: `Consolidated P&L, branch yield, catering pipeline, and AR/AP exposure (${range})`,
         range,
+        scopeLabel,
         canSwitchPerspective: isExecutiveSwitcher,
         availablePerspectives,
         kpis: [
-          { label: 'GL Revenue YTD', value: glRevenue.toFixed(2), helper: `POS orders ${posRevenue.toFixed(2)}`, tone: 'emerald' },
-          { label: 'Operating Net Margin', value: `${marginPct.toFixed(1)}%`, helper: `Net ${netProfit.toFixed(2)} vs Exp ${glExpenses.toFixed(2)}`, tone: netProfit >= 0 ? 'indigo' : 'rose' },
-          { label: 'Open AR / AP', value: `${openAr.toFixed(0)} / ${openAp.toFixed(0)}`, helper: 'Receivable vs Payable', tone: 'amber' },
-          { label: 'Catering & Payroll', value: `${cateringPipeline.toFixed(0)} / ${totalPayroll.toFixed(0)}`, helper: `${cateringEvents.length} events · ${payrollRuns.length} payroll runs`, tone: 'slate' },
+          {
+            label: 'GL Revenue YTD',
+            value: glRevenue.toFixed(2),
+            numericValue: Number(glRevenue.toFixed(2)),
+            unit: 'currency',
+            helper: `POS (${range}): ${posRevenue.toFixed(2)}`,
+            tone: 'emerald',
+          },
+          {
+            label: 'Operating Net Margin',
+            value: `${marginPct.toFixed(1)}%`,
+            numericValue: Number(marginPct.toFixed(1)),
+            unit: 'percent',
+            helper: `Net ${netProfit.toFixed(0)} vs Exp ${glExpenses.toFixed(0)}`,
+            tone: netProfit >= 0 ? 'indigo' : 'rose',
+          },
+          {
+            label: `Open AR (${range})`,
+            value: openAr.toFixed(2),
+            numericValue: Number(openAr.toFixed(2)),
+            unit: 'currency',
+            helper: `Open AP: ${openAp.toFixed(2)}`,
+            tone: 'amber',
+          },
+          {
+            label: `Catering Pipeline (${range})`,
+            value: cateringPipeline.toFixed(2),
+            numericValue: Number(cateringPipeline.toFixed(2)),
+            unit: 'currency',
+            helper: `${cateringEvents.length} events · Payroll ${totalPayroll.toFixed(0)}`,
+            tone: 'slate',
+          },
         ],
         primaryChart: {
-          title: 'Revenue by Sales Channel',
+          title: `Revenue by Sales Channel (${range})`,
           type: 'bar',
+          valueType: 'currency',
           items: Array.from(channelRevenue.entries()).map(([label, value]) => ({
             label,
             value,
           })),
         },
         secondaryChart: {
-          title: 'Branch Revenue Distribution',
+          title: `Branch Revenue Distribution (${range})`,
           type: 'breakdown',
+          valueType: 'currency',
           items: Array.from(branchStats.entries()).map(([label, d]) => ({
             label,
             value: Number(d.revenue.toFixed(2)),
@@ -344,13 +432,14 @@ export class AnalyticsController {
           })),
         },
         table: {
-          title: 'Top Performing Menu & Catering Items',
+          title: `Top Performing Menu & Catering Items (${range})`,
           columns: ['Item Name', 'Units Sold', 'Gross Sales', 'Avg Unit Value'],
+          currencyColumns: ['Gross Sales', 'Avg Unit Value'],
           rows: topItems.map(([name, d]) => ({
             'Item Name': name,
             'Units Sold': d.qty,
-            'Gross Sales': d.rev.toFixed(2),
-            'Avg Unit Value': d.qty > 0 ? (d.rev / d.qty).toFixed(2) : '0.00',
+            'Gross Sales': Number(d.rev.toFixed(2)),
+            'Avg Unit Value': d.qty > 0 ? Number((d.rev / d.qty).toFixed(2)) : 0,
           })),
         },
       };
@@ -361,18 +450,32 @@ export class AnalyticsController {
       const [orders, tables, reservations, tickets, lowStockItems, deliveries, recons] =
         await Promise.all([
           this.orderModel
-            .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+            .find({
+              tenantId: tenantObj,
+              ...branchMatch,
+              status: { $ne: 'Cancelled' },
+              createdAt: { $gte: sinceDate },
+            })
             .lean()
             .exec(),
           this.tableModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-          this.resModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-          this.ticketModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-          this.invModel
-            .find({ tenantId: tenantObj, ...branchMatch })
+          this.resModel
+            .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
             .lean()
             .exec(),
-          this.deliveryModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-          this.reconModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
+          this.ticketModel
+            .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+            .lean()
+            .exec(),
+          this.invModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
+          this.deliveryModel
+            .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+            .lean()
+            .exec(),
+          this.reconModel
+            .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+            .lean()
+            .exec(),
         ]);
 
       const occupiedTables = tables.filter((t) => t.status === 'Occupied').length;
@@ -383,10 +486,11 @@ export class AnalyticsController {
       const kdsHitPct = tickets.length > 0 ? (readyTickets / tickets.length) * 100 : 100;
       const lowStock = lowStockItems.filter((i) => i.currentStock <= i.reorderLevel);
       const pendingRecon = recons.filter((r) => r.status !== 'Reconciled').length;
+      const branchSales = orders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
 
       const serviceMix = new Map<string, number>();
       for (const o of orders) {
-        serviceMix.set(o.serviceType, (serviceMix.get(o.serviceType) ?? 0) + Number(o.totalAmount || 0));
+        serviceMix.set(o.serviceType, Number(((serviceMix.get(o.serviceType) ?? 0) + Number(o.totalAmount || 0)).toFixed(2)));
       }
 
       const resBreakdown = new Map<string, number>();
@@ -397,27 +501,56 @@ export class AnalyticsController {
       return {
         perspective: RoleKey.GENERAL_MANAGER,
         title: 'Branch Shift Operations & Service Control',
-        subtitle: 'Floor table utilization, reservation conversion, kitchen SLA, and stock alerts',
+        subtitle: `Floor utilization, reservations, kitchen SLA, and stock alerts (${range})`,
         range,
+        scopeLabel,
         canSwitchPerspective: isExecutiveSwitcher,
         availablePerspectives,
         kpis: [
-          { label: 'Floor Occupancy', value: `${tableOccPct.toFixed(0)}%`, helper: `${occupiedTables}/${tables.length} tables active`, tone: 'indigo' },
-          { label: 'KDS Completion Rate', value: `${kdsHitPct.toFixed(0)}%`, helper: `${readyTickets}/${tickets.length} tickets ready/served`, tone: 'emerald' },
-          { label: 'Reservation Flow', value: `${seatedRes} / ${noShowRes}`, helper: 'Confirmed+Seated vs No-Show', tone: 'slate' },
-          { label: 'Low Stock & Recon Flags', value: `${lowStock.length} / ${pendingRecon}`, helper: `${deliveries.length} delivery dispatches`, tone: lowStock.length > 0 ? 'amber' : 'emerald' },
+          {
+            label: `Branch Sales (${range})`,
+            value: branchSales.toFixed(2),
+            numericValue: Number(branchSales.toFixed(2)),
+            unit: 'currency',
+            helper: `${orders.length} orders · Floor occ ${tableOccPct.toFixed(0)}%`,
+            tone: 'indigo',
+          },
+          {
+            label: 'KDS Completion Rate',
+            value: `${kdsHitPct.toFixed(0)}%`,
+            numericValue: Number(kdsHitPct.toFixed(0)),
+            unit: 'percent',
+            helper: `${readyTickets}/${tickets.length} tickets ready/served`,
+            tone: 'emerald',
+          },
+          {
+            label: `Reservations (${range})`,
+            value: `${seatedRes} / ${noShowRes}`,
+            unit: 'text',
+            helper: `${occupiedTables}/${tables.length} tables currently occupied`,
+            tone: 'slate',
+          },
+          {
+            label: 'Low Stock & Recon Flags',
+            value: `${lowStock.length} / ${pendingRecon}`,
+            unit: 'text',
+            helper: `${deliveries.length} delivery dispatches (${range})`,
+            tone: lowStock.length > 0 ? 'amber' : 'emerald',
+          },
         ],
         primaryChart: {
-          title: 'Service Mode Revenue Mix',
+          title: `Service Mode Revenue Mix (${range})`,
           type: 'bar',
+          valueType: 'currency',
           items: Array.from(serviceMix.entries()).map(([label, value]) => ({
             label,
-            value: Number(value.toFixed(2)),
+            value,
           })),
         },
         secondaryChart: {
-          title: 'Reservation Status Breakdown',
+          title: `Reservation Status Breakdown (${range})`,
           type: 'breakdown',
+          valueType: 'count',
           items: Array.from(resBreakdown.entries()).map(([label, value]) => ({ label, value })),
         },
         table: {
@@ -434,11 +567,17 @@ export class AnalyticsController {
       };
     }
 
-    // 4. Executive Chef / Kitchen Analytics (Zero payroll/finance leakage)
+    // 4. Executive Chef / Kitchen Analytics (Zero payroll/finance/GL leakage)
     if (effectiveRole === RoleKey.CHEF_KITCHEN) {
       const [tickets, batches, invItems, cateringEvents] = await Promise.all([
-        this.ticketModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-        this.batchModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
+        this.ticketModel
+          .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
+        this.batchModel
+          .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
         this.invModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
         this.cateringModel
           .find({ tenantId: tenantObj, ...branchMatch, status: { $ne: 'Cancelled' } })
@@ -478,19 +617,45 @@ export class AnalyticsController {
       return {
         perspective: RoleKey.CHEF_KITCHEN,
         title: 'Kitchen Display & Culinary Production Analytics',
-        subtitle: 'Station throughput, rush ticket load, batch yield vs waste, and catering prep',
+        subtitle: `Station throughput, rush ticket load, batch yield vs waste, and catering prep (${range})`,
         range,
+        scopeLabel,
         canSwitchPerspective: isExecutiveSwitcher,
         availablePerspectives,
         kpis: [
-          { label: 'Active KDS Tickets', value: String(tickets.filter((t) => t.status === 'Queued' || t.status === 'Preparing').length), helper: `${tickets.filter((t) => t.priority === 'Rush').length} rush tickets`, tone: 'amber' },
-          { label: 'Batch Production Yield', value: `${yieldPct.toFixed(1)}%`, helper: `${totalProduced}/${totalPlanned} units produced`, tone: 'emerald' },
-          { label: 'Kitchen Waste Ratio', value: `${wastePct.toFixed(1)}%`, helper: `${totalWaste} waste units logged`, tone: wastePct > 5 ? 'rose' : 'indigo' },
-          { label: 'Low Stock Ingredients', value: String(lowKitchenStock.length), helper: `${upcomingPrepTasks.length} catering prep tasks`, tone: 'slate' },
+          {
+            label: 'Active KDS Tickets',
+            value: String(tickets.filter((t) => t.status === 'Queued' || t.status === 'Preparing').length),
+            unit: 'number',
+            helper: `${tickets.filter((t) => t.priority === 'Rush').length} rush tickets (${range})`,
+            tone: 'amber',
+          },
+          {
+            label: `Batch Yield (${range})`,
+            value: `${yieldPct.toFixed(1)}%`,
+            unit: 'percent',
+            helper: `${totalProduced}/${totalPlanned} units produced`,
+            tone: 'emerald',
+          },
+          {
+            label: `Kitchen Waste (${range})`,
+            value: `${wastePct.toFixed(1)}%`,
+            unit: 'percent',
+            helper: `${totalWaste} waste units logged`,
+            tone: wastePct > 5 ? 'rose' : 'indigo',
+          },
+          {
+            label: 'Low Stock Ingredients',
+            value: String(lowKitchenStock.length),
+            unit: 'number',
+            helper: `${upcomingPrepTasks.length} catering prep tasks`,
+            tone: 'slate',
+          },
         ],
         primaryChart: {
-          title: 'Ticket Volume by Kitchen Station',
+          title: `Ticket Volume by Kitchen Station (${range})`,
           type: 'bar',
+          valueType: 'count',
           items: Array.from(stationCounts.entries()).map(([label, d]) => ({
             label,
             value: d.total,
@@ -499,8 +664,9 @@ export class AnalyticsController {
           })),
         },
         secondaryChart: {
-          title: 'Production Batch Status Mix',
+          title: `Production Batch Status Mix (${range})`,
           type: 'breakdown',
+          valueType: 'count',
           items: ['Planned', 'In Progress', 'Completed', 'Cancelled'].map((st) => ({
             label: st,
             value: batches.filter((b) => b.status === st).length,
@@ -509,7 +675,7 @@ export class AnalyticsController {
         table: {
           title: 'Upcoming Catering Banquet Prep Queue',
           columns: ['Task Code', 'Event', 'Dish / Prep', 'Target Qty', 'Due', 'Status'],
-          rows: upcomingPrepTasks.slice(0, 8).map((p) => ({
+          rows: upcomingPrepTasks.slice(0, 10).map((p) => ({
             'Task Code': p.taskCode,
             Event: p.eventName,
             'Dish / Prep': p.dish,
@@ -524,16 +690,30 @@ export class AnalyticsController {
     // 5. Cashier & POS Specialist Analytics (Zero GL/Ledger/Payroll access)
     if (effectiveRole === RoleKey.CASHIER_POS) {
       const [orders, payments, recons] = await Promise.all([
-        this.orderModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-        this.paymentModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-        this.reconModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
+        this.orderModel
+          .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
+        this.paymentModel
+          .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
+        this.reconModel
+          .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
       ]);
 
       const capturedPayments = payments.filter((p) => p.status === 'Captured');
       const totalCollected = capturedPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
       const totalTips = capturedPayments.reduce((s, p) => s + Number(p.tipAmount || 0), 0);
-      const avgCheck = orders.length > 0 ? orders.reduce((s, o) => s + Number(o.totalAmount || 0), 0) / orders.length : 0;
-      const splitBills = orders.filter((o) => o.isSplitBill || (o.billSplits && o.billSplits.length > 1)).length;
+      const avgCheck =
+        orders.length > 0
+          ? orders.reduce((s, o) => s + Number(o.totalAmount || 0), 0) / orders.length
+          : 0;
+      const splitBills = orders.filter(
+        (o) => o.isSplitBill || (o.billSplits && o.billSplits.length > 1)
+      ).length;
       const openTabs = orders.filter((o) => o.paymentStatus !== 'Paid' && o.status !== 'Cancelled');
 
       const tenderMix = new Map<string, number>();
@@ -542,56 +722,104 @@ export class AnalyticsController {
         tenderMix.set(m, Number(((tenderMix.get(m) ?? 0) + Number(p.amount || 0)).toFixed(2)));
       }
 
-      const reconSummary = recons.slice(0, 5).map((r) => ({
+      const reconSummary = recons.slice(0, 6).map((r) => ({
         label: `${r.shiftDate} (${r.status})`,
-        value: Number(r.variance || 0),
+        value: Number(Math.abs(r.variance || 0).toFixed(2)),
       }));
 
       return {
         perspective: RoleKey.CASHIER_POS,
         title: 'POS Tender Mix & Register Settlement Analytics',
-        subtitle: 'Cash, Card, QR, Bank Transfer, and Mobile Banking checkout metrics',
+        subtitle: `Cash, Card, QR, Bank Transfer, and Mobile Banking checkout metrics (${range})`,
         range,
+        scopeLabel,
         canSwitchPerspective: isExecutiveSwitcher,
         availablePerspectives,
         kpis: [
-          { label: 'Captured Tender Total', value: totalCollected.toFixed(2), helper: `${capturedPayments.length} transactions`, tone: 'emerald' },
-          { label: 'Average Check Size', value: avgCheck.toFixed(2), helper: `${orders.length} POS tickets`, tone: 'indigo' },
-          { label: 'Tips & Split Bills', value: `${totalTips.toFixed(2)} / ${splitBills}`, helper: 'Gratuities & multi-split bills', tone: 'slate' },
-          { label: 'Open / Unpaid Tabs', value: String(openTabs.length), helper: `${recons.filter((r) => r.status !== 'Reconciled').length} pending shift closeouts`, tone: openTabs.length > 0 ? 'amber' : 'emerald' },
+          {
+            label: `Captured Tender (${range})`,
+            value: totalCollected.toFixed(2),
+            numericValue: Number(totalCollected.toFixed(2)),
+            unit: 'currency',
+            helper: `${capturedPayments.length} transactions`,
+            tone: 'emerald',
+          },
+          {
+            label: 'Average Check Size',
+            value: avgCheck.toFixed(2),
+            numericValue: Number(avgCheck.toFixed(2)),
+            unit: 'currency',
+            helper: `${orders.length} POS tickets`,
+            tone: 'indigo',
+          },
+          {
+            label: 'Captured Gratuities',
+            value: totalTips.toFixed(2),
+            numericValue: Number(totalTips.toFixed(2)),
+            unit: 'currency',
+            helper: `${splitBills} split bills processed`,
+            tone: 'slate',
+          },
+          {
+            label: 'Open / Unpaid Tabs',
+            value: String(openTabs.length),
+            unit: 'number',
+            helper: `${recons.filter((r) => r.status !== 'Reconciled').length} pending shift closeouts`,
+            tone: openTabs.length > 0 ? 'amber' : 'emerald',
+          },
         ],
         primaryChart: {
-          title: 'Collections by Payment Method',
+          title: `Collections by Payment Method (${range})`,
           type: 'bar',
+          valueType: 'currency',
           items: Array.from(tenderMix.entries()).map(([label, value]) => ({ label, value })),
         },
         secondaryChart: {
-          title: 'Recent Shift Register Variances',
+          title: `Shift Register Variance Magnitude (${range})`,
           type: 'breakdown',
+          valueType: 'currency',
           items: reconSummary,
         },
         table: {
           title: 'Open / Partially Settled POS Bills',
           columns: ['Order #', 'Table', 'Guest', 'Total', 'Paid', 'Status'],
-          rows: openTabs.slice(0, 8).map((o) => ({
+          currencyColumns: ['Total', 'Paid'],
+          rows: openTabs.slice(0, 10).map((o) => ({
             'Order #': o.orderNumber,
             Table: o.tableNumber || o.serviceType,
             Guest: o.customerName,
-            Total: Number(o.totalAmount || 0).toFixed(2),
-            Paid: Number(o.paidAmount || 0).toFixed(2),
+            Total: Number(o.totalAmount || 0),
+            Paid: Number(o.paidAmount || 0),
             Status: o.paymentStatus,
           })),
         },
       };
     }
 
-    // 6. HR & Payroll Analytics
+    // 6. HR, Payroll & Accounting Director Analytics
     if (effectiveRole === RoleKey.HR_PAYROLL) {
-      const [employees, attendance, leaves, payrolls] = await Promise.all([
+      const canSeeAccounting =
+        isExecutiveSwitcher || auth.permissions.includes('accounting:read');
+      const [employees, attendance, leaves, payrolls, invoices, taxFilings] = await Promise.all([
         this.empModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-        this.attendanceModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-        this.leaveModel.find({ tenantId: tenantObj }).lean().exec(),
-        this.payrollModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.attendanceModel
+          .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
+        this.leaveModel
+          .find({ tenantId: tenantObj, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
+        this.payrollModel
+          .find({ tenantId: tenantObj, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
+        canSeeAccounting
+          ? this.invoiceModel.find({ tenantId: tenantObj }).lean().exec()
+          : Promise.resolve([]),
+        canSeeAccounting
+          ? this.taxFilingModel.find({ tenantId: tenantObj }).lean().exec()
+          : Promise.resolve([]),
       ]);
 
       const deptCounts = new Map<string, { count: number; monthlyCost: number }>();
@@ -603,10 +831,18 @@ export class AnalyticsController {
         deptCounts.set(d, cur);
       }
 
-      const presentCount = attendance.filter((a) => a.status === 'Present' || a.status === 'Half-Day').length;
+      const presentCount = attendance.filter(
+        (a) => a.status === 'Present' || a.status === 'Half-Day'
+      ).length;
       const lateCount = attendance.filter((a) => a.status === 'Late').length;
       const pendingLeaves = leaves.filter((l) => l.status === 'Pending').length;
       const netPayroll = payrolls.reduce((s, p) => s + Number(p.netPay || 0), 0);
+      const openInvoicesTotal = invoices
+        .filter((i) => i.status !== 'Voided' && i.status !== 'Paid')
+        .reduce((s, i) => s + Number(i.balanceDue || 0), 0);
+      const vatLiability = taxFilings
+        .filter((f) => f.status !== 'Paid')
+        .reduce((s, f) => s + Number(f.netTaxPayable || 0), 0);
 
       const leaveTypes = new Map<string, number>();
       for (const l of leaves) {
@@ -615,20 +851,56 @@ export class AnalyticsController {
 
       return {
         perspective: RoleKey.HR_PAYROLL,
-        title: 'Workforce Attendance, Leave & Payroll Analytics',
-        subtitle: 'Department headcount distribution, punctuality, leave utilization, and payroll cost',
+        title: 'Workforce Attendance, Payroll & Accounting Analytics',
+        subtitle: `Department compensation, punctuality, leave utilization, and accounting liabilities (${range})`,
         range,
+        scopeLabel,
         canSwitchPerspective: isExecutiveSwitcher,
         availablePerspectives,
         kpis: [
-          { label: 'Active Workforce', value: String(employees.filter((e) => e.status === 'Active').length), helper: `${employees.length} total employees`, tone: 'indigo' },
-          { label: 'Attendance Punctuality', value: `${attendance.length > 0 ? ((presentCount / attendance.length) * 100).toFixed(0) : 100}%`, helper: `${lateCount} late arrivals logged`, tone: 'emerald' },
-          { label: 'Pending Leave Approvals', value: String(pendingLeaves), helper: `${leaves.length} total leave requests`, tone: pendingLeaves > 0 ? 'amber' : 'slate' },
-          { label: 'Processed Payroll Total', value: netPayroll.toFixed(0), helper: `${payrolls.length} payroll records`, tone: 'slate' },
+          {
+            label: 'Active Workforce',
+            value: String(employees.filter((e) => e.status === 'Active').length),
+            unit: 'number',
+            helper: `${employees.length} total staff · ${pendingLeaves} pending leaves`,
+            tone: 'indigo',
+          },
+          {
+            label: `Attendance Punctuality (${range})`,
+            value: `${attendance.length > 0 ? ((presentCount / attendance.length) * 100).toFixed(0) : 100}%`,
+            unit: 'percent',
+            helper: `${lateCount} late arrivals logged`,
+            tone: 'emerald',
+          },
+          {
+            label: `Processed Payroll (${range})`,
+            value: netPayroll.toFixed(2),
+            numericValue: Number(netPayroll.toFixed(2)),
+            unit: 'currency',
+            helper: `${payrolls.length} payroll runs`,
+            tone: 'slate',
+          },
+          canSeeAccounting
+            ? {
+                label: 'Open AR/AP & Tax Due',
+                value: openInvoicesTotal.toFixed(2),
+                numericValue: Number(openInvoicesTotal.toFixed(2)),
+                unit: 'currency',
+                helper: `Pending VAT: ${vatLiability.toFixed(2)}`,
+                tone: vatLiability > 0 ? 'amber' : 'emerald',
+              }
+            : {
+                label: 'Pending Leave Approvals',
+                value: String(pendingLeaves),
+                unit: 'number',
+                helper: `${leaves.length} leave requests (${range})`,
+                tone: pendingLeaves > 0 ? 'amber' : 'slate',
+              },
         ],
         primaryChart: {
           title: 'Monthly Base Compensation by Department',
           type: 'bar',
+          valueType: 'currency',
           items: Array.from(deptCounts.entries()).map(([label, d]) => ({
             label,
             value: Number(d.monthlyCost.toFixed(2)),
@@ -637,90 +909,340 @@ export class AnalyticsController {
           })),
         },
         secondaryChart: {
-          title: 'Leave Days by Category',
+          title: `Leave Days by Category (${range})`,
           type: 'breakdown',
+          valueType: 'count',
           items: Array.from(leaveTypes.entries()).map(([label, value]) => ({ label, value })),
         },
         table: {
           title: 'Department Workforce Summary',
           columns: ['Department', 'Headcount', 'Monthly Base Cost', 'Avg Base Pay'],
+          currencyColumns: ['Monthly Base Cost', 'Avg Base Pay'],
           rows: Array.from(deptCounts.entries()).map(([dept, d]) => ({
             Department: dept,
             Headcount: d.count,
-            'Monthly Base Cost': d.monthlyCost.toFixed(2),
-            'Avg Base Pay': d.count > 0 ? (d.monthlyCost / d.count).toFixed(2) : '0.00',
+            'Monthly Base Cost': Number(d.monthlyCost.toFixed(2)),
+            'Avg Base Pay': d.count > 0 ? Number((d.monthlyCost / d.count).toFixed(2)) : 0,
           })),
         },
       };
     }
 
     // 7. Delivery Lead Analytics (Zero Accounting/HR PII)
-    const [jobs, drivers, partners] = await Promise.all([
-      this.deliveryModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-      this.driverModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
-      this.partnerModel.find({ tenantId: tenantObj }).lean().exec(),
-    ]);
+    if (effectiveRole === RoleKey.DELIVERY_LEAD) {
+      const [jobs, drivers, partners] = await Promise.all([
+        this.deliveryModel
+          .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+          .lean()
+          .exec(),
+        this.driverModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
+        this.partnerModel.find({ tenantId: tenantObj }).lean().exec(),
+      ]);
 
-    const activeJobs = jobs.filter((j) =>
-      ['Pending Pickup', 'Assigned', 'Picked Up', 'Out for Delivery'].includes(j.status)
-    ).length;
-    const deliveredJobs = jobs.filter((j) => j.status === 'Delivered');
-    const failedJobs = jobs.filter((j) => j.status === 'Failed' || j.status === 'Cancelled').length;
-    const availableDrivers = drivers.filter((d) => d.status === 'Available').length;
-    const avgEta =
-      jobs.filter((j) => j.status !== 'Delivered').length > 0
-        ? jobs
-            .filter((j) => j.status !== 'Delivered')
-            .reduce((s, j) => s + Number(j.etaMinutes || 20), 0) /
-          jobs.filter((j) => j.status !== 'Delivered').length
-        : 0;
+      const activeJobs = jobs.filter((j) =>
+        ['Pending Pickup', 'Assigned', 'Picked Up', 'Out for Delivery'].includes(j.status)
+      ).length;
+      const deliveredJobs = jobs.filter((j) => j.status === 'Delivered');
+      const failedJobs = jobs.filter((j) => j.status === 'Failed' || j.status === 'Cancelled').length;
+      const availableDrivers = drivers.filter((d) => d.status === 'Available').length;
+      const avgEta =
+        jobs.filter((j) => j.status !== 'Delivered').length > 0
+          ? jobs
+              .filter((j) => j.status !== 'Delivered')
+              .reduce((s, j) => s + Number(j.etaMinutes || 20), 0) /
+            jobs.filter((j) => j.status !== 'Delivered').length
+          : 0;
 
-    const partnerCounts = new Map<string, number>();
-    for (const j of jobs) {
-      const p = j.provider || 'RestroOS Fleet';
-      partnerCounts.set(p, (partnerCounts.get(p) ?? 0) + 1);
+      const partnerCounts = new Map<string, number>();
+      for (const j of jobs) {
+        const p = j.provider || 'RestroOS Fleet';
+        partnerCounts.set(p, (partnerCounts.get(p) ?? 0) + 1);
+      }
+
+      const statusMix = new Map<string, number>();
+      for (const j of jobs) {
+        statusMix.set(j.status, (statusMix.get(j.status) ?? 0) + 1);
+      }
+
+      const feePool = jobs.reduce((s, j) => s + Number(j.deliveryFee || 0), 0);
+
+      return {
+        perspective: RoleKey.DELIVERY_LEAD,
+        title: 'Delivery Dispatch, Fleet SLA & Partner Analytics',
+        subtitle: `Live courier throughput, partner channel volume, ETA performance, and rider KPIs (${range})`,
+        range,
+        scopeLabel,
+        canSwitchPerspective: isExecutiveSwitcher,
+        availablePerspectives,
+        kpis: [
+          {
+            label: `Active Queue (${range})`,
+            value: String(activeJobs),
+            unit: 'number',
+            helper: `${deliveredJobs.length} completed · ${failedJobs} failed/cancelled`,
+            tone: 'indigo',
+          },
+          {
+            label: 'Available Fleet Riders',
+            value: `${availableDrivers} / ${drivers.length}`,
+            unit: 'text',
+            helper: `${partners.filter((p) => p.isActive).length} connected partners`,
+            tone: 'emerald',
+          },
+          {
+            label: 'Average Active ETA',
+            value: `${avgEta.toFixed(0)} min`,
+            unit: 'text',
+            helper: 'Target SLA <= 35 min',
+            tone: avgEta > 35 ? 'amber' : 'slate',
+          },
+          {
+            label: `Delivery Fee Pool (${range})`,
+            value: feePool.toFixed(2),
+            numericValue: Number(feePool.toFixed(2)),
+            unit: 'currency',
+            helper: `${jobs.length} dispatch jobs`,
+            tone: 'slate',
+          },
+        ],
+        primaryChart: {
+          title: `Dispatch Volume by Delivery Partner (${range})`,
+          type: 'bar',
+          valueType: 'count',
+          items: Array.from(partnerCounts.entries()).map(([label, value]) => ({ label, value })),
+        },
+        secondaryChart: {
+          title: `Order Pipeline by Stage (${range})`,
+          type: 'breakdown',
+          valueType: 'count',
+          items: Array.from(statusMix.entries()).map(([label, value]) => ({ label, value })),
+        },
+        table: {
+          title: 'Courier Fleet Leaderboard',
+          columns: ['Code', 'Driver Name', 'Vehicle', 'Active Jobs', 'Completed', 'On-Time %', 'Status'],
+          rows: drivers.map((d) => ({
+            Code: d.driverCode,
+            'Driver Name': d.fullName,
+            Vehicle: `${d.vehicleType} (${d.vehiclePlate || 'N/A'})`,
+            'Active Jobs': d.activeJobCount,
+            Completed: d.completedCount,
+            'On-Time %': `${d.onTimeRate}%`,
+            Status: d.status,
+          })),
+        },
+      };
     }
 
-    const statusMix = new Map<string, number>();
-    for (const j of jobs) {
-      statusMix.set(j.status, (statusMix.get(j.status) ?? 0) + 1);
+    // 8. Permission-Scoped Custom RBAC Role Analytics (Zero cross-domain data leaks)
+    const perms = new Set(auth.permissions ?? []);
+    const canPos = perms.has('pos:read');
+    const canKitchen = perms.has('kitchen:read') || perms.has('production:read');
+    const canCatering = perms.has('catering:read');
+    const canDelivery = perms.has('delivery:read');
+    const canInventory = perms.has('inventory:read');
+    const canHr = perms.has('hr:read') || perms.has('attendance:read') || perms.has('payroll:read');
+    const canAccounting = perms.has('accounting:read') || perms.has('finance:read');
+
+    if (
+      !canPos &&
+      !canKitchen &&
+      !canCatering &&
+      !canDelivery &&
+      !canInventory &&
+      !canHr &&
+      !canAccounting &&
+      !perms.has('reports:read')
+    ) {
+      throw new ForbiddenException(
+        'Your assigned custom role has no analytics or operational read permissions.'
+      );
+    }
+
+    const [orders, tickets, cateringEvents, jobs, invItems, employees, invoices] = await Promise.all([
+      canPos
+        ? this.orderModel
+            .find({ tenantId: tenantObj, ...branchMatch, status: { $ne: 'Cancelled' }, createdAt: { $gte: sinceDate } })
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      canKitchen
+        ? this.ticketModel
+            .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      canCatering
+        ? this.cateringModel
+            .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      canDelivery
+        ? this.deliveryModel
+            .find({ tenantId: tenantObj, ...branchMatch, createdAt: { $gte: sinceDate } })
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      canInventory
+        ? this.invModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec()
+        : Promise.resolve([]),
+      canHr
+        ? this.empModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec()
+        : Promise.resolve([]),
+      canAccounting
+        ? this.invoiceModel.find({ tenantId: tenantObj }).lean().exec()
+        : Promise.resolve([]),
+    ]);
+
+    const customKpis: Array<{
+      label: string;
+      value: string;
+      numericValue?: number;
+      unit: string;
+      helper: string;
+      tone: string;
+    }> = [];
+    const primaryItems: Array<{ label: string; value: number }> = [];
+    const tableRows: Array<Record<string, string | number>> = [];
+
+    if (canPos) {
+      const sales = orders.reduce((s, o) => s + Number(o.totalAmount || 0), 0);
+      customKpis.push({
+        label: `POS Sales (${range})`,
+        value: sales.toFixed(2),
+        numericValue: Number(sales.toFixed(2)),
+        unit: 'currency',
+        helper: `${orders.length} POS orders`,
+        tone: 'emerald',
+      });
+      primaryItems.push({ label: 'POS Orders', value: orders.length });
+      tableRows.push({
+        Module: 'POS & Counter Sales',
+        Records: orders.length,
+        Metric: sales.toFixed(2),
+        Detail: 'Gross non-cancelled revenue',
+      });
+    }
+    if (canCatering) {
+      const catVal = cateringEvents.reduce((s, c) => s + Number(c.totalValue || 0), 0);
+      customKpis.push({
+        label: `Catering Pipeline (${range})`,
+        value: catVal.toFixed(2),
+        numericValue: Number(catVal.toFixed(2)),
+        unit: 'currency',
+        helper: `${cateringEvents.length} events`,
+        tone: 'indigo',
+      });
+      primaryItems.push({ label: 'Catering Events', value: cateringEvents.length });
+      tableRows.push({
+        Module: 'Catering & Banquets',
+        Records: cateringEvents.length,
+        Metric: catVal.toFixed(2),
+        Detail: 'Total booked contract value',
+      });
+    }
+    if (canDelivery) {
+      const activeDlv = jobs.filter((j) =>
+        ['Pending Pickup', 'Assigned', 'Picked Up', 'Out for Delivery'].includes(j.status)
+      ).length;
+      customKpis.push({
+        label: `Delivery Jobs (${range})`,
+        value: String(jobs.length),
+        unit: 'number',
+        helper: `${activeDlv} active dispatches`,
+        tone: 'slate',
+      });
+      primaryItems.push({ label: 'Delivery Jobs', value: jobs.length });
+      tableRows.push({
+        Module: 'Delivery Dispatch',
+        Records: jobs.length,
+        Metric: activeDlv,
+        Detail: 'In-flight dispatches',
+      });
+    }
+    if (canKitchen) {
+      customKpis.push({
+        label: `Kitchen Tickets (${range})`,
+        value: String(tickets.length),
+        unit: 'number',
+        helper: `${tickets.filter((t) => t.status === 'Ready' || t.status === 'Served').length} completed`,
+        tone: 'amber',
+      });
+      primaryItems.push({ label: 'KDS Tickets', value: tickets.length });
+      tableRows.push({
+        Module: 'Kitchen Display',
+        Records: tickets.length,
+        Metric: tickets.filter((t) => t.priority === 'Rush').length,
+        Detail: 'Rush tickets in window',
+      });
+    }
+    if (canInventory && customKpis.length < 4) {
+      const lowInv = invItems.filter((i) => i.currentStock <= i.reorderLevel).length;
+      customKpis.push({
+        label: 'Inventory Watch',
+        value: String(lowInv),
+        unit: 'number',
+        helper: `${invItems.length} tracked SKUs`,
+        tone: lowInv > 0 ? 'amber' : 'emerald',
+      });
+      primaryItems.push({ label: 'Tracked SKUs', value: invItems.length });
+      tableRows.push({
+        Module: 'Inventory',
+        Records: invItems.length,
+        Metric: lowInv,
+        Detail: 'Items at/below reorder point',
+      });
+    }
+    if (canHr && customKpis.length < 4) {
+      customKpis.push({
+        label: 'Staff Directory',
+        value: String(employees.length),
+        unit: 'number',
+        helper: `${employees.filter((e) => e.status === 'Active').length} active`,
+        tone: 'indigo',
+      });
+      primaryItems.push({ label: 'Employees', value: employees.length });
+    }
+    if (canAccounting && customKpis.length < 4) {
+      const openBal = invoices
+        .filter((i) => i.status !== 'Voided' && i.status !== 'Paid')
+        .reduce((s, i) => s + Number(i.balanceDue || 0), 0);
+      customKpis.push({
+        label: 'Open AR/AP Invoices',
+        value: openBal.toFixed(2),
+        numericValue: Number(openBal.toFixed(2)),
+        unit: 'currency',
+        helper: `${invoices.length} invoices`,
+        tone: 'slate',
+      });
+      primaryItems.push({ label: 'Invoices', value: invoices.length });
     }
 
     return {
-      perspective: RoleKey.DELIVERY_LEAD,
-      title: 'Delivery Dispatch, Fleet SLA & Partner Analytics',
-      subtitle: 'Live courier throughput, partner channel volume, ETA performance, and rider KPIs',
+      perspective: effectiveRole,
+      title: `${auth.roleName || effectiveRole} — Permission-Scoped Analytics`,
+      subtitle: `Metrics strictly restricted to modules permitted by your custom RBAC role (${range})`,
       range,
-      canSwitchPerspective: isExecutiveSwitcher,
+      scopeLabel,
+      canSwitchPerspective: false,
       availablePerspectives,
-      kpis: [
-        { label: 'Active Dispatch Queue', value: String(activeJobs), helper: `${deliveredJobs.length} completed · ${failedJobs} failed/cancelled`, tone: 'indigo' },
-        { label: 'Available Fleet Riders', value: `${availableDrivers} / ${drivers.length}`, helper: `${partners.filter((p) => p.isActive).length} connected partners`, tone: 'emerald' },
-        { label: 'Average Active ETA', value: `${avgEta.toFixed(0)} min`, helper: 'Target SLA <= 35 min', tone: avgEta > 35 ? 'amber' : 'slate' },
-        { label: 'Delivery Fee Pool', value: jobs.reduce((s, j) => s + Number(j.deliveryFee || 0), 0).toFixed(2), helper: `${jobs.length} total dispatch jobs`, tone: 'slate' },
-      ],
+      kpis: customKpis.slice(0, 4),
       primaryChart: {
-        title: 'Dispatch Volume by Delivery Partner',
+        title: `Permitted Module Activity (${range})`,
         type: 'bar',
-        items: Array.from(partnerCounts.entries()).map(([label, value]) => ({ label, value })),
+        valueType: 'count',
+        items: primaryItems,
       },
       secondaryChart: {
-        title: 'Order Pipeline by Stage',
+        title: 'Granted Analytics Domains',
         type: 'breakdown',
-        items: Array.from(statusMix.entries()).map(([label, value]) => ({ label, value })),
+        valueType: 'count',
+        items: tableRows.map((r) => ({ label: String(r.Module), value: Number(r.Records || 0) })),
       },
       table: {
-        title: 'Courier Fleet Leaderboard',
-        columns: ['Code', 'Driver Name', 'Vehicle', 'Active Jobs', 'Completed', 'On-Time %', 'Status'],
-        rows: drivers.map((d) => ({
-          Code: d.driverCode,
-          'Driver Name': d.fullName,
-          Vehicle: `${d.vehicleType} (${d.vehiclePlate || 'N/A'})`,
-          'Active Jobs': d.activeJobCount,
-          Completed: d.completedCount,
-          'On-Time %': `${d.onTimeRate}%`,
-          Status: d.status,
-        })),
+        title: 'Permitted Module Telemetry Summary',
+        columns: ['Module', 'Records', 'Metric', 'Detail'],
+        rows: tableRows,
       },
     };
   }

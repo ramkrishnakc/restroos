@@ -307,6 +307,18 @@ export function AccountingHubPage() {
 
                 <div className="pt-3 border-t border-slate-200 dark:border-slate-800 grid grid-cols-2 gap-2">
                   <Link
+                    to="/accounting/ledgers"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <span>General Ledgers</span>
+                  </Link>
+                  <Link
+                    to="/reconciliation"
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+                  >
+                    <span>Reconciliation</span>
+                  </Link>
+                  <Link
                     to="/accounting/periods"
                     className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
                   >

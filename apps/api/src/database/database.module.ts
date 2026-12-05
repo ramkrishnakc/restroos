@@ -1,8 +1,6 @@
 import { Global, Module, OnModuleDestroy } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { MongoMemoryReplSet } from 'mongodb-memory-server';
-import fs from 'node:fs';
-import path from 'node:path';
 import {
   AccountingInvoice,
   AccountingInvoiceSchema,
@@ -210,30 +208,32 @@ import {
 
 let memoryServerInstance: MongoMemoryReplSet | null = null;
 let resolvedUriCache: string | null = null;
+let resolvingPromise: Promise<string> | null = null;
 
 export async function resolveMongoUri(): Promise<string> {
   if (resolvedUriCache) return resolvedUriCache;
-  const envUri = process.env.MONGODB_URI?.trim();
-  if (envUri) {
-    resolvedUriCache = envUri;
-    return envUri;
-  }
+  if (resolvingPromise) return resolvingPromise;
 
-  const dbPath = path.resolve(process.cwd(), '.mongo-data-rs');
+  resolvingPromise = (async () => {
+    const envUri = process.env.MONGODB_URI?.trim();
+    if (envUri) {
+      resolvedUriCache = envUri;
+      return envUri;
+    }
+
+    memoryServerInstance = await MongoMemoryReplSet.create({
+      replSet: { count: 1, storageEngine: 'wiredTiger' },
+    });
+
+    resolvedUriCache = memoryServerInstance.getUri('restroos');
+    return resolvedUriCache;
+  })();
+
   try {
-    fs.mkdirSync(dbPath, { recursive: true });
-    memoryServerInstance = await MongoMemoryReplSet.create({
-      replSet: { count: 1, storageEngine: 'wiredTiger' },
-      instanceOpts: [{ dbPath, storageEngine: 'wiredTiger' }],
-    });
-  } catch {
-    memoryServerInstance = await MongoMemoryReplSet.create({
-      replSet: { count: 1, storageEngine: 'wiredTiger' },
-    });
+    return await resolvingPromise;
+  } finally {
+    resolvingPromise = null;
   }
-
-  resolvedUriCache = memoryServerInstance.getUri('restroos');
-  return resolvedUriCache;
 }
 
 export async function stopEmbeddedMongo(): Promise<void> {

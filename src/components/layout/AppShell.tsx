@@ -337,7 +337,7 @@ const NAV_SECTIONS: NavSection[] = [
         to: '/reconciliation',
         label: 'Reconciliation',
         icon: <FileText className="w-4 h-4" />,
-        requiredAnyPermissions: ['reconciliation:manage'],
+        requiredAnyPermissions: ['reconciliation:manage', 'accounting:read'],
         featureKey: 'finance',
       },
       {

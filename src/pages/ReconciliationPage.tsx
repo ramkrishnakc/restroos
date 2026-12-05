@@ -1,5 +1,5 @@
 import type { PaginationMeta } from '@restro/shared';
-import { CheckSquare, Plus, Square } from 'lucide-react';
+import { CheckSquare, Plus, Square, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
@@ -27,6 +27,13 @@ interface ReconRow {
   notes: string;
   status: string;
   reconciledBy: string;
+}
+
+interface BankAccountOption {
+  _id: string;
+  code: string;
+  name: string;
+  balance: number;
 }
 
 interface BankStatement {
@@ -60,23 +67,27 @@ export function ReconciliationPage() {
   const user = useAppSelector(selectAuthUser);
   const { format, formatSigned, symbol } = useCurrency();
 
+  const isPlatform = user?.permissions?.includes('platform:manage');
+  const hasReconciliationManage =
+    user?.permissions?.includes('reconciliation:manage') || isPlatform;
   const hasAccountingRead =
-    user?.permissions?.includes('accounting:read') ||
-    user?.permissions?.includes('platform:manage');
+    user?.permissions?.includes('accounting:read') || isPlatform;
   const hasAccountingWrite =
-    user?.permissions?.includes('accounting:write') ||
-    user?.permissions?.includes('platform:manage');
+    user?.permissions?.includes('accounting:write') || isPlatform;
 
-  const [tab, setTab] = useState<'shift' | 'bank'>('shift');
+  const [tab, setTab] = useState<'shift' | 'bank'>(
+    hasReconciliationManage ? 'shift' : 'bank'
+  );
   const [rows, setRows] = useState<ReconRow[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>();
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(hasReconciliationManage);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('All');
   const [sortBy, setSortBy] = useState('shiftDate');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [modalOpen, setModalOpen] = useState(false);
+  const [errorMsg, setErrorMsg] = useState('');
 
   const [shiftDate, setShiftDate] = useState('2026-12-05');
   const [expectedCash, setExpectedCash] = useState(950);
@@ -86,10 +97,42 @@ export function ReconciliationPage() {
   const [notes, setNotes] = useState('');
 
   const [statements, setStatements] = useState<BankStatement[]>([]);
+  const [bankAccounts, setBankAccounts] = useState<BankAccountOption[]>([]);
   const [selectedStmt, setSelectedStmt] = useState<BankStatement | null>(null);
   const [bankLoading, setBankLoading] = useState(false);
+  const [journalDrafts, setJournalDrafts] = useState<Record<string, string>>({});
+
+  const [bankModalOpen, setBankModalOpen] = useState(false);
+  const [stmtAccountCode, setStmtAccountCode] = useState('1010');
+  const [stmtDate, setStmtDate] = useState('2026-12-05');
+  const [stmtClosingBalance, setStmtClosingBalance] = useState(0);
+  const [stmtLines, setStmtLines] = useState<
+    Array<{
+      txDate: string;
+      description: string;
+      reference: string;
+      amount: number;
+      type: 'Deposit' | 'Withdrawal';
+      matchedJournalNumber: string;
+      isCleared: boolean;
+    }>
+  >([
+    {
+      txDate: '2026-12-05',
+      description: 'Daily Card & QR Batch Settlement',
+      reference: 'BNK-DEP-01',
+      amount: 1250,
+      type: 'Deposit',
+      matchedJournalNumber: '',
+      isCleared: false,
+    },
+  ]);
 
   const loadData = () => {
+    if (!hasReconciliationManage) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     apiClient
       .get('/finance/reconciliations', {
@@ -106,6 +149,9 @@ export function ReconciliationPage() {
         setRows(res.data.items ?? []);
         setMeta(res.data.meta);
       })
+      .catch((err) =>
+        setErrorMsg(err?.response?.data?.message || 'Unable to load shift reconciliations.')
+      )
       .finally(() => setLoading(false));
   };
 
@@ -116,18 +162,27 @@ export function ReconciliationPage() {
       .get('/finance/accounting/bank-reconciliations')
       .then((res) => {
         const items: BankStatement[] = res.data.items ?? [];
+        const accounts: BankAccountOption[] = res.data.accounts ?? [];
         setStatements(items);
+        setBankAccounts(accounts);
+        if (accounts.length > 0 && !accounts.some((a) => a.code === stmtAccountCode)) {
+          setStmtAccountCode(accounts[0]!.code);
+          setStmtClosingBalance(accounts[0]!.balance);
+        }
         if (items.length > 0) {
           setSelectedStmt((prev) => items.find((s) => s._id === prev?._id) ?? items[0]!);
         }
       })
+      .catch((err) =>
+        setErrorMsg(err?.response?.data?.message || 'Unable to load bank statements.')
+      )
       .finally(() => setBankLoading(false));
   };
 
   useEffect(() => {
     loadData();
     loadStatements();
-  }, [page, search, statusFilter, sortBy, sortOrder, tenant?._id, hasAccountingRead]);
+  }, [page, search, statusFilter, sortBy, sortOrder, tenant?._id, hasAccountingRead, hasReconciliationManage]);
 
   const handleSort = (field: string) => {
     if (sortBy === field) {
@@ -141,41 +196,85 @@ export function ReconciliationPage() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    await apiClient.post('/finance/reconciliations', {
-      branchId: activeBranchId || branches[0]?._id,
-      shiftDate,
-      expectedCash,
-      countedCash,
-      expectedCard,
-      settledCard,
-      notes,
-    });
-    setModalOpen(false);
-    setNotes('');
-    loadData();
+    setErrorMsg('');
+    try {
+      await apiClient.post('/finance/reconciliations', {
+        branchId: activeBranchId || branches[0]?._id,
+        shiftDate,
+        expectedCash,
+        countedCash,
+        expectedCard,
+        settledCard,
+        notes,
+      });
+      setModalOpen(false);
+      setNotes('');
+      loadData();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Failed to record shift closeout.');
+    }
   };
 
   const approveRecon = async (id: string) => {
-    await apiClient.patch(`/finance/reconciliations/${id}/approve`);
-    loadData();
+    setErrorMsg('');
+    try {
+      await apiClient.patch(`/finance/reconciliations/${id}/approve`);
+      loadData();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Could not approve shift closeout.');
+    }
   };
 
-  const toggleBankLine = async (stmtId: string, lineId: string) => {
-    const res = await apiClient.post(
-      `/finance/accounting/bank-reconciliations/${stmtId}/toggle-line`,
-      { lineId }
-    );
-    setSelectedStmt(res.data);
-    loadStatements();
+  const toggleBankLine = async (stmtId: string, lineId: string, matchedJournalNumber?: string) => {
+    setErrorMsg('');
+    try {
+      const res = await apiClient.post(
+        `/finance/accounting/bank-reconciliations/${stmtId}/toggle-line`,
+        { lineId, matchedJournalNumber }
+      );
+      setSelectedStmt(res.data);
+      loadStatements();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Failed to update statement line.');
+    }
   };
 
-  const finalizeStatement = async (stmtId: string, createAdjustment: boolean) => {
-    const res = await apiClient.post(
-      `/finance/accounting/bank-reconciliations/${stmtId}/finalize`,
-      { createAdjustment }
-    );
-    setSelectedStmt(res.data);
-    loadStatements();
+  const finalizeStatement = async (stmtId: string, postAdjustment: boolean) => {
+    setErrorMsg('');
+    try {
+      const res = await apiClient.post(
+        `/finance/accounting/bank-reconciliations/${stmtId}/finalize`,
+        { postAdjustment }
+      );
+      setSelectedStmt(res.data);
+      loadStatements();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Could not finalize bank statement.');
+    }
+  };
+
+  const handleCreateStatement = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg('');
+    try {
+      const res = await apiClient.post('/finance/accounting/bank-reconciliations', {
+        accountCode: stmtAccountCode,
+        statementDate: stmtDate,
+        statementPeriod: stmtDate.slice(0, 7),
+        closingStatementBalance: stmtClosingBalance,
+        lines: stmtLines,
+      });
+      setBankModalOpen(false);
+      setSelectedStmt(res.data);
+      loadStatements();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Could not create bank reconciliation statement.');
+    }
   };
 
   return (
@@ -184,14 +283,34 @@ export function ReconciliationPage() {
         title="Shift & Bank Reconciliation"
         subtitle="Audit POS cash drawer closeouts and clear commercial bank statement lines against General Ledger balances."
         actions={
-          tab === 'shift' ? (
+          tab === 'shift' && hasReconciliationManage ? (
             <button
               type="button"
-              onClick={() => setModalOpen(true)}
+              onClick={() => {
+                setErrorMsg('');
+                setModalOpen(true);
+              }}
               className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg"
             >
               <Plus className="w-4 h-4" />
               <span>Submit Closeout</span>
+            </button>
+          ) : tab === 'bank' && hasAccountingWrite ? (
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMsg('');
+                const acc = bankAccounts.find((a) => a.code === stmtAccountCode) ?? bankAccounts[0];
+                if (acc) {
+                  setStmtAccountCode(acc.code);
+                  setStmtClosingBalance(acc.balance);
+                }
+                setBankModalOpen(true);
+              }}
+              className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Import Bank Statement</span>
             </button>
           ) : undefined
         }
@@ -199,18 +318,26 @@ export function ReconciliationPage() {
 
       {hasAccountingRead && <AccountingNav />}
 
+      {errorMsg && (
+        <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+          {errorMsg}
+        </div>
+      )}
+
       <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-        <button
-          type="button"
-          onClick={() => setTab('shift')}
-          className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${
-            tab === 'shift'
-              ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-              : 'text-slate-600 dark:text-slate-400'
-          }`}
-        >
-          Shift Cash &amp; Card Closeouts
-        </button>
+        {hasReconciliationManage && (
+          <button
+            type="button"
+            onClick={() => setTab('shift')}
+            className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${
+              tab === 'shift'
+                ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                : 'text-slate-600 dark:text-slate-400'
+            }`}
+          >
+            Shift Cash &amp; Card Closeouts
+          </button>
+        )}
         {hasAccountingRead && (
           <button
             type="button"
@@ -226,7 +353,7 @@ export function ReconciliationPage() {
         )}
       </div>
 
-      {tab === 'shift' ? (
+      {tab === 'shift' && hasReconciliationManage ? (
         <DataTable
           rows={rows}
           rowKey={(r) => r._id}
@@ -440,7 +567,13 @@ export function ReconciliationPage() {
                             <button
                               type="button"
                               disabled={!hasAccountingWrite || selectedStmt.status === 'Reconciled'}
-                              onClick={() => toggleBankLine(selectedStmt._id, line.lineId)}
+                              onClick={() =>
+                                toggleBankLine(
+                                  selectedStmt._id,
+                                  line.lineId,
+                                  journalDrafts[line.lineId] ?? line.matchedJournalNumber
+                                )
+                              }
                               className="text-slate-600 dark:text-slate-300 disabled:opacity-50"
                             >
                               {line.isCleared ? (
@@ -454,11 +587,26 @@ export function ReconciliationPage() {
                           <td className="py-2.5 px-4">
                             <div className="font-medium">{line.description}</div>
                             <div className="text-[11px] text-slate-500 font-mono">
-                              {line.type} · {line.reference}
+                              {line.type} · {line.reference || '—'}
                             </div>
                           </td>
                           <td className="py-2.5 px-4 font-mono text-slate-500">
-                            {line.matchedJournalNumber || 'Unmatched'}
+                            {hasAccountingWrite && selectedStmt.status !== 'Reconciled' ? (
+                              <input
+                                type="text"
+                                placeholder="JE-2026-..."
+                                value={journalDrafts[line.lineId] ?? line.matchedJournalNumber ?? ''}
+                                onChange={(e) =>
+                                  setJournalDrafts((prev) => ({
+                                    ...prev,
+                                    [line.lineId]: e.target.value,
+                                  }))
+                                }
+                                className="w-28 px-2 py-1 text-[11px] font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded"
+                              />
+                            ) : (
+                              line.matchedJournalNumber || 'Unmatched'
+                            )}
                           </td>
                           <td
                             className={`py-2.5 px-4 text-right font-mono tabular-nums font-semibold ${
@@ -557,6 +705,170 @@ export function ReconciliationPage() {
             </button>
             <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
               Record Closeout
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        isOpen={bankModalOpen}
+        onClose={() => setBankModalOpen(false)}
+        title="Import Bank Statement for GL Reconciliation"
+        maxWidthClass="max-w-3xl"
+      >
+        <form onSubmit={handleCreateStatement} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium mb-1">GL Asset Account</label>
+              <select
+                value={stmtAccountCode}
+                onChange={(e) => {
+                  const code = e.target.value;
+                  setStmtAccountCode(code);
+                  const found = bankAccounts.find((a) => a.code === code);
+                  if (found) setStmtClosingBalance(found.balance);
+                }}
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {bankAccounts.map((acc) => (
+                  <option key={acc._id} value={acc.code}>
+                    {acc.code} · {acc.name} ({format(acc.balance)})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Statement Date</label>
+              <input
+                type="date"
+                required
+                value={stmtDate}
+                onChange={(e) => setStmtDate(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Closing Bank Balance ({symbol})</label>
+              <input
+                type="number"
+                step="0.01"
+                required
+                value={stmtClosingBalance}
+                onChange={(e) => setStmtClosingBalance(Number(e.target.value))}
+                className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium">Statement Transactions</span>
+              <button
+                type="button"
+                onClick={() =>
+                  setStmtLines((prev) => [
+                    ...prev,
+                    {
+                      txDate: stmtDate,
+                      description: '',
+                      reference: '',
+                      amount: 0,
+                      type: 'Deposit',
+                      matchedJournalNumber: '',
+                      isCleared: false,
+                    },
+                  ])
+                }
+                className="text-xs text-accent hover:underline font-medium"
+              >
+                + Add Line
+              </button>
+            </div>
+            {stmtLines.map((line, idx) => (
+              <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                <input
+                  type="date"
+                  value={line.txDate}
+                  onChange={(e) =>
+                    setStmtLines((p) =>
+                      p.map((x, i) => (i === idx ? { ...x, txDate: e.target.value } : x))
+                    )
+                  }
+                  className="col-span-2 px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Description"
+                  value={line.description}
+                  onChange={(e) =>
+                    setStmtLines((p) =>
+                      p.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x))
+                    )
+                  }
+                  className="col-span-4 px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+                <select
+                  value={line.type}
+                  onChange={(e) =>
+                    setStmtLines((p) =>
+                      p.map((x, i) =>
+                        i === idx
+                          ? { ...x, type: e.target.value as 'Deposit' | 'Withdrawal' }
+                          : x
+                      )
+                    )
+                  }
+                  className="col-span-2 px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="Deposit">Deposit</option>
+                  <option value="Withdrawal">Withdrawal</option>
+                </select>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0}
+                  value={line.amount}
+                  onChange={(e) =>
+                    setStmtLines((p) =>
+                      p.map((x, i) => (i === idx ? { ...x, amount: Number(e.target.value) } : x))
+                    )
+                  }
+                  className="col-span-2 px-2 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+                <input
+                  type="text"
+                  placeholder="Ref"
+                  value={line.reference}
+                  onChange={(e) =>
+                    setStmtLines((p) =>
+                      p.map((x, i) => (i === idx ? { ...x, reference: e.target.value } : x))
+                    )
+                  }
+                  className="col-span-1 px-2 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+                <button
+                  type="button"
+                  disabled={stmtLines.length <= 1}
+                  onClick={() => setStmtLines((p) => p.filter((_, i) => i !== idx))}
+                  className="col-span-1 p-1.5 text-slate-400 hover:text-red-500 disabled:opacity-40"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setBankModalOpen(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Create Statement
             </button>
           </div>
         </form>

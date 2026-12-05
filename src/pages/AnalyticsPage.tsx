@@ -1,5 +1,5 @@
 import { RoleKey } from '@restro/shared';
-import { BarChart3 } from 'lucide-react';
+import { BarChart3, Download, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
@@ -10,26 +10,38 @@ import {
   selectAuthUser,
   selectIsPlatformMode,
 } from '../store/selectors';
+import { useCurrency } from '../utils/currency';
 
 interface AnalyticsPayload {
   perspective: string;
   title: string;
   subtitle: string;
   range: string;
+  scopeLabel?: string;
   canSwitchPerspective: boolean;
   availablePerspectives: string[];
-  kpis: Array<{ label: string; value: string; helper: string; tone: string }>;
+  kpis: Array<{
+    label: string;
+    value: string;
+    numericValue?: number;
+    unit?: 'currency' | 'usd' | 'number' | 'percent' | 'text';
+    helper: string;
+    tone: string;
+  }>;
   primaryChart: {
     title: string;
+    valueType?: 'currency' | 'usd' | 'count';
     items: Array<{ label: string; value: number; secondaryValue?: number; suffix?: string }>;
   };
   secondaryChart: {
     title: string;
+    valueType?: 'currency' | 'usd' | 'count';
     items: Array<{ label: string; value: number; secondaryValue?: number; suffix?: string }>;
   };
   table: {
     title: string;
     columns: string[];
+    currencyColumns?: string[];
     rows: Array<Record<string, string | number>>;
   };
 }
@@ -41,7 +53,7 @@ const ROLE_LABELS: Record<string, string> = {
   [RoleKey.GENERAL_MANAGER]: 'General Manager',
   [RoleKey.CHEF_KITCHEN]: 'Executive Chef / KDS',
   [RoleKey.CASHIER_POS]: 'Cashier / POS',
-  [RoleKey.HR_PAYROLL]: 'HR & Payroll',
+  [RoleKey.HR_PAYROLL]: 'HR, Payroll & Accounting',
   [RoleKey.DELIVERY_LEAD]: 'Delivery Lead',
 };
 
@@ -50,6 +62,7 @@ export function AnalyticsPage() {
   const tenant = useAppSelector(selectActiveTenant);
   const branchId = useAppSelector(selectActiveBranchId);
   const isPlatformMode = useAppSelector(selectIsPlatformMode);
+  const { format } = useCurrency();
 
   const [perspective, setPerspective] = useState<string>(user?.roleKey ?? '');
   const [range, setRange] = useState<'7d' | '30d' | '90d'>('30d');
@@ -61,7 +74,7 @@ export function AnalyticsPage() {
     setPerspective(user?.roleKey ?? '');
   }, [user?.roleKey]);
 
-  useEffect(() => {
+  const loadAnalytics = () => {
     setLoading(true);
     setError('');
     apiClient
@@ -77,7 +90,43 @@ export function AnalyticsPage() {
         setError(err?.response?.data?.message || 'Unable to load role analytics.')
       )
       .finally(() => setLoading(false));
+  };
+
+  useEffect(() => {
+    loadAnalytics();
   }, [perspective, range, branchId, tenant?._id, isPlatformMode]);
+
+  const formatMetric = (
+    val: number,
+    valueType?: 'currency' | 'usd' | 'count'
+  ): string => {
+    if (valueType === 'currency') return format(val);
+    if (valueType === 'usd') return `$${val.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+    return val.toLocaleString();
+  };
+
+  const handleExportTableCsv = () => {
+    if (!data?.table?.rows?.length) return;
+    const cols = data.table.columns;
+    const csv = [
+      cols.join(','),
+      ...data.table.rows.map((r) =>
+        cols
+          .map((c) => {
+            const raw = r[c] ?? '';
+            return `"${String(raw).replace(/"/g, '""')}"`;
+          })
+          .join(',')
+      ),
+    ].join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `analytics-${data.perspective}-${range}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const maxPrimary = Math.max(
     1,
@@ -100,6 +149,12 @@ export function AnalyticsPage() {
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {data?.scopeLabel && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 rounded-lg">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+                <span>{data.scopeLabel}</span>
+              </span>
+            )}
             {data?.canSwitchPerspective && data.availablePerspectives.length > 1 && (
               <select
                 value={perspective}
@@ -129,6 +184,24 @@ export function AnalyticsPage() {
                 </button>
               ))}
             </div>
+            <button
+              type="button"
+              onClick={loadAnalytics}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              <span>Refresh</span>
+            </button>
+            {data?.table?.rows && data.table.rows.length > 0 && (
+              <button
+                type="button"
+                onClick={handleExportTableCsv}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>CSV</span>
+              </button>
+            )}
           </div>
         }
       />
@@ -151,20 +224,26 @@ export function AnalyticsPage() {
       ) : data ? (
         <>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            {data.kpis.map((kpi) => (
-              <div
-                key={kpi.label}
-                className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl"
-              >
-                <div className="text-[11px] uppercase tracking-wider text-slate-500 font-medium">
-                  {kpi.label}
+            {data.kpis.map((kpi) => {
+              const displayValue =
+                kpi.unit === 'currency' && kpi.numericValue !== undefined
+                  ? format(kpi.numericValue)
+                  : kpi.value;
+              return (
+                <div
+                  key={kpi.label}
+                  className="p-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl"
+                >
+                  <div className="text-[11px] uppercase tracking-wider text-slate-500 font-medium">
+                    {kpi.label}
+                  </div>
+                  <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                    {displayValue}
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">{kpi.helper}</div>
                 </div>
-                <div className="mt-1.5 text-2xl font-semibold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                  {kpi.value}
-                </div>
-                <div className="mt-1 text-xs text-slate-500">{kpi.helper}</div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -190,7 +269,7 @@ export function AnalyticsPage() {
                             {item.label}
                           </span>
                           <span className="font-mono tabular-nums text-slate-900 dark:text-slate-100 font-semibold">
-                            {item.value.toLocaleString()}
+                            {formatMetric(item.value, data.primaryChart.valueType)}
                             {item.secondaryValue !== undefined
                               ? ` · ${item.secondaryValue} ${item.suffix ?? ''}`
                               : ''}
@@ -233,7 +312,7 @@ export function AnalyticsPage() {
                             {item.label}
                           </span>
                           <span className="font-mono tabular-nums text-slate-600 dark:text-slate-300">
-                            {item.value.toLocaleString()} ({share.toFixed(0)}%)
+                            {formatMetric(item.value, data.secondaryChart.valueType)} ({share.toFixed(0)}%)
                           </span>
                         </div>
                         <div className="h-2 bg-slate-100 dark:bg-slate-800 rounded-sm overflow-hidden">
@@ -280,14 +359,18 @@ export function AnalyticsPage() {
                   ) : (
                     data.table.rows.map((row, rIdx) => (
                       <tr key={rIdx} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
-                        {data.table.columns.map((col) => (
-                          <td
-                            key={col}
-                            className="py-2.5 px-4 text-slate-700 dark:text-slate-300 font-mono tabular-nums"
-                          >
-                            {String(row[col] ?? '—')}
-                          </td>
-                        ))}
+                        {data.table.columns.map((col) => {
+                          const raw = row[col];
+                          const isCurr = data.table.currencyColumns?.includes(col) && typeof raw === 'number';
+                          return (
+                            <td
+                              key={col}
+                              className="py-2.5 px-4 text-slate-700 dark:text-slate-300 font-mono tabular-nums"
+                            >
+                              {isCurr ? format(raw) : String(raw ?? '—')}
+                            </td>
+                          );
+                        })}
                       </tr>
                     ))
                   )}

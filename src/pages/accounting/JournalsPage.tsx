@@ -60,6 +60,8 @@ export function JournalsPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [viewTarget, setViewTarget] = useState<JournalRow | null>(null);
   const [entryDate, setEntryDate] = useState('2026-12-05');
   const [periodCode, setPeriodCode] = useState('2026-12');
   const [referenceType, setReferenceType] = useState('Manual');
@@ -84,13 +86,16 @@ export function JournalsPage() {
           sortOrder,
         },
       }),
-      apiClient.get('/finance/accounting/coa'),
+      apiClient.get('/finance/accounting/coa', { params: { limit: 200 } }),
     ])
       .then(([jRes, coaRes]) => {
         setRows(jRes.data.items ?? []);
         setMeta(jRes.data.meta);
         setAccounts(coaRes.data.items ?? []);
       })
+      .catch((err) =>
+        setErrorMsg(err?.response?.data?.message || 'Unable to load journal entries.')
+      )
       .finally(() => setLoading(false));
   };
 
@@ -108,20 +113,71 @@ export function JournalsPage() {
   );
   const isBalanced = totals.debit > 0 && Math.abs(totals.debit - totals.credit) < 0.01;
 
+  const openCreateModal = () => {
+    setEditingId(null);
+    setEntryDate('2026-12-05');
+    setPeriodCode('2026-12');
+    setReferenceType('Manual');
+    setReferenceNumber('');
+    setMemo('');
+    setPostImmediately(true);
+    setLines([
+      { accountCode: '5000', debit: 250, credit: 0, description: 'Kitchen consumables adjustment' },
+      { accountCode: '1010', debit: 0, credit: 250, description: 'Bank settlement' },
+    ]);
+    setErrorMsg('');
+    setModalOpen(true);
+  };
+
+  const openEditDraft = (row: JournalRow) => {
+    setEditingId(row._id);
+    setEntryDate(row.entryDate);
+    setPeriodCode(row.periodCode || row.entryDate.slice(0, 7));
+    setReferenceType(row.referenceType || 'Manual');
+    setReferenceNumber(row.referenceNumber || '');
+    setMemo(row.memo || '');
+    setPostImmediately(false);
+    setLines(
+      (row.lines ?? []).map((l) => ({
+        accountCode: l.accountCode,
+        debit: Number(l.debit || 0),
+        credit: Number(l.credit || 0),
+        description: l.description || '',
+      }))
+    );
+    setErrorMsg('');
+    setModalOpen(true);
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     try {
-      await apiClient.post('/finance/accounting/journals', {
-        entryDate,
-        periodCode,
-        referenceType,
-        referenceNumber,
-        memo,
-        status: postImmediately ? 'Posted' : 'Draft',
-        lines,
-      });
+      if (editingId) {
+        await apiClient.patch(`/finance/accounting/journals/${editingId}`, {
+          entryDate,
+          periodCode,
+          referenceType,
+          referenceNumber,
+          memo,
+          lines,
+        });
+        if (postImmediately) {
+          await apiClient.post(`/finance/accounting/journals/${editingId}/post`);
+        }
+      } else {
+        await apiClient.post('/finance/accounting/journals', {
+          entryDate,
+          periodCode,
+          referenceType,
+          referenceNumber,
+          memo,
+          status: postImmediately ? 'Posted' : 'Draft',
+          lines,
+        });
+      }
       setModalOpen(false);
+      setEditingId(null);
       setMemo('');
       setReferenceNumber('');
       loadData();
@@ -139,6 +195,17 @@ export function JournalsPage() {
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       setErrorMsg(msg || 'Could not post draft journal.');
+    }
+  };
+
+  const deleteDraft = async (id: string) => {
+    setErrorMsg('');
+    try {
+      await apiClient.delete(`/finance/accounting/journals/${id}`);
+      loadData();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Could not delete draft journal.');
     }
   };
 
@@ -164,10 +231,7 @@ export function JournalsPage() {
           canWrite ? (
             <button
               type="button"
-              onClick={() => {
-                setErrorMsg('');
-                setModalOpen(true);
-              }}
+              onClick={openCreateModal}
               className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg"
             >
               <Plus className="w-4 h-4" />
@@ -280,37 +344,64 @@ export function JournalsPage() {
             key: 'actions',
             label: 'Action',
             align: 'right',
-            render: (r) =>
-              canWrite ? (
-                <div className="inline-flex items-center gap-3">
-                  {r.status === 'Draft' && (
+            render: (r) => (
+              <div className="inline-flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setViewTarget(r)}
+                  className="text-xs text-slate-600 dark:text-slate-300 hover:underline"
+                >
+                  View
+                </button>
+                {canWrite && r.status === 'Draft' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => openEditDraft(r)}
+                      className="text-xs text-slate-700 dark:text-slate-200 hover:underline"
+                    >
+                      Edit
+                    </button>
                     <button
                       type="button"
                       onClick={() => postDraft(r._id)}
                       className="text-xs font-medium text-accent hover:underline"
                     >
-                      Post to GL
+                      Post
                     </button>
-                  )}
-                  {r.status === 'Posted' && (
                     <button
                       type="button"
-                      onClick={() => reverseEntry(r._id)}
+                      onClick={() => deleteDraft(r._id)}
                       className="text-xs text-red-600 hover:underline"
                     >
-                      Reverse
+                      Delete
                     </button>
-                  )}
-                  {r.status === 'Reversed' && <span className="text-xs text-slate-400">Reversed</span>}
-                </div>
-              ) : (
-                <span className="text-xs text-slate-400">—</span>
-              ),
+                  </>
+                )}
+                {canWrite && r.status === 'Posted' && (
+                  <button
+                    type="button"
+                    onClick={() => reverseEntry(r._id)}
+                    className="text-xs text-red-600 hover:underline"
+                  >
+                    Reverse
+                  </button>
+                )}
+              </div>
+            ),
           },
         ]}
       />
 
-      <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Record Double-Entry Journal" maxWidthClass="max-w-3xl">
+      <Modal
+        isOpen={modalOpen}
+        onClose={() => {
+          setModalOpen(false);
+          setEditingId(null);
+        }}
+        title={editingId ? 'Edit Draft Journal Entry' : 'Record Double-Entry Journal'}
+        maxWidthClass="max-w-3xl"
+      >
         <form onSubmit={handleSubmit} className="space-y-4">
           {errorMsg && (
             <div className="p-2.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg">
@@ -494,10 +585,91 @@ export function JournalsPage() {
               disabled={!isBalanced}
               className="btn-accent px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-50"
             >
-              {postImmediately ? 'Post Journal' : 'Save Draft'}
+              {editingId
+                ? postImmediately
+                  ? 'Save & Post to GL'
+                  : 'Save Draft Changes'
+                : postImmediately
+                  ? 'Post Journal'
+                  : 'Save Draft'}
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(viewTarget)}
+        onClose={() => setViewTarget(null)}
+        title={`Journal Voucher · ${viewTarget?.entryNumber ?? ''}`}
+        maxWidthClass="max-w-2xl"
+      >
+        {viewTarget && (
+          <div className="space-y-4 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800">
+              <div>
+                <div className="text-slate-500">Entry Date</div>
+                <div className="font-mono font-semibold">{viewTarget.entryDate}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">Fiscal Period</div>
+                <div className="font-mono font-semibold">{viewTarget.periodCode || '—'}</div>
+              </div>
+              <div>
+                <div className="text-slate-500">Source Ref</div>
+                <div className="font-mono font-semibold">
+                  {viewTarget.referenceType} {viewTarget.referenceNumber ? `· ${viewTarget.referenceNumber}` : ''}
+                </div>
+              </div>
+              <div>
+                <div className="text-slate-500">Status / Actor</div>
+                <div className="font-semibold">
+                  {viewTarget.status} · {viewTarget.postedBy || 'System'}
+                </div>
+              </div>
+            </div>
+            <div>
+              <span className="text-slate-500">Memo: </span>
+              <span className="font-medium text-slate-900 dark:text-slate-100">{viewTarget.memo}</span>
+            </div>
+            <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500">
+                    <th className="py-2 px-3">Account</th>
+                    <th className="py-2 px-3">Line Description</th>
+                    <th className="py-2 px-3 text-right">Debit</th>
+                    <th className="py-2 px-3 text-right">Credit</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {viewTarget.lines.map((l, idx) => (
+                    <tr key={idx}>
+                      <td className="py-2 px-3 font-mono font-medium">
+                        {l.accountCode} · {l.accountName}
+                      </td>
+                      <td className="py-2 px-3 text-slate-500">{l.description || '—'}</td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        {l.debit > 0 ? format(l.debit) : '—'}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono tabular-nums">
+                        {l.credit > 0 ? format(l.credit) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-50 dark:bg-slate-950 font-semibold">
+                    <td colSpan={2} className="py-2 px-3">Totals</td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">
+                      {format(viewTarget.totalDebit)}
+                    </td>
+                    <td className="py-2 px-3 text-right font-mono tabular-nums">
+                      {format(viewTarget.totalCredit)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

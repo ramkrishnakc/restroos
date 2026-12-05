@@ -223,13 +223,28 @@ export class DeliveryController {
     @Body() body: Record<string, unknown>
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid driver id');
+    const allowedVehicles = ['Car', 'E-Bike', 'Motorbike', 'Scooter', 'Van'];
+    const allowedStatuses = ['Available', 'On Delivery', 'Break', 'Offline'];
     const updates: Record<string, unknown> = {};
-    if (body.fullName !== undefined) updates.fullName = asCleanString(body.fullName, 100);
+    if (body.fullName !== undefined) {
+      const n = asCleanString(body.fullName, 100);
+      if (!n) throw new BadRequestException('Driver full name cannot be empty.');
+      updates.fullName = n;
+    }
     if (body.phone !== undefined) updates.phone = asCleanString(body.phone, 40);
-    if (body.vehicleType !== undefined) updates.vehicleType = asCleanString(body.vehicleType, 30);
+    if (body.email !== undefined) updates.email = asCleanString(body.email, 100);
+    if (body.vehicleType !== undefined) {
+      const vt = asCleanString(body.vehicleType, 30);
+      if (!allowedVehicles.includes(vt)) throw new BadRequestException('Invalid vehicle type.');
+      updates.vehicleType = vt;
+    }
     if (body.vehiclePlate !== undefined) updates.vehiclePlate = asCleanString(body.vehiclePlate, 30);
     if (body.zone !== undefined) updates.zone = asCleanString(body.zone, 80);
-    if (body.status !== undefined) updates.status = asCleanString(body.status, 30);
+    if (body.status !== undefined) {
+      const st = asCleanString(body.status, 30);
+      if (!allowedStatuses.includes(st)) throw new BadRequestException('Invalid driver status.');
+      updates.status = st;
+    }
     if (body.currentLocationLabel !== undefined)
       updates.currentLocationLabel = asCleanString(body.currentLocationLabel, 120);
     if (body.isActive !== undefined) updates.isActive = Boolean(body.isActive);
@@ -302,14 +317,32 @@ export class DeliveryController {
     @Body() body: Record<string, unknown>
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid partner id');
+    const allowedPartnerTypes = ['3P Courier', 'Aggregator', 'Internal Fleet'];
+    const allowedStatuses = ['Connected', 'Paused', 'Maintenance'];
     const updates: Record<string, unknown> = {};
-    if (body.name !== undefined) updates.name = asCleanString(body.name, 80);
-    if (body.partnerType !== undefined) updates.partnerType = asCleanString(body.partnerType, 40);
+    if (body.name !== undefined) {
+      const n = asCleanString(body.name, 80);
+      if (!n) throw new BadRequestException('Partner name cannot be empty.');
+      updates.name = n;
+    }
+    if (body.partnerType !== undefined) {
+      const pt = asCleanString(body.partnerType, 40);
+      if (!allowedPartnerTypes.includes(pt)) throw new BadRequestException('Invalid partner type.');
+      updates.partnerType = pt;
+    }
     if (body.commissionPct !== undefined)
       updates.commissionPct = Math.min(45, Math.max(0, Number(body.commissionPct || 0)));
+    if (body.avgPickupMinutes !== undefined)
+      updates.avgPickupMinutes = Math.max(3, asPositiveNumber(body.avgPickupMinutes, 12));
     if (body.slaMinutes !== undefined)
       updates.slaMinutes = Math.max(10, asPositiveNumber(body.slaMinutes, 35));
-    if (body.status !== undefined) updates.status = asCleanString(body.status, 30);
+    if (body.supportPhone !== undefined)
+      updates.supportPhone = asCleanString(body.supportPhone, 40);
+    if (body.status !== undefined) {
+      const st = asCleanString(body.status, 30);
+      if (!allowedStatuses.includes(st)) throw new BadRequestException('Invalid partner status.');
+      updates.status = st;
+    }
     if (body.isActive !== undefined) updates.isActive = Boolean(body.isActive);
     if (body.webhookEndpoint !== undefined)
       updates.webhookEndpoint = asCleanString(body.webhookEndpoint, 200);
@@ -350,7 +383,11 @@ export class DeliveryController {
       ...this.branchScope(auth, query.branchId),
     };
     const status = asCleanString(query.status, 30);
-    if (status && status !== 'All') filter.status = status;
+    if (status === 'Active') {
+      filter.status = { $in: ['Pending Pickup', 'Assigned', 'Picked Up', 'Out for Delivery'] };
+    } else if (status && status !== 'All') {
+      filter.status = status;
+    }
     const provider = asCleanString(query.provider, 60);
     if (provider && provider !== 'All') filter.provider = provider;
     const driverId = asCleanString(query.driverId, 64);
@@ -736,6 +773,64 @@ export class DeliveryController {
     return updated;
   }
 
+  @Post(':id/unassign')
+  @RequirePermissions('delivery:write')
+  async unassignDelivery(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { note?: string }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid delivery id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+
+    const updated = await runInTransaction(this.mongoConnection, async (dbSession) => {
+      const sOpts = sessionOpts(dbSession);
+      const job = await this.deliveryModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          null,
+          sOpts
+        )
+        .exec();
+      if (!job) throw new NotFoundException('Delivery job not found');
+      if (['Delivered', 'Cancelled', 'Failed'].includes(job.status)) {
+        throw new BadRequestException(`Cannot unassign a ${job.status} delivery.`);
+      }
+
+      if (job.driverId && Types.ObjectId.isValid(job.driverId)) {
+        const prevDriver = await this.driverModel
+          .findOne({ _id: new Types.ObjectId(job.driverId), tenantId: tenantObj }, null, sOpts)
+          .exec();
+        if (prevDriver) {
+          prevDriver.activeJobCount = Math.max(0, Number(prevDriver.activeJobCount || 1) - 1);
+          if (prevDriver.activeJobCount === 0 && prevDriver.status === 'On Delivery') {
+            prevDriver.status = 'Available';
+          }
+          await prevDriver.save(sOpts);
+        }
+      }
+
+      const prevRider = job.riderName;
+      job.driverId = '';
+      job.riderName = 'Pending Assignment';
+      job.riderPhone = '';
+      if (job.status === 'Assigned') {
+        job.status = 'Pending Pickup';
+      }
+      job.trackingEvents.push({
+        stage: job.status,
+        label: `Unassigned courier (${prevRider}) — returned to queue`,
+        locationNote: asCleanString(body?.note, 140) || 'Dispatch Desk',
+        actor: auth.name,
+        timestamp: new Date(),
+      });
+      await job.save(sOpts);
+      return job.toObject();
+    });
+
+    return updated;
+  }
+
   @Patch(':id')
   @RequirePermissions('delivery:write')
   async updateDelivery(
@@ -743,8 +838,14 @@ export class DeliveryController {
     @Param('id') id: string,
     @Body()
     body: {
+      customerName?: string;
+      customerPhone?: string;
+      deliveryAddress?: string;
+      pickupAddress?: string;
       riderName?: string;
       etaMinutes?: number;
+      deliveryFee?: number;
+      orderTotal?: number;
       priority?: 'Standard' | 'Priority' | 'VIP';
       status?: 'Pending Pickup' | 'Assigned' | 'Picked Up' | 'Out for Delivery' | 'Delivered' | 'Failed' | 'Cancelled';
     }
@@ -753,6 +854,28 @@ export class DeliveryController {
     if (body.status) {
       return this.updateTrackingStage(auth, id, { status: body.status, etaMinutes: body.etaMinutes });
     }
+    const updates: Record<string, unknown> = {};
+    if (body.customerName !== undefined) {
+      const cn = asCleanString(body.customerName, 100);
+      if (!cn) throw new BadRequestException('Customer name cannot be empty.');
+      updates.customerName = cn;
+    }
+    if (body.customerPhone !== undefined) updates.customerPhone = asCleanString(body.customerPhone, 40);
+    if (body.deliveryAddress !== undefined) {
+      const da = asCleanString(body.deliveryAddress, 220);
+      if (!da) throw new BadRequestException('Delivery address cannot be empty.');
+      updates.deliveryAddress = da;
+    }
+    if (body.pickupAddress !== undefined) updates.pickupAddress = asCleanString(body.pickupAddress, 200);
+    if (body.riderName) updates.riderName = asCleanString(body.riderName, 80);
+    if (body.etaMinutes !== undefined)
+      updates.etaMinutes = Math.max(3, asPositiveNumber(body.etaMinutes, 20));
+    if (body.deliveryFee !== undefined) updates.deliveryFee = Math.max(0, Number(body.deliveryFee || 0));
+    if (body.orderTotal !== undefined) updates.orderTotal = Math.max(0, Number(body.orderTotal || 0));
+    if (body.priority && ['Standard', 'Priority', 'VIP'].includes(body.priority)) {
+      updates.priority = body.priority;
+    }
+
     const updated = await this.deliveryModel
       .findOneAndUpdate(
         {
@@ -760,15 +883,7 @@ export class DeliveryController {
           tenantId: new Types.ObjectId(auth.activeTenantId),
           ...this.branchScope(auth),
         },
-        {
-          $set: {
-            ...(body.riderName ? { riderName: asCleanString(body.riderName, 80) } : {}),
-            ...(body.etaMinutes !== undefined
-              ? { etaMinutes: asPositiveNumber(body.etaMinutes, 20) }
-              : {}),
-            ...(body.priority ? { priority: body.priority } : {}),
-          },
-        },
+        { $set: updates },
         { returnDocument: 'after' }
       )
       .lean()

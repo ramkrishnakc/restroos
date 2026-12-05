@@ -1,5 +1,5 @@
 import type { PaginationMeta } from '@restro/shared';
-import { Plus, Trash2 } from 'lucide-react';
+import { Plus, Printer, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { DataTable } from '../../components/ui/DataTable';
 import { Modal } from '../../components/ui/Modal';
@@ -10,19 +10,42 @@ import { selectActiveTenant, selectAuthUser } from '../../store/selectors';
 import { useCurrency } from '../../utils/currency';
 import { AccountingNav } from './AccountingNav';
 
+interface InvoiceLineItem {
+  description: string;
+  accountCode: string;
+  qty: number;
+  unitPrice: number;
+  taxRate: number;
+  lineTotal?: number;
+}
+
+interface InvoicePaymentItem {
+  paymentDate?: string;
+  amount: number;
+  method: string;
+  referenceNumber?: string;
+  recordedBy?: string;
+}
+
 interface InvoiceRow {
   _id: string;
   invoiceNumber: string;
   invoiceDirection: 'Receivable' | 'Payable';
   counterpartyName: string;
   counterpartyTaxId: string;
+  counterpartyEmail?: string;
   issueDate: string;
   dueDate: string;
+  subtotal?: number;
+  taxAmount?: number;
   totalAmount: number;
   paidAmount: number;
   balanceDue: number;
   status: string;
   sourceReference: string;
+  notes?: string;
+  lines?: InvoiceLineItem[];
+  payments?: InvoicePaymentItem[];
 }
 
 interface InvoiceLineForm {
@@ -31,6 +54,13 @@ interface InvoiceLineForm {
   qty: number;
   unitPrice: number;
   taxRate: number;
+}
+
+interface CoaOption {
+  _id: string;
+  code: string;
+  name: string;
+  accountType: string;
 }
 
 export function InvoicesPage() {
@@ -42,6 +72,7 @@ export function InvoicesPage() {
     user?.permissions?.includes('platform:manage');
 
   const [rows, setRows] = useState<InvoiceRow[]>([]);
+  const [accounts, setAccounts] = useState<CoaOption[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>();
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
@@ -53,6 +84,7 @@ export function InvoicesPage() {
   const [errorMsg, setErrorMsg] = useState('');
 
   const [createOpen, setCreateOpen] = useState(false);
+  const [viewTarget, setViewTarget] = useState<InvoiceRow | null>(null);
   const [invoiceDirection, setInvoiceDirection] = useState<'Receivable' | 'Payable'>('Receivable');
   const [counterpartyName, setCounterpartyName] = useState('');
   const [counterpartyTaxId, setCounterpartyTaxId] = useState('');
@@ -71,8 +103,8 @@ export function InvoicesPage() {
 
   const loadData = () => {
     setLoading(true);
-    apiClient
-      .get('/finance/accounting/invoices', {
+    Promise.all([
+      apiClient.get('/finance/accounting/invoices', {
         params: {
           page,
           limit: 12,
@@ -82,11 +114,17 @@ export function InvoicesPage() {
           sortBy,
           sortOrder,
         },
+      }),
+      apiClient.get('/finance/accounting/coa', { params: { limit: 200 } }),
+    ])
+      .then(([invRes, coaRes]) => {
+        setRows(invRes.data.items ?? []);
+        setMeta(invRes.data.meta);
+        setAccounts(coaRes.data.items ?? []);
       })
-      .then((res) => {
-        setRows(res.data.items ?? []);
-        setMeta(res.data.meta);
-      })
+      .catch((err) =>
+        setErrorMsg(err?.response?.data?.message || 'Unable to load accounting invoices.')
+      )
       .finally(() => setLoading(false));
   };
 
@@ -149,8 +187,14 @@ export function InvoicesPage() {
   };
 
   const handleVoid = async (id: string) => {
-    await apiClient.patch(`/finance/accounting/invoices/${id}/void`);
-    loadData();
+    setErrorMsg('');
+    try {
+      await apiClient.patch(`/finance/accounting/invoices/${id}/void`);
+      loadData();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setErrorMsg(msg || 'Failed to void invoice.');
+    }
   };
 
   return (
@@ -176,6 +220,12 @@ export function InvoicesPage() {
       />
 
       <AccountingNav />
+
+      {errorMsg && !createOpen && !payTarget && (
+        <div className="p-3 text-xs text-red-700 bg-red-50 border border-red-200 rounded-xl">
+          {errorMsg}
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         {(['All', 'Receivable', 'Payable'] as const).map((d) => (
@@ -301,32 +351,40 @@ export function InvoicesPage() {
             key: 'actions',
             label: 'Actions',
             align: 'right',
-            render: (r) =>
-              canWrite && r.status !== 'Paid' && r.status !== 'Voided' ? (
-                <div className="inline-flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setErrorMsg('');
-                      setPayTarget(r);
-                      setPayAmount(Number(r.balanceDue.toFixed(2)));
-                      setPayRef('');
-                    }}
-                    className="text-xs font-medium text-accent hover:underline"
-                  >
-                    Record Payment
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleVoid(r._id)}
-                    className="text-xs text-red-600 hover:underline"
-                  >
-                    Void
-                  </button>
-                </div>
-              ) : (
-                <span className="text-xs text-slate-400">—</span>
-              ),
+            render: (r) => (
+              <div className="inline-flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setViewTarget(r)}
+                  className="text-xs text-slate-600 dark:text-slate-300 hover:underline"
+                >
+                  View
+                </button>
+                {canWrite && r.status !== 'Paid' && r.status !== 'Voided' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setErrorMsg('');
+                        setPayTarget(r);
+                        setPayAmount(Number(r.balanceDue.toFixed(2)));
+                        setPayRef('');
+                      }}
+                      className="text-xs font-medium text-accent hover:underline"
+                    >
+                      Pay
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleVoid(r._id)}
+                      className="text-xs text-red-600 hover:underline"
+                    >
+                      Void
+                    </button>
+                  </>
+                )}
+              </div>
+            ),
           },
         ]}
       />
@@ -379,7 +437,7 @@ export function InvoicesPage() {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-xs font-medium mb-1">Counterparty Name</label>
               <input
                 type="text"
@@ -387,6 +445,16 @@ export function InvoicesPage() {
                 value={counterpartyName}
                 onChange={(e) => setCounterpartyName(e.target.value)}
                 placeholder="Organization or Vendor name"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium mb-1">Counterparty Email</label>
+              <input
+                type="email"
+                value={counterpartyEmail}
+                onChange={(e) => setCounterpartyEmail(e.target.value)}
+                placeholder="ap@client.com"
                 className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               />
             </div>
@@ -399,6 +467,17 @@ export function InvoicesPage() {
                 className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1">Invoice Notes / Payment Terms</label>
+            <input
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Net 15 settlement via bank transfer"
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
 
           <div className="space-y-2">
@@ -433,17 +512,25 @@ export function InvoicesPage() {
                   onChange={(e) =>
                     setLines((p) => p.map((x, i) => (i === idx ? { ...x, description: e.target.value } : x)))
                   }
-                  className="col-span-5 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  className="col-span-4 px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
-                <input
-                  type="text"
-                  placeholder="GL"
+                <select
                   value={line.accountCode}
                   onChange={(e) =>
                     setLines((p) => p.map((x, i) => (i === idx ? { ...x, accountCode: e.target.value } : x)))
                   }
-                  className="col-span-2 px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-                />
+                  className="col-span-3 px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  {accounts.length === 0 ? (
+                    <option value={line.accountCode}>{line.accountCode}</option>
+                  ) : (
+                    accounts.map((acc) => (
+                      <option key={acc._id} value={acc.code}>
+                        {acc.code} · {acc.name}
+                      </option>
+                    ))
+                  )}
+                </select>
                 <input
                   type="number"
                   min={1}
@@ -572,6 +659,111 @@ export function InvoicesPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      <Modal
+        isOpen={Boolean(viewTarget)}
+        onClose={() => setViewTarget(null)}
+        title={`Invoice Detail · ${viewTarget?.invoiceNumber ?? ''}`}
+        maxWidthClass="max-w-2xl"
+      >
+        {viewTarget && (
+          <div className="space-y-4 text-xs">
+            <div className="flex items-start justify-between gap-4 p-3 bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800">
+              <div>
+                <div className="font-semibold text-sm text-slate-900 dark:text-slate-100">
+                  {viewTarget.counterpartyName}
+                </div>
+                <div className="text-slate-500">
+                  {viewTarget.invoiceDirection} · PAN/VAT: {viewTarget.counterpartyTaxId || 'N/A'}
+                  {viewTarget.counterpartyEmail ? ` · ${viewTarget.counterpartyEmail}` : ''}
+                </div>
+              </div>
+              <div className="text-right font-mono">
+                <div>Issued: {viewTarget.issueDate}</div>
+                <div>Due: {viewTarget.dueDate}</div>
+                <div className="font-semibold">{viewTarget.status}</div>
+              </div>
+            </div>
+
+            {viewTarget.lines && viewTarget.lines.length > 0 && (
+              <div className="border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800 text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="py-2 px-3">Description</th>
+                      <th className="py-2 px-3">GL</th>
+                      <th className="py-2 px-3 text-right">Qty</th>
+                      <th className="py-2 px-3 text-right">Unit Price</th>
+                      <th className="py-2 px-3 text-right">Tax %</th>
+                      <th className="py-2 px-3 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {viewTarget.lines.map((l, idx) => (
+                      <tr key={idx}>
+                        <td className="py-2 px-3">{l.description}</td>
+                        <td className="py-2 px-3 font-mono">{l.accountCode}</td>
+                        <td className="py-2 px-3 text-right font-mono">{l.qty}</td>
+                        <td className="py-2 px-3 text-right font-mono">{format(l.unitPrice)}</td>
+                        <td className="py-2 px-3 text-right font-mono">{l.taxRate}%</td>
+                        <td className="py-2 px-3 text-right font-mono font-medium">
+                          {format(
+                            l.lineTotal ??
+                              l.qty * l.unitPrice * (1 + Number(l.taxRate || 0) / 100)
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-4 p-3 bg-slate-50 dark:bg-slate-950 rounded-lg border border-slate-200 dark:border-slate-800 font-mono">
+              <div>
+                Subtotal {format(viewTarget.subtotal ?? viewTarget.totalAmount)} · Tax{' '}
+                {format(viewTarget.taxAmount ?? 0)}
+              </div>
+              <div className="text-right">
+                Total {format(viewTarget.totalAmount)} · Paid {format(viewTarget.paidAmount)} · Due{' '}
+                <span className="font-bold">{format(viewTarget.balanceDue)}</span>
+              </div>
+            </div>
+
+            {viewTarget.payments && viewTarget.payments.length > 0 && (
+              <div className="space-y-1">
+                <div className="font-semibold">Settlement History</div>
+                <div className="divide-y divide-slate-100 dark:divide-slate-800 border border-slate-200 dark:border-slate-800 rounded-lg">
+                  {viewTarget.payments.map((p, idx) => (
+                    <div key={idx} className="px-3 py-1.5 flex justify-between font-mono">
+                      <span>
+                        {p.paymentDate || '—'} · {p.method}{' '}
+                        {p.referenceNumber ? `(${p.referenceNumber})` : ''}
+                      </span>
+                      <span className="font-semibold text-emerald-600">{format(p.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {viewTarget.notes && (
+              <div className="text-slate-600 dark:text-slate-300">Notes: {viewTarget.notes}</div>
+            )}
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Invoice</span>
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

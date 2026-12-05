@@ -2,6 +2,7 @@ import {
   BadRequestException,
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
   NotFoundException,
@@ -17,6 +18,7 @@ import {
   AuthGuard,
   type AuthenticatedContext,
   CurrentUser,
+  RequireAnyPermissions,
   RequirePermissions,
 } from '../../common/auth.guard.ts';
 import {
@@ -741,6 +743,118 @@ export class AccountingController {
     return posted;
   }
 
+  @Patch('journals/:id')
+  @RequirePermissions('accounting:write')
+  async updateDraftJournal(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: Record<string, unknown>
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid journal id');
+    const tenantId = this.requireTenantId(auth);
+
+    const je = await this.journalModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    if (!je) throw new NotFoundException('Journal entry not found.');
+    if (je.status !== 'Draft') {
+      throw new BadRequestException('Only Draft journals can be edited. Reverse posted entries instead.');
+    }
+
+    if (body.memo !== undefined) {
+      const memo = asCleanString(body.memo, 240);
+      if (!memo) throw new BadRequestException('Journal memo cannot be empty.');
+      je.memo = memo;
+    }
+    if (body.entryDate !== undefined) {
+      je.entryDate = asCleanString(body.entryDate, 20) || je.entryDate;
+    }
+    if (body.periodCode !== undefined) {
+      je.periodCode = asCleanString(body.periodCode, 30) || je.entryDate.slice(0, 7);
+    }
+    if (body.referenceType !== undefined) {
+      je.referenceType = (asCleanString(body.referenceType, 40) || 'Manual') as typeof je.referenceType;
+    }
+    if (body.referenceNumber !== undefined) {
+      je.referenceNumber = asCleanString(body.referenceNumber, 60);
+    }
+
+    if (Array.isArray(body.lines)) {
+      if (body.lines.length < 2) {
+        throw new BadRequestException('A double-entry journal requires at least two lines.');
+      }
+      const parsedLines = body.lines.map((raw) => {
+        const l = raw as Record<string, unknown>;
+        const debit = Math.max(0, Number(l.debit) || 0);
+        const credit = Math.max(0, Number(l.credit) || 0);
+        if (debit > 0 && credit > 0) {
+          throw new BadRequestException('A journal line cannot have both a positive debit and credit.');
+        }
+        if (debit === 0 && credit === 0) {
+          throw new BadRequestException('Each journal line must have a debit or credit amount.');
+        }
+        return {
+          accountCode: asCleanString(l.accountCode, 20),
+          accountName: asCleanString(l.accountName, 100),
+          debit: Number(debit.toFixed(2)),
+          credit: Number(credit.toFixed(2)),
+          description: asCleanString(l.description, 160),
+        };
+      });
+      const totalDebit = Number(parsedLines.reduce((s, l) => s + l.debit, 0).toFixed(2));
+      const totalCredit = Number(parsedLines.reduce((s, l) => s + l.credit, 0).toFixed(2));
+      if (Math.abs(totalDebit - totalCredit) >= 0.01) {
+        throw new BadRequestException(
+          `Journal is unbalanced: Debits (${totalDebit.toFixed(2)}) must equal Credits (${totalCredit.toFixed(2)}).`
+        );
+      }
+
+      const enrichedLines: typeof je.lines = [];
+      for (const l of parsedLines) {
+        const account = await this.accountModel.findOne({ tenantId, code: l.accountCode }).lean().exec();
+        if (!account) {
+          throw new BadRequestException(`GL account code "${l.accountCode}" does not exist.`);
+        }
+        enrichedLines.push({
+          accountId: String(account._id),
+          accountCode: account.code,
+          accountName: account.name,
+          accountType: account.accountType,
+          debit: l.debit,
+          credit: l.credit,
+          description: l.description,
+        });
+      }
+      je.lines = enrichedLines;
+      je.totalDebit = totalDebit;
+      je.totalCredit = totalCredit;
+    }
+
+    await je.save();
+    return je.toObject();
+  }
+
+  @Delete('journals/:id')
+  @RequirePermissions('accounting:write')
+  async deleteDraftJournal(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid journal id');
+    const tenantId = this.requireTenantId(auth);
+    const je = await this.journalModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    if (!je) throw new NotFoundException('Journal entry not found.');
+    if (je.status !== 'Draft') {
+      throw new BadRequestException('Only Draft journals can be deleted. Posted journals must be reversed.');
+    }
+    await this.journalModel.deleteOne({ _id: je._id, tenantId }).exec();
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'JournalEntry',
+      resourceId: je.entryNumber,
+      summary: `Deleted draft journal ${je.entryNumber}`,
+    });
+    return { deleted: true, entryNumber: je.entryNumber };
+  }
+
   @Post('journals/:id/reverse')
   @RequirePermissions('accounting:write')
   async reverseJournal(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
@@ -835,35 +949,69 @@ export class AccountingController {
     const direction = asCleanString(query.direction, 20);
     if (direction === 'Receivable' || direction === 'Payable') filter.invoiceDirection = direction;
     const status = asCleanString(query.status, 30);
-    if (status && status !== 'All') filter.status = status;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    if (status && status !== 'All') {
+      if (status === 'Overdue') {
+        filter.$or = [
+          { status: 'Overdue' },
+          {
+            status: { $in: ['Issued', 'Partially Paid'] },
+            dueDate: { $lt: todayStr },
+            balanceDue: { $gt: 0 },
+          },
+        ];
+      } else {
+        filter.status = status;
+      }
+    }
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ invoiceNumber: rx }, { counterpartyName: rx }, { sourceReference: rx }];
+      const searchCond = [{ invoiceNumber: rx }, { counterpartyName: rx }, { sourceReference: rx }];
+      if (filter.$or) {
+        filter.$and = [{ $or: filter.$or }, { $or: searchCond }];
+        delete filter.$or;
+      } else {
+        filter.$or = searchCond;
+      }
     }
-    const [items, total, allInvoices] = await Promise.all([
+    const [rawItems, total, allInvoices] = await Promise.all([
       this.invoiceModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.invoiceModel.countDocuments(filter).exec(),
       this.invoiceModel.find({ tenantId, status: { $ne: 'Voided' } }).lean().exec(),
     ]);
 
+    const normalizeStatus = <T extends { status: string; dueDate: string; balanceDue: number }>(inv: T) => {
+      if (
+        (inv.status === 'Issued' || inv.status === 'Partially Paid') &&
+        inv.balanceDue > 0 &&
+        inv.dueDate < todayStr
+      ) {
+        return { ...inv, status: 'Overdue' };
+      }
+      return inv;
+    };
+
+    const items = rawItems.map(normalizeStatus);
+    const normalizedAll = allInvoices.map(normalizeStatus);
+
     const receivablesDue = Number(
-      allInvoices
+      normalizedAll
         .filter((i) => i.invoiceDirection === 'Receivable')
         .reduce((s, i) => s + Number(i.balanceDue || 0), 0)
         .toFixed(2)
     );
     const payablesDue = Number(
-      allInvoices
+      normalizedAll
         .filter((i) => i.invoiceDirection === 'Payable')
         .reduce((s, i) => s + Number(i.balanceDue || 0), 0)
         .toFixed(2)
     );
-    const overdueCount = allInvoices.filter((i) => i.status === 'Overdue').length;
+    const overdueCount = normalizedAll.filter((i) => i.status === 'Overdue').length;
 
     return {
       items,
       meta: buildPaginationMeta(page, limit, total),
-      summary: { receivablesDue, payablesDue, overdueCount, totalCount: allInvoices.length },
+      summary: { receivablesDue, payablesDue, overdueCount, totalCount: normalizedAll.length },
     };
   }
 
@@ -1208,7 +1356,7 @@ export class AccountingController {
   // =========================================================================
 
   @Get('periods')
-  @RequirePermissions('accounting:read')
+  @RequireAnyPermissions('accounting:read', 'periods:manage')
   async listPeriods(@CurrentUser() auth: AuthenticatedContext) {
     const tenantId = this.requireTenantId(auth);
     const [periods, journals] = await Promise.all([
@@ -1228,7 +1376,18 @@ export class AccountingController {
           .reduce((s, j) => s + Number(j.totalDebit || 0), 0)
           .toFixed(2)
       );
-      return { ...p, postedCount, draftCount, totalVolume };
+      return {
+        ...p,
+        postedCount,
+        draftCount,
+        totalVolume,
+        journalStats: {
+          total: pJournals.length,
+          posted: postedCount,
+          draft: draftCount,
+          volume: totalVolume,
+        },
+      };
     });
     return { items };
   }
@@ -1455,10 +1614,11 @@ export class AccountingController {
   async finalizeBankReconciliation(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { postAdjustment?: boolean }
+    @Body() body: { postAdjustment?: boolean; createAdjustment?: boolean }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid statement id');
     const tenantId = this.requireTenantId(auth);
+    const shouldPostAdjustment = Boolean(body?.postAdjustment ?? body?.createAdjustment);
 
     const finalized = await runInTransaction(this.mongoConnection, async (dbSession) => {
       const sOpts = sessionOpts(dbSession);
@@ -1471,7 +1631,7 @@ export class AccountingController {
       }
 
       if (Math.abs(stmt.difference) >= 0.01) {
-        if (!body?.postAdjustment) {
+        if (!shouldPostAdjustment) {
           throw new BadRequestException(
             `Statement still has an unreconciled difference of ${stmt.difference.toFixed(2)}. Clear matching lines or post a balancing adjustment.`
           );
@@ -1563,7 +1723,7 @@ export class AccountingController {
   // =========================================================================
 
   @Get('taxes')
-  @RequirePermissions('accounting:read')
+  @RequireAnyPermissions('accounting:read', 'taxes:manage')
   async getTaxCenter(@CurrentUser() auth: AuthenticatedContext) {
     const tenantId = this.requireTenantId(auth);
     const [taxCodes, filings, orders, invoices, purchaseOrders, supplierInvoices] =
@@ -1640,10 +1800,16 @@ export class AccountingController {
     const name = asCleanString(body?.name, 80);
     const code = asCleanString(body?.code, 30).toUpperCase();
     if (!name || !code) throw new BadRequestException('Tax code and name are required.');
+    const dup = await this.taxCategoryModel.findOne({ tenantId, code }).lean().exec();
+    if (dup) throw new BadRequestException(`Tax code ${code} already exists.`);
     const allowedTypes = ['VAT', 'Sales Tax', 'Service Charge', 'Excise', 'Exempt'] as const;
     const taxType = allowedTypes.includes(body?.taxType as (typeof allowedTypes)[number])
       ? (body.taxType as (typeof allowedTypes)[number])
       : 'VAT';
+    const isDefault = Boolean(body?.isDefault);
+    if (isDefault) {
+      await this.taxCategoryModel.updateMany({ tenantId }, { $set: { isDefault: false } }).exec();
+    }
     return this.taxCategoryModel.create({
       tenantId,
       name,
@@ -1651,7 +1817,7 @@ export class AccountingController {
       rate: asPositiveNumber(body?.ratePercent ?? body?.rate, 13),
       taxType,
       isInclusive: Boolean(body?.inclusive ?? body?.isInclusive),
-      isDefault: Boolean(body?.isDefault),
+      isDefault,
       irdTaxCode: asCleanString(body?.irdTaxCode, 30) || code,
       isActive: true,
     });
@@ -1662,18 +1828,54 @@ export class AccountingController {
   async updateTaxCode(
     @CurrentUser() auth: AuthenticatedContext,
     @Param('id') id: string,
-    @Body() body: { isActive?: boolean; rate?: number; name?: string }
+    @Body()
+    body: {
+      isActive?: boolean;
+      rate?: number;
+      ratePercent?: number;
+      name?: string;
+      taxType?: string;
+      isInclusive?: boolean;
+      inclusive?: boolean;
+      isDefault?: boolean;
+    }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid tax code id');
     const tenantId = this.requireTenantId(auth);
     const setFields: Record<string, unknown> = {};
     if (body.isActive !== undefined) setFields.isActive = Boolean(body.isActive);
-    if (body.rate !== undefined) setFields.rate = asPositiveNumber(body.rate, 13);
-    if (body.name !== undefined) setFields.name = asCleanString(body.name, 80);
-    return this.taxCategoryModel
+    const rawRate = body.ratePercent ?? body.rate;
+    if (rawRate !== undefined) setFields.rate = asPositiveNumber(rawRate, 13);
+    if (body.name !== undefined) {
+      const cleanName = asCleanString(body.name, 80);
+      if (!cleanName) throw new BadRequestException('Tax name cannot be empty.');
+      setFields.name = cleanName;
+    }
+    const allowedTypes = ['VAT', 'Sales Tax', 'Service Charge', 'Excise', 'Exempt'] as const;
+    if (body.taxType !== undefined && allowedTypes.includes(body.taxType as (typeof allowedTypes)[number])) {
+      setFields.taxType = body.taxType;
+    }
+    if (body.isInclusive !== undefined || body.inclusive !== undefined) {
+      setFields.isInclusive = Boolean(body.inclusive ?? body.isInclusive);
+    }
+    if (body.isDefault !== undefined) {
+      setFields.isDefault = Boolean(body.isDefault);
+      if (setFields.isDefault) {
+        await this.taxCategoryModel
+          .updateMany({ tenantId, _id: { $ne: new Types.ObjectId(id) } }, { $set: { isDefault: false } })
+          .exec();
+      }
+    }
+    const updated = await this.taxCategoryModel
       .findOneAndUpdate({ _id: new Types.ObjectId(id), tenantId }, { $set: setFields }, { returnDocument: 'after' })
       .lean()
       .exec();
+    if (!updated) throw new NotFoundException('Tax code not found.');
+    return {
+      ...updated,
+      ratePercent: updated.rate,
+      inclusive: updated.isInclusive,
+    };
   }
 
   @Post('taxes/filings')
@@ -1685,14 +1887,90 @@ export class AccountingController {
     const tenantId = this.requireTenantId(auth);
     const periodCode = asCleanString(body?.periodCode, 30);
     if (!periodCode) throw new BadRequestException('Period code is required.');
-    const taxableSales = asPositiveNumber(body?.taxableSales, 0);
-    const outputVat = asPositiveNumber(body?.outputVat, 0);
-    const taxablePurchases = asPositiveNumber(body?.taxablePurchases, 0);
-    const inputVat = asPositiveNumber(body?.inputVat, 0);
+
+    const periodDoc = await this.periodModel.findOne({ tenantId, code: periodCode }).lean().exec();
+    const startStr = periodDoc?.startDate || (/^\d{4}-\d{2}$/.test(periodCode) ? `${periodCode}-01` : '');
+    const endStr = periodDoc?.endDate || (/^\d{4}-\d{2}$/.test(periodCode) ? `${periodCode}-31` : '');
+
+    const hasExplicitValues =
+      body?.taxableSales !== undefined ||
+      body?.outputVat !== undefined ||
+      body?.taxablePurchases !== undefined ||
+      body?.inputVat !== undefined;
+
+    let taxableSales = asPositiveNumber(body?.taxableSales, 0);
+    let outputVat = asPositiveNumber(body?.outputVat, 0);
+    let taxablePurchases = asPositiveNumber(body?.taxablePurchases, 0);
+    let inputVat = asPositiveNumber(body?.inputVat, 0);
+
+    if (!hasExplicitValues) {
+      const [orders, invoices, purchaseOrders, supplierInvoices] = await Promise.all([
+        this.orderModel
+          .find({ tenantId, orderStatus: { $nin: ['Cancelled', 'Refunded'] } })
+          .lean()
+          .exec(),
+        this.invoiceModel.find({ tenantId, status: { $ne: 'Voided' } }).lean().exec(),
+        this.poModel.find({ tenantId, status: { $ne: 'Cancelled' } }).lean().exec(),
+        this.supInvoiceModel.find({ tenantId }).lean().exec(),
+      ]);
+
+      const inDateRange = (dateStr?: string, createdAt?: Date): boolean => {
+        if (!startStr || !endStr) return true;
+        const d = dateStr || (createdAt ? new Date(createdAt).toISOString().slice(0, 10) : '');
+        if (!d) return false;
+        return d >= startStr && d <= endStr;
+      };
+
+      const periodOrders = orders.filter((o) => inDateRange(undefined, (o as { createdAt?: Date }).createdAt));
+      const periodAr = invoices.filter(
+        (i) =>
+          i.invoiceDirection === 'Receivable' &&
+          (i.fiscalPeriodCode === periodCode || (!i.fiscalPeriodCode && inDateRange(i.issueDate)))
+      );
+      const periodAp = invoices.filter(
+        (i) =>
+          i.invoiceDirection === 'Payable' &&
+          (i.fiscalPeriodCode === periodCode || (!i.fiscalPeriodCode && inDateRange(i.issueDate)))
+      );
+      const periodPos = purchaseOrders.filter((p) =>
+        inDateRange(undefined, (p as { createdAt?: Date }).createdAt)
+      );
+      const periodSupInv = supplierInvoices.filter((s) =>
+        inDateRange((s as { invoiceDate?: string }).invoiceDate, (s as { createdAt?: Date }).createdAt)
+      );
+
+      taxableSales = Number(
+        (
+          periodOrders.reduce((s, o) => s + Number(o.taxableAmount || o.subtotal || 0), 0) +
+          periodAr.reduce((s, i) => s + Number(i.subtotal || 0), 0)
+        ).toFixed(2)
+      );
+      outputVat = Number(
+        (
+          periodOrders.reduce((s, o) => s + Number(o.taxAmount || 0), 0) +
+          periodAr.reduce((s, i) => s + Number(i.taxAmount || 0), 0)
+        ).toFixed(2)
+      );
+      taxablePurchases = Number(
+        (
+          periodAp.reduce((s, i) => s + Number(i.subtotal || 0), 0) +
+          periodSupInv.reduce((s, i) => s + Number(i.subtotal || 0), 0) +
+          periodPos.reduce((s, p) => s + Number(p.subtotal || 0), 0)
+        ).toFixed(2)
+      );
+      inputVat = Number(
+        (
+          periodAp.reduce((s, i) => s + Number(i.taxAmount || 0), 0) +
+          periodSupInv.reduce((s, i) => s + Number(i.taxAmount || 0), 0) +
+          periodPos.reduce((s, p) => s + Number(p.taxAmount || 0), 0)
+        ).toFixed(2)
+      );
+    }
+
     const adjustments = Number(body?.adjustments) || 0;
     const netTaxPayable = Number((outputVat - inputVat + adjustments).toFixed(2));
 
-    return this.taxFilingModel.create({
+    const created = await this.taxFilingModel.create({
       tenantId,
       filingNumber: `VAT-${periodCode}-${Date.now().toString().slice(-3)}`,
       periodCode,
@@ -1706,6 +1984,17 @@ export class AccountingController {
       status: 'Draft',
       notes: asCleanString(body?.notes, 200),
     });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'TaxFiling',
+      resourceId: created.filingNumber,
+      summary: `Prepared VAT return ${created.filingNumber} for ${periodCode} (Net payable: ${netTaxPayable.toFixed(2)})`,
+    });
+    return created;
   }
 
   @Patch('taxes/filings/:id/status')

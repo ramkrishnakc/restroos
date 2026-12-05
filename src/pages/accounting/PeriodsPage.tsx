@@ -16,7 +16,10 @@ interface PeriodItem {
   status: 'Open' | 'Soft-Closed' | 'Locked';
   closedBy?: string;
   notes?: string;
-  journalStats?: { total: number; posted: number; draft: number };
+  postedCount?: number;
+  draftCount?: number;
+  totalVolume?: number;
+  journalStats?: { total: number; posted: number; draft: number; volume?: number };
 }
 
 export function PeriodsPage() {
@@ -42,6 +45,9 @@ export function PeriodsPage() {
     apiClient
       .get('/finance/accounting/periods')
       .then((res) => setPeriods(res.data.items ?? []))
+      .catch((err) =>
+        setErrorMsg(err?.response?.data?.message || 'Unable to load fiscal periods.')
+      )
       .finally(() => setLoading(false));
   };
 
@@ -52,6 +58,10 @@ export function PeriodsPage() {
   const createPeriod = async (e: FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    if (startDate > endDate) {
+      setErrorMsg('Start date must precede end date.');
+      return;
+    }
     try {
       await apiClient.post('/finance/accounting/periods', {
         code,
@@ -61,6 +71,7 @@ export function PeriodsPage() {
         notes,
       });
       setModalOpen(false);
+      setNotes('');
       loadPeriods();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
@@ -136,7 +147,10 @@ export function PeriodsPage() {
                   </td>
                 </tr>
               ) : (
-                periods.map((p) => (
+                periods.map((p) => {
+                  const posted = p.journalStats?.posted ?? p.postedCount ?? 0;
+                  const draft = p.journalStats?.draft ?? p.draftCount ?? 0;
+                  return (
                   <tr key={p._id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                     <td className="py-2.5 px-4 font-mono font-semibold">{p.code}</td>
                     <td className="py-2.5 px-4">
@@ -147,7 +161,7 @@ export function PeriodsPage() {
                       {p.startDate} to {p.endDate}
                     </td>
                     <td className="py-2.5 px-4 text-slate-600 dark:text-slate-300 font-mono">
-                      {p.journalStats?.posted ?? 0} posted · {p.journalStats?.draft ?? 0} drafts
+                      {posted} posted · {draft} drafts
                     </td>
                     <td className="py-2.5 px-4 font-medium">
                       <span
@@ -216,7 +230,8 @@ export function PeriodsPage() {
                       </td>
                     )}
                   </tr>
-                ))
+                  );
+                })
               )}
             </tbody>
           </table>
