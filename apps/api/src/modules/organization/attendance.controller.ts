@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -139,6 +140,28 @@ export class AttendanceController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
+  private async getBranchEmployeeIds(
+    auth: AuthenticatedContext,
+    queryBranchId?: unknown
+  ): Promise<Set<string> | null> {
+    const scope = this.branchScope(auth, queryBranchId);
+    if (!scope.branchId) return null;
+    const emps = await this.empModel
+      .find({ tenantId: new Types.ObjectId(auth.activeTenantId), ...scope })
+      .select('_id')
+      .lean()
+      .exec();
+    return new Set(emps.map((e) => String(e._id)));
+  }
+
   // =========================================================================
   // 1. ATTENDANCE DASHBOARD / OVERVIEW
   // =========================================================================
@@ -152,10 +175,9 @@ export class AttendanceController {
   ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const targetDate = asCleanString(dateParam, 20) || new Date().toISOString().slice(0, 10);
-    const branchMatch =
-      branchId && Types.ObjectId.isValid(branchId)
-        ? { branchId: new Types.ObjectId(branchId) }
-        : {};
+    const branchMatch = this.branchScope(auth, branchId);
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth, branchId);
+    const empIdFilter = allowedEmpIds ? { employeeId: { $in: Array.from(allowedEmpIds) } } : {};
 
     const [employees, records, corrections, overtimeList, devices, recentEvents, shifts] =
       await Promise.all([
@@ -169,8 +191,14 @@ export class AttendanceController {
           .limit(300)
           .lean()
           .exec(),
-        this.correctionModel.find({ tenantId: tenantObj, status: 'Pending' }).lean().exec(),
-        this.overtimeModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.correctionModel
+          .find({ tenantId: tenantObj, status: 'Pending', ...empIdFilter })
+          .lean()
+          .exec(),
+        this.overtimeModel
+          .find({ tenantId: tenantObj, ...branchMatch })
+          .lean()
+          .exec(),
         this.deviceModel
           .find({ tenantId: tenantObj, ...branchMatch })
           .lean()
@@ -305,16 +333,14 @@ export class AttendanceController {
     );
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const todayStr = asCleanString(query.date, 20) || new Date().toISOString().slice(0, 10);
-    const branchId = asCleanString(query.branchId, 64);
+    const branchMatch = this.branchScope(auth, query.branchId);
 
-    const empFilter: Record<string, unknown> = { tenantId: tenantObj, status: 'Active' };
-    if (branchId && Types.ObjectId.isValid(branchId))
-      empFilter.branchId = new Types.ObjectId(branchId);
+    const empFilter: Record<string, unknown> = { tenantId: tenantObj, status: 'Active', ...branchMatch };
 
     const [employees, todayRecords, todaySchedules] = await Promise.all([
       this.empModel.find(empFilter).sort({ fullName: 1 }).lean().exec(),
-      this.recordModel.find({ tenantId: tenantObj, date: todayStr }).lean().exec(),
-      this.scheduleModel.find({ tenantId: tenantObj, date: todayStr }).lean().exec(),
+      this.recordModel.find({ tenantId: tenantObj, date: todayStr, ...branchMatch }).lean().exec(),
+      this.scheduleModel.find({ tenantId: tenantObj, date: todayStr, ...branchMatch }).lean().exec(),
     ]);
 
     const recordMap = new Map(todayRecords.map(r => [r.employeeId, r]));
@@ -421,6 +447,14 @@ export class AttendanceController {
       .lean()
       .exec();
     if (!employee) throw new NotFoundException('Employee not found.');
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      employee.branchId &&
+      String(employee.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Cannot record punch for employee in another branch.');
+    }
 
     const allowedTypes = ['Check-In', 'Break-Start', 'Break-End', 'Check-Out'] as const;
     const eventType = allowedTypes.includes(body?.eventType as (typeof allowedTypes)[number])
@@ -606,10 +640,10 @@ export class AttendanceController {
       'eventTimestamp',
       'desc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const eventType = asCleanString(query.eventType, 30) || asCleanString(query.category, 30);
@@ -680,10 +714,10 @@ export class AttendanceController {
       'date',
       'desc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const dept = asCleanString(query.category, 80) || asCleanString(query.departmentName, 80);
@@ -722,6 +756,14 @@ export class AttendanceController {
       .lean()
       .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      emp.branchId &&
+      String(emp.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Cannot create record for employee in another branch.');
+    }
 
     const date = asCleanString(body?.date, 20) || new Date().toISOString().slice(0, 10);
     const clockInTime = asCleanString(body?.clockInTime, 10) || '09:00';
@@ -791,7 +833,7 @@ export class AttendanceController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid attendance record id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const existing = await this.recordModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .exec();
     if (!existing) throw new NotFoundException('Attendance record not found.');
 
@@ -830,7 +872,11 @@ export class AttendanceController {
   async deleteRecord(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid attendance record id');
     await this.recordModel
-      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .deleteOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     return { ok: true };
   }
@@ -860,6 +906,10 @@ export class AttendanceController {
       'desc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth, query.branchId);
+    if (allowedEmpIds) {
+      filter.employeeId = { $in: Array.from(allowedEmpIds) };
+    }
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const correctionType =
@@ -897,6 +947,14 @@ export class AttendanceController {
       .lean()
       .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      emp.branchId &&
+      String(emp.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Cannot submit correction for employee in another branch.');
+    }
 
     const reason = asCleanString(body?.reason, 250);
     if (!reason) throw new BadRequestException('Correction reason is required.');
@@ -968,6 +1026,10 @@ export class AttendanceController {
       .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
       .exec();
     if (!correction) throw new NotFoundException('Correction request not found.');
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth);
+    if (allowedEmpIds && !allowedEmpIds.has(String(correction.employeeId))) {
+      throw new ForbiddenException('Correction request belongs to another branch.');
+    }
 
     const nextStatus = body?.status === 'Rejected' ? 'Rejected' : 'Approved';
     correction.status = nextStatus;
@@ -1185,10 +1247,10 @@ export class AttendanceController {
       'date',
       'asc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const dept = asCleanString(query.category, 80);
@@ -1243,6 +1305,14 @@ export class AttendanceController {
         .exec(),
     ]);
     if (!emp || !shift) throw new NotFoundException('Employee or shift not found.');
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      emp.branchId &&
+      String(emp.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Cannot schedule employee in another branch.');
+    }
 
     const startDate =
       asCleanString(body?.startDate, 20) ||
@@ -1328,7 +1398,7 @@ export class AttendanceController {
     if (body.notes !== undefined) update.notes = asCleanString(body.notes, 200);
     return this.scheduleModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: tenantObj },
+        { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
         { $set: update },
         { returnDocument: 'after' }
       )
@@ -1341,7 +1411,11 @@ export class AttendanceController {
   async deleteSchedule(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid schedule id');
     await this.scheduleModel
-      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .deleteOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     return { ok: true };
   }
@@ -1374,7 +1448,10 @@ export class AttendanceController {
       'date',
       'desc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const source = asCleanString(query.category, 30) || asCleanString(query.source, 30);
@@ -1411,6 +1488,14 @@ export class AttendanceController {
       .lean()
       .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      emp.branchId &&
+      String(emp.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Cannot claim overtime for employee in another branch.');
+    }
 
     const hours = Math.max(0.25, Math.min(24, asPositiveNumber(body?.hours, 2)));
     const rateMultiplier = Math.max(1, Math.min(3, asPositiveNumber(body?.rateMultiplier, 1.5)));
@@ -1464,7 +1549,11 @@ export class AttendanceController {
       : 'Approved';
     const updated = await this.overtimeModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         {
           $set: {
             status: nextStatus,
@@ -1519,10 +1608,10 @@ export class AttendanceController {
       'name',
       'asc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const deviceType = asCleanString(query.category, 40) || asCleanString(query.deviceType, 40);
@@ -1558,7 +1647,10 @@ export class AttendanceController {
 
     let branchObj: Types.ObjectId | undefined;
     let branchName = 'Flagship';
-    const bId = asCleanString(body?.branchId, 64) || auth.branchId;
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64) || auth.branchId;
     if (bId && Types.ObjectId.isValid(bId)) {
       const br = await this.branchModel
         .findOne({ _id: new Types.ObjectId(bId), tenantId: tenantObj })
@@ -1629,7 +1721,11 @@ export class AttendanceController {
 
     return this.deviceModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         { $set: update },
         { returnDocument: 'after' }
       )
@@ -1643,7 +1739,11 @@ export class AttendanceController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid device id');
     const updated = await this.deviceModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         { $set: { lastSyncAt: new Date(), status: 'Online' } },
         { returnDocument: 'after' }
       )
@@ -1658,7 +1758,11 @@ export class AttendanceController {
   async deleteDevice(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid device id');
     await this.deviceModel
-      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .deleteOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     return { ok: true };
   }

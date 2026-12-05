@@ -2,12 +2,14 @@ import {
   BadRequestException,
   Body,
   Controller,
+  ForbiddenException,
   Get,
   Inject,
   Module,
   Patch,
   Post,
   Req,
+  ServiceUnavailableException,
   UnauthorizedException,
   UploadedFile,
   UseGuards,
@@ -15,6 +17,7 @@ import {
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
+import { ALL_BRANCH_ROLES, ALL_PERMISSIONS, RoleKey } from '@restro/shared';
 import { Model, Types } from 'mongoose';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -26,6 +29,7 @@ import {
   asCleanString,
   hashPassword,
   signAuthToken,
+  validatePasswordAgainstPolicy,
   verifyPassword,
 } from '../../common/security.ts';
 import { isGmailMailerConfigured, sendEmail } from '../../common/mailer.ts';
@@ -36,7 +40,16 @@ import {
   verifyEmailTemplate,
   welcomeAccountTemplate,
 } from '../../common/email-templates.ts';
-import { Branch, Department, Designation, Role, Tenant, User, Employee } from '../../database/schemas.ts';
+import {
+  Branch,
+  Department,
+  Designation,
+  Employee,
+  PlatformGlobalSettings,
+  Role,
+  Tenant,
+  User,
+} from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
 import { ImageCompressionPipe } from '../../common/sharp.pipe.ts';
 
@@ -70,11 +83,12 @@ function resolveAppBaseUrl(req?: HeaderRequest): string {
   const host = req?.get?.('host')?.trim();
   if (host && /^[a-zA-Z0-9.-]+(:\d+)?$/.test(host)) {
     const forwardedProto = req?.get?.('x-forwarded-proto')?.split(',')[0]?.trim();
-    const proto = forwardedProto === 'https' || forwardedProto === 'http'
-      ? forwardedProto
-      : req?.protocol === 'https'
-        ? 'https'
-        : 'http';
+    const proto =
+      forwardedProto === 'https' || forwardedProto === 'http'
+        ? forwardedProto
+        : req?.protocol === 'https'
+          ? 'https'
+          : 'http';
     return `${proto}://${host}`;
   }
 
@@ -91,118 +105,159 @@ export class AuthController {
     @Inject(getModelToken(Department.name)) private readonly deptModel: Model<Department>,
     @Inject(getModelToken(Designation.name)) private readonly desigModel: Model<Designation>,
     @Inject(getModelToken(Employee.name)) private readonly empModel: Model<Employee>,
+    @Inject(getModelToken(PlatformGlobalSettings.name))
+    private readonly globalSettingsModel: Model<PlatformGlobalSettings>,
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private async resolveRoleAndPermissions(user: {
+    tenantId?: Types.ObjectId | null;
+    roleKey: string;
+  }): Promise<{ roleName: string; permissions: string[] }> {
+    if (user.roleKey === RoleKey.SUPER_ADMIN) {
+      const role = await this.roleModel
+        .findOne({
+          key: RoleKey.SUPER_ADMIN,
+          $or: [{ tenantId: null }, { tenantId: { $exists: false } }],
+        })
+        .lean()
+        .exec();
+      return {
+        roleName: role?.name ?? 'Platform Super Admin',
+        permissions: [...ALL_PERMISSIONS],
+      };
+    }
+    const role = await this.roleModel
+      .findOne({ tenantId: user.tenantId, key: user.roleKey })
+      .lean()
+      .exec();
+    return {
+      roleName: role?.name ?? user.roleKey,
+      permissions: (role?.permissions ?? []).filter((p) => p !== 'platform:manage'),
+    };
+  }
+
   @Get('status')
   async getBootstrapStatus() {
-    const ownerTenant = await this.tenantModel.findOne({ slug: 'saffron-hearth' }).lean().exec();
+    const [settings, ownerTenant, superAdmin] = await Promise.all([
+      this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec(),
+      this.tenantModel.findOne({ slug: 'saffron-hearth' }).lean().exec(),
+      this.userModel.findOne({ roleKey: RoleKey.SUPER_ADMIN }).select('email').lean().exec(),
+    ]);
     const envPasscode = Boolean(process.env.ADMIN_PASSCODE?.trim());
-    const initialized = envPasscode || Boolean(ownerTenant?.isClaimed);
+    const initialized =
+      envPasscode || Boolean(settings?.isBootstrapped) || Boolean(ownerTenant?.isClaimed);
     return {
       initialized,
-      defaultEmail: 'owner@saffronhearth.com',
-      workspaceName: ownerTenant?.name ?? 'Saffron & Hearth Hospitality',
+      defaultEmail: superAdmin?.email ?? 'superadmin@restroos.com',
+      workspaceName: settings?.appName ?? 'RestroOS Platform',
+      maintenanceMode: Boolean(settings?.maintenanceMode),
+      maintenanceMessage: settings?.maintenanceMessage ?? '',
     };
   }
 
   @Post('claim-owner')
   async claimOwner(
     @Body() body: { name?: string; email?: string; password?: string; workspaceName?: string },
-    @Req() req: HeaderRequest,
+    @Req() req: HeaderRequest
   ) {
     const password = typeof body?.password === 'string' ? body.password : '';
-    if (password.length < 6) {
-      throw new BadRequestException('Choose a password with at least 6 characters.');
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).exec();
+    const policyError = validatePasswordAgainstPolicy(password, settings?.securityPolicy);
+    if (policyError) {
+      throw new BadRequestException(policyError);
     }
 
     const envPasscode = process.env.ADMIN_PASSCODE?.trim();
     const ownerTenant = await this.tenantModel.findOne({ slug: 'saffron-hearth' }).exec();
-    if (!ownerTenant) {
-      throw new BadRequestException('Workspace seed record missing.');
-    }
-    if (envPasscode || ownerTenant.isClaimed) {
-      throw new BadRequestException('Workspace owner is already initialized. Please sign in.');
+    if (envPasscode || settings?.isBootstrapped || ownerTenant?.isClaimed) {
+      throw new BadRequestException('Platform Super Admin is already initialized. Please sign in.');
     }
 
-    const email = asCleanString(body?.email, 120).toLowerCase() || 'owner@saffronhearth.com';
-    const name = asCleanString(body?.name, 80) || 'Elena Vance';
-    const workspaceName = asCleanString(body?.workspaceName, 100);
-    if (workspaceName) {
-      ownerTenant.name = workspaceName;
+    const superAdmin = await this.userModel.findOne({ roleKey: RoleKey.SUPER_ADMIN }).exec();
+    if (!superAdmin) {
+      throw new BadRequestException('Platform Super Admin seed record missing.');
     }
-    ownerTenant.isClaimed = true;
-    await ownerTenant.save();
 
-    const ownerUser = await this.userModel
-      .findOne({ tenantId: ownerTenant._id, isOwner: true })
+    if (settings) {
+      settings.isBootstrapped = true;
+      const appName = asCleanString(body?.workspaceName, 100);
+      if (appName) settings.appName = appName;
+      await settings.save();
+    }
+    if (ownerTenant) {
+      ownerTenant.isClaimed = true;
+      await ownerTenant.save();
+    }
+
+    const passwordHash = hashPassword(password);
+    // Sync initial bootstrap password to seeded tenant users if they still carry the unclaimed placeholder
+    await this.userModel
+      .updateMany(
+        { roleKey: { $ne: RoleKey.SUPER_ADMIN }, tenantId: { $exists: true } },
+        { $set: { passwordHash } }
+      )
       .exec();
-    if (!ownerUser) {
-      throw new BadRequestException('Owner account not found.');
-    }
-    ownerUser.name = name;
-    ownerUser.email = email;
-    ownerUser.passwordHash = hashPassword(password);
-    ownerUser.lastLoginAt = new Date();
+
+    // SUPER_ADMIN record can only update password & session metadata
+    superAdmin.passwordHash = passwordHash;
+    superAdmin.lastLoginAt = new Date();
     const refreshToken = crypto.randomBytes(32).toString('hex');
-    ownerUser.refreshToken = refreshToken;
-    const verificationToken = crypto.randomBytes(32).toString('hex');
-    ownerUser.isEmailVerified = false;
-    ownerUser.emailVerificationToken = verificationToken;
-    ownerUser.emailVerificationExpires = new Date(Date.now() + 24 * 3600 * 1000);
-    await ownerUser.save();
+    superAdmin.refreshToken = refreshToken;
+    await superAdmin.save();
 
-    const role = await this.roleModel
-      .findOne({ tenantId: ownerTenant._id, key: ownerUser.roleKey })
-      .lean()
-      .exec();
+    const { roleName, permissions } = await this.resolveRoleAndPermissions(superAdmin);
     const token = signAuthToken({
-      sub: String(ownerUser._id),
-      tenantId: String(ownerUser.tenantId),
-      roleKey: ownerUser.roleKey,
+      sub: String(superAdmin._id),
+      tenantId: '',
+      roleKey: RoleKey.SUPER_ADMIN,
     });
 
     const baseUrl = resolveAppBaseUrl(req);
-    const verifyLink = `${baseUrl}/verify-email?token=${verificationToken}&email=${encodeURIComponent(ownerUser.email)}`;
     const welcomeMail = welcomeAccountTemplate({
-      recipientName: ownerUser.name,
-      workspaceName: ownerTenant.name,
-      roleName: role?.name ?? ownerUser.roleKey,
-      email: ownerUser.email,
+      recipientName: superAdmin.name,
+      workspaceName: settings?.appName ?? 'RestroOS Platform',
+      roleName,
+      email: superAdmin.email,
       loginLink: `${baseUrl}/login`,
-      verifyLink,
+      verifyLink: `${baseUrl}/login`,
     });
     await sendEmail({
-      to: ownerUser.email,
+      to: superAdmin.email,
       ...welcomeMail,
     });
 
-    await this.governanceService.recordAudit({
-      tenantId: String(ownerTenant._id),
-      actorName: ownerUser.name,
-      actorRole: role?.name ?? ownerUser.roleKey,
-      action: 'BOOTSTRAP',
-      resource: 'WorkspaceOwner',
-      resourceId: String(ownerUser._id),
-      summary: `Initialized workspace owner account for ${ownerTenant.name}`,
-    });
+    if (ownerTenant) {
+      await this.governanceService.recordAudit({
+        tenantId: String(ownerTenant._id),
+        actorName: superAdmin.name,
+        actorRole: roleName,
+        action: 'BOOTSTRAP',
+        resource: 'PlatformSuperAdmin',
+        resourceId: String(superAdmin._id),
+        summary: 'Initialized Platform Super Admin password',
+      });
+    }
 
     return {
       token,
       refreshToken,
       user: {
-        id: String(ownerUser._id),
-        tenantId: String(ownerUser.tenantId),
-        branchId: ownerUser.branchId ? String(ownerUser.branchId) : undefined,
-        name: ownerUser.name,
-        email: ownerUser.email,
-        roleKey: ownerUser.roleKey,
-        roleName: role?.name ?? ownerUser.roleKey,
-        permissions: role?.permissions ?? [],
-        avatarUrl: ownerUser.avatarUrl,
-        phone: ownerUser.phone,
-        isTwoFactorEnabled: ownerUser.isTwoFactorEnabled,
-        isEmailVerified: Boolean(ownerUser.isEmailVerified),
+        id: String(superAdmin._id),
+        tenantId: '',
+        activeTenantId: ownerTenant ? String(ownerTenant._id) : '',
+        hasAllBranchAccess: true,
+        isOwner: false,
+        name: superAdmin.name,
+        email: superAdmin.email,
+        roleKey: superAdmin.roleKey,
+        roleName,
+        permissions,
+        avatarUrl: superAdmin.avatarUrl,
+        phone: superAdmin.phone,
+        isTwoFactorEnabled: superAdmin.isTwoFactorEnabled,
+        isEmailVerified: Boolean(superAdmin.isEmailVerified),
+        dashboardConfigs: superAdmin.dashboardConfigs ?? {},
       },
     };
   }
@@ -218,23 +273,46 @@ export class AuthController {
     const user = await this.userModel.findOne({ email }).exec();
     if (!user?.isActive) throw new UnauthorizedException('Invalid credentials.');
 
-    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
-    const tenant = await this.tenantModel.findById(user.tenantId).lean().exec();
-    if (!envPasscode && tenant && !tenant.isClaimed) {
-      throw new UnauthorizedException('Please initialize the workspace owner password first.');
+    const isSuperAdmin = user.roleKey === RoleKey.SUPER_ADMIN;
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    if (settings?.maintenanceMode && !isSuperAdmin) {
+      throw new ServiceUnavailableException(
+        settings.maintenanceMessage || 'Platform is undergoing scheduled maintenance.'
+      );
     }
 
-    const matchesEnvPasscode = Boolean(envPasscode && user.isOwner && password === envPasscode);
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    if (!envPasscode && settings && !settings.isBootstrapped) {
+      throw new UnauthorizedException('Please initialize the Platform Super Admin password first.');
+    }
+
+    const tenant = user.tenantId
+      ? await this.tenantModel.findById(user.tenantId).lean().exec()
+      : null;
+
+    if (!isSuperAdmin && tenant?.status === 'Suspended') {
+      throw new ForbiddenException(
+        'This organization workspace is suspended and frozen. Contact Platform Support.'
+      );
+    }
+
+    const matchesEnvPasscode = Boolean(
+      envPasscode && (isSuperAdmin || user.isOwner) && password === envPasscode
+    );
     const matchesHash = verifyPassword(password, user.passwordHash);
     if (!matchesEnvPasscode && !matchesHash) {
       throw new UnauthorizedException('Invalid email or password.');
     }
 
-    // If 2FA is enabled, generate code and send via Nodemailer
-    if (user.isTwoFactorEnabled && !matchesEnvPasscode) {
+    const requiresAdmin2fa =
+      Boolean(settings?.securityPolicy?.enforceTwoFactorForAdmins) &&
+      ALL_BRANCH_ROLES.includes(user.roleKey) &&
+      isGmailMailerConfigured();
+
+    if ((user.isTwoFactorEnabled || requiresAdmin2fa) && !matchesEnvPasscode) {
       const code = crypto.randomInt(100000, 1000000).toString();
       user.twoFactorCode = code;
-      user.twoFactorExpires = new Date(Date.now() + 10 * 60 * 1000); // 10 mins
+      user.twoFactorExpires = new Date(Date.now() + 10 * 60 * 1000);
       await user.save();
 
       const twoFaMail = twoFactorCodeTemplate({
@@ -259,21 +337,18 @@ export class AuthController {
     user.refreshToken = refreshToken;
     await user.save();
 
-    const role = await this.roleModel
-      .findOne({ tenantId: user.tenantId, key: user.roleKey })
-      .lean()
-      .exec();
+    const { roleName, permissions } = await this.resolveRoleAndPermissions(user);
     const token = signAuthToken({
       sub: String(user._id),
-      tenantId: String(user.tenantId),
+      tenantId: user.tenantId ? String(user.tenantId) : '',
       roleKey: user.roleKey,
     });
 
     await this.governanceService.recordLog({
-      tenantId: String(user.tenantId),
+      tenantId: user.tenantId ? String(user.tenantId) : undefined,
       level: 'INFO',
       module: 'Auth',
-      message: `User ${user.email} signed in (${role?.name ?? user.roleKey})`,
+      message: `User ${user.email} signed in (${roleName})`,
       route: '/api/auth/login',
     });
 
@@ -282,17 +357,20 @@ export class AuthController {
       refreshToken,
       user: {
         id: String(user._id),
-        tenantId: String(user.tenantId),
+        tenantId: user.tenantId ? String(user.tenantId) : '',
         branchId: user.branchId ? String(user.branchId) : undefined,
+        hasAllBranchAccess: ALL_BRANCH_ROLES.includes(user.roleKey),
+        isOwner: Boolean(user.isOwner),
         name: user.name,
         email: user.email,
         roleKey: user.roleKey,
-        roleName: role?.name ?? user.roleKey,
-        permissions: role?.permissions ?? [],
+        roleName,
+        permissions,
         avatarUrl: user.avatarUrl,
         phone: user.phone,
         isTwoFactorEnabled: user.isTwoFactorEnabled,
         isEmailVerified: Boolean(user.isEmailVerified),
+        dashboardConfigs: user.dashboardConfigs ?? {},
       },
     };
   }
@@ -310,7 +388,19 @@ export class AuthController {
       throw new UnauthorizedException('Invalid verification request.');
     }
 
-    if (!user.twoFactorCode || user.twoFactorCode !== code || !user.twoFactorExpires || user.twoFactorExpires < new Date()) {
+    if (user.roleKey !== RoleKey.SUPER_ADMIN && user.tenantId) {
+      const tenant = await this.tenantModel.findById(user.tenantId).lean().exec();
+      if (tenant?.status === 'Suspended') {
+        throw new ForbiddenException('This organization workspace is suspended and frozen.');
+      }
+    }
+
+    if (
+      !user.twoFactorCode ||
+      user.twoFactorCode !== code ||
+      !user.twoFactorExpires ||
+      user.twoFactorExpires < new Date()
+    ) {
       throw new BadRequestException('Invalid or expired verification code.');
     }
 
@@ -321,13 +411,10 @@ export class AuthController {
     user.refreshToken = refreshToken;
     await user.save();
 
-    const role = await this.roleModel
-      .findOne({ tenantId: user.tenantId, key: user.roleKey })
-      .lean()
-      .exec();
+    const { roleName, permissions } = await this.resolveRoleAndPermissions(user);
     const token = signAuthToken({
       sub: String(user._id),
-      tenantId: String(user.tenantId),
+      tenantId: user.tenantId ? String(user.tenantId) : '',
       roleKey: user.roleKey,
     });
 
@@ -336,17 +423,20 @@ export class AuthController {
       refreshToken,
       user: {
         id: String(user._id),
-        tenantId: String(user.tenantId),
+        tenantId: user.tenantId ? String(user.tenantId) : '',
         branchId: user.branchId ? String(user.branchId) : undefined,
+        hasAllBranchAccess: ALL_BRANCH_ROLES.includes(user.roleKey),
+        isOwner: Boolean(user.isOwner),
         name: user.name,
         email: user.email,
         roleKey: user.roleKey,
-        roleName: role?.name ?? user.roleKey,
-        permissions: role?.permissions ?? [],
+        roleName,
+        permissions,
         avatarUrl: user.avatarUrl,
         phone: user.phone,
         isTwoFactorEnabled: user.isTwoFactorEnabled,
         isEmailVerified: Boolean(user.isEmailVerified),
+        dashboardConfigs: user.dashboardConfigs ?? {},
       },
     };
   }
@@ -363,9 +453,16 @@ export class AuthController {
       throw new UnauthorizedException('Invalid or expired refresh token.');
     }
 
+    if (user.roleKey !== RoleKey.SUPER_ADMIN && user.tenantId) {
+      const tenant = await this.tenantModel.findById(user.tenantId).lean().exec();
+      if (tenant?.status === 'Suspended') {
+        throw new ForbiddenException('This organization workspace is suspended and frozen.');
+      }
+    }
+
     const newAccessToken = signAuthToken({
       sub: String(user._id),
-      tenantId: String(user.tenantId),
+      tenantId: user.tenantId ? String(user.tenantId) : '',
       roleKey: user.roleKey,
     });
     const newRefreshToken = crypto.randomBytes(32).toString('hex');
@@ -379,10 +476,7 @@ export class AuthController {
   }
 
   @Post('forgot-password')
-  async forgotPassword(
-    @Body() body: { email?: string },
-    @Req() req: HeaderRequest,
-  ) {
+  async forgotPassword(@Body() body: { email?: string }, @Req() req: HeaderRequest) {
     const email = asCleanString(body?.email, 120).toLowerCase();
     if (!email || !email.includes('@')) {
       throw new BadRequestException('Valid email address is required.');
@@ -392,7 +486,7 @@ export class AuthController {
     if (user) {
       const resetToken = crypto.randomBytes(32).toString('hex');
       user.resetPasswordToken = resetToken;
-      user.resetPasswordExpires = new Date(Date.now() + 3600 * 1000); // 1 hour
+      user.resetPasswordExpires = new Date(Date.now() + 3600 * 1000);
       await user.save();
 
       const baseUrl = resolveAppBaseUrl(req);
@@ -408,28 +502,35 @@ export class AuthController {
       });
     }
 
-    return { ok: true, message: 'If an account with that email exists, a password reset link has been sent.' };
+    return {
+      ok: true,
+      message: 'If an account with that email exists, a password reset link has been sent.',
+    };
   }
 
   @Post('reset-password')
   async resetPassword(
     @Body() body: { email?: string; token?: string; newPassword?: string },
-    @Req() req: HeaderRequest,
+    @Req() req: HeaderRequest
   ) {
     const email = asCleanString(body?.email, 120).toLowerCase();
     const token = asCleanString(body?.token, 128);
     const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
 
-    if (!email || !token || newPassword.length < 6) {
-      throw new BadRequestException('Email, reset token, and new password (min 6 chars) are required.');
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    const policyErr = validatePasswordAgainstPolicy(newPassword, settings?.securityPolicy);
+    if (!email || !token || policyErr) {
+      throw new BadRequestException(policyErr || 'Email and reset token are required.');
     }
 
-    const user = await this.userModel.findOne({
-      email,
-      resetPasswordToken: token,
-      resetPasswordExpires: { $gt: new Date() },
-      isActive: true,
-    }).exec();
+    const user = await this.userModel
+      .findOne({
+        email,
+        resetPasswordToken: token,
+        resetPasswordExpires: { $gt: new Date() },
+        isActive: true,
+      })
+      .exec();
 
     if (!user) {
       throw new BadRequestException('Invalid or expired password reset token.');
@@ -457,7 +558,7 @@ export class AuthController {
   @UseGuards(AuthGuard)
   async sendEmailVerification(
     @CurrentUser() auth: AuthenticatedContext,
-    @Req() req: HeaderRequest,
+    @Req() req: HeaderRequest
   ) {
     const user = await this.userModel.findById(auth.userId).exec();
     if (!user) throw new UnauthorizedException('Account not found.');
@@ -472,10 +573,12 @@ export class AuthController {
 
     const verificationToken = crypto.randomBytes(32).toString('hex');
     user.emailVerificationToken = verificationToken;
-    user.emailVerificationExpires = new Date(Date.now() + 24 * 3600 * 1000); // 24 hours
+    user.emailVerificationExpires = new Date(Date.now() + 24 * 3600 * 1000);
     await user.save();
 
-    const tenant = await this.tenantModel.findById(user.tenantId).lean().exec();
+    const tenant = auth.activeTenantId
+      ? await this.tenantModel.findById(auth.activeTenantId).lean().exec()
+      : null;
     const baseUrl = resolveAppBaseUrl(req);
     const verifyLink = `${baseUrl}/verify-email?token=${verificationToken}&email=${encodeURIComponent(user.email)}`;
     const verificationMail = verifyEmailTemplate({
@@ -514,12 +617,14 @@ export class AuthController {
       throw new BadRequestException('Email and verification token are required.');
     }
 
-    const user = await this.userModel.findOne({
-      email,
-      emailVerificationToken: token,
-      emailVerificationExpires: { $gt: new Date() },
-      isActive: true,
-    }).exec();
+    const user = await this.userModel
+      .findOne({
+        email,
+        emailVerificationToken: token,
+        emailVerificationExpires: { $gt: new Date() },
+        isActive: true,
+      })
+      .exec();
 
     if (!user) {
       throw new BadRequestException('Invalid or expired email verification token.');
@@ -530,15 +635,17 @@ export class AuthController {
     user.emailVerificationExpires = undefined;
     await user.save();
 
-    await this.governanceService.recordAudit({
-      tenantId: String(user.tenantId),
-      actorName: user.name,
-      actorRole: user.roleKey,
-      action: 'VERIFY',
-      resource: 'UserEmail',
-      resourceId: String(user._id),
-      summary: `Verified email address for ${user.email}`,
-    });
+    if (user.tenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: String(user.tenantId),
+        actorName: user.name,
+        actorRole: user.roleKey,
+        action: 'VERIFY',
+        resource: 'UserEmail',
+        resourceId: String(user._id),
+        summary: `Verified email address for ${user.email}`,
+      });
+    }
 
     return {
       ok: true,
@@ -566,32 +673,35 @@ export class AuthController {
   @Post('switch-branch')
   @UseGuards(AuthGuard)
   async switchBranch(@CurrentUser() auth: AuthenticatedContext, @Body() body: { branchId?: string }) {
+    if (!auth.hasAllBranchAccess) {
+      throw new ForbiddenException(
+        'Your role is scoped to its assigned branch and cannot switch branches.'
+      );
+    }
+
     const branchId = asCleanString(body?.branchId, 64);
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-
     const user = await this.userModel.findById(auth.userId).exec();
     if (!user) throw new UnauthorizedException('Account not found.');
 
     let targetBranchId: Types.ObjectId | undefined;
     if (branchId && Types.ObjectId.isValid(branchId)) {
-      const branch = await this.branchModel.findOne({ _id: new Types.ObjectId(branchId), tenantId: tenantObj }).lean().exec();
+      const branch = await this.branchModel
+        .findOne({ _id: new Types.ObjectId(branchId), tenantId: tenantObj })
+        .lean()
+        .exec();
       if (!branch) throw new BadRequestException('Branch not found.');
-
-      // Check role permissions: Platform admin, owner, manager can switch anywhere.
-      // Other roles can only switch if assigned or permitted.
-      const canSwitchAny = auth.permissions.includes('platform:manage') || auth.permissions.includes('branches:manage') || user.isOwner || auth.roleKey === 'SUPER_ADMIN' || auth.roleKey === 'GENERAL_MANAGER';
-      if (!canSwitchAny && user.branchId && String(user.branchId) !== String(branch._id)) {
-        throw new BadRequestException('You do not have permission to switch to this branch.');
-      }
       targetBranchId = branch._id as Types.ObjectId;
     }
 
-    user.branchId = targetBranchId;
-    await user.save();
+    if (!auth.isSuperAdmin) {
+      user.branchId = targetBranchId;
+      await user.save();
+    }
 
     const newToken = signAuthToken({
       sub: String(user._id),
-      tenantId: String(user.tenantId),
+      tenantId: user.tenantId ? String(user.tenantId) : '',
       roleKey: user.roleKey,
     });
 
@@ -606,28 +716,37 @@ export class AuthController {
   @UseGuards(AuthGuard)
   async getProfile(@CurrentUser() auth: AuthenticatedContext) {
     const user = await this.userModel.findById(auth.userId).lean().exec();
-    const [tenant, branches, departments, designations] = await Promise.all([
-      this.tenantModel.findById(auth.activeTenantId).lean().exec(),
-      this.branchModel
-        .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-        .sort({ isFlagship: -1, name: 1 })
-        .lean()
-        .exec(),
-      this.deptModel
-        .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-        .lean()
-        .exec(),
-      this.desigModel
-        .find({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-        .lean()
-        .exec(),
+    const tenantObj = auth.activeTenantId ? new Types.ObjectId(auth.activeTenantId) : null;
+    const [tenant, allBranches, departments, designations, globalSettings] = await Promise.all([
+      tenantObj ? this.tenantModel.findById(tenantObj).lean().exec() : Promise.resolve(null),
+      tenantObj
+        ? this.branchModel
+            .find({ tenantId: tenantObj })
+            .sort({ isFlagship: -1, name: 1 })
+            .lean()
+            .exec()
+        : Promise.resolve([]),
+      tenantObj
+        ? this.deptModel.find({ tenantId: tenantObj }).lean().exec()
+        : Promise.resolve([]),
+      tenantObj
+        ? this.desigModel.find({ tenantId: tenantObj }).lean().exec()
+        : Promise.resolve([]),
+      this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec(),
     ]);
+
+    const visibleBranches = auth.hasAllBranchAccess
+      ? allBranches
+      : allBranches.filter((b) => String(b._id) === auth.branchId);
+
     return {
       user: {
         id: auth.userId,
         tenantId: auth.tenantId,
         activeTenantId: auth.activeTenantId,
-        branchId: user?.branchId ? String(user.branchId) : auth.branchId,
+        branchId: auth.branchId,
+        hasAllBranchAccess: auth.hasAllBranchAccess,
+        isOwner: auth.isOwner,
         name: user?.name ?? auth.name,
         email: user?.email ?? auth.email,
         roleKey: auth.roleKey,
@@ -637,11 +756,20 @@ export class AuthController {
         phone: user?.phone ?? '',
         isTwoFactorEnabled: user?.isTwoFactorEnabled ?? false,
         isEmailVerified: user?.isEmailVerified ?? false,
+        dashboardConfigs: user?.dashboardConfigs ?? {},
       },
       tenant,
-      branches,
+      branches: visibleBranches,
       departmentsCount: departments.length,
       designationsCount: designations.length,
+      platformSettings: globalSettings
+        ? {
+            appName: globalSettings.appName,
+            supportEmail: globalSettings.supportEmail,
+            maintenanceMode: globalSettings.maintenanceMode,
+            securityPolicy: globalSettings.securityPolicy,
+          }
+        : null,
     };
   }
 
@@ -661,19 +789,36 @@ export class AuthController {
     const user = await this.userModel.findById(auth.userId).exec();
     if (!user) throw new UnauthorizedException('Account not found.');
 
-    const name = asCleanString(body?.name, 80);
-    const phone = asCleanString(body?.phone, 40);
-    const avatarUrl = asCleanString(body?.avatarUrl, 300);
+    if (auth.isSuperAdmin) {
+      if (
+        (body.name !== undefined && body.name !== user.name) ||
+        (body.phone !== undefined && body.phone !== user.phone) ||
+        (body.avatarUrl !== undefined && body.avatarUrl !== user.avatarUrl)
+      ) {
+        throw new ForbiddenException(
+          'Platform Super Admin account details are locked; only password reset is allowed.'
+        );
+      }
+      if (!body.newPassword) {
+        throw new BadRequestException('Provide currentPassword and newPassword to reset password.');
+      }
+    } else {
+      const name = asCleanString(body?.name, 80);
+      const phone = asCleanString(body?.phone, 40);
+      const avatarUrl = asCleanString(body?.avatarUrl, 300);
 
-    if (name) user.name = name;
-    if (body.phone !== undefined) user.phone = phone;
-    if (avatarUrl && (avatarUrl.startsWith('/') || avatarUrl.startsWith('https://'))) {
-      user.avatarUrl = avatarUrl;
+      if (name) user.name = name;
+      if (body.phone !== undefined) user.phone = phone;
+      if (avatarUrl && (avatarUrl.startsWith('/') || avatarUrl.startsWith('https://'))) {
+        user.avatarUrl = avatarUrl;
+      }
     }
 
     if (body.newPassword) {
-      if (body.newPassword.length < 6) {
-        throw new BadRequestException('New password must be at least 6 characters.');
+      const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+      const policyErr = validatePasswordAgainstPolicy(body.newPassword, settings?.securityPolicy);
+      if (policyErr) {
+        throw new BadRequestException(policyErr);
       }
       if (!body.currentPassword || !verifyPassword(body.currentPassword, user.passwordHash)) {
         throw new BadRequestException('Current password verification failed.');
@@ -682,15 +827,17 @@ export class AuthController {
     }
 
     await user.save();
-    await this.governanceService.recordAudit({
-      tenantId: auth.activeTenantId,
-      actorName: user.name,
-      actorRole: auth.roleName,
-      action: 'UPDATE',
-      resource: 'UserProfile',
-      resourceId: String(user._id),
-      summary: 'Updated profile details',
-    });
+    if (auth.activeTenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: auth.activeTenantId,
+        actorName: user.name,
+        actorRole: auth.roleName,
+        action: 'UPDATE',
+        resource: 'UserProfile',
+        resourceId: String(user._id),
+        summary: auth.isSuperAdmin ? 'Reset Platform Super Admin password' : 'Updated profile details',
+      });
+    }
 
     return {
       id: String(user._id),
@@ -708,6 +855,11 @@ export class AuthController {
     @CurrentUser() auth: AuthenticatedContext,
     @UploadedFile(ImageCompressionPipe) savedFilename: string
   ) {
+    if (auth.isSuperAdmin) {
+      throw new ForbiddenException(
+        'Platform Super Admin account details cannot be modified; only password reset is allowed.'
+      );
+    }
     if (!savedFilename) {
       throw new BadRequestException('Please choose a valid image file (PNG, JPG, or JPEG).');
     }

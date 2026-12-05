@@ -17,8 +17,12 @@ import {
 import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import {
   ALL_PERMISSIONS,
+  DEFAULT_TENANT_FEATURES,
+  PRIVILEGED_ADMIN_PERMISSIONS,
+  ROLE_DEFAULT_PERMISSIONS,
   RoleKey,
   SUBSCRIPTION_PLANS,
+  TENANT_FEATURE_DEFINITIONS,
   TENANT_THEME_PRESETS,
   type TenantThemeConfig,
   resolveCurrencySymbol,
@@ -35,16 +39,21 @@ import {
   asPositiveNumber,
   buildPaginationMeta,
   escapeRegExp,
+  hashPassword,
   isSafePublicWebhookUrl,
   parsePaginationAndSort,
+  validatePasswordAgainstPolicy,
 } from '../../common/security.ts';
 import {
   Branch,
   IntegrationConfig,
+  PlatformBroadcast,
+  PlatformGlobalSettings,
   PosOrder,
   Role,
   SubscriptionRecord,
   Tenant,
+  TenantSupportTicket,
   User,
 } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
@@ -63,6 +72,12 @@ export class PlatformController {
     @Inject(getModelToken(User.name)) private readonly userModel: Model<User>,
     @Inject(getModelToken(PosOrder.name)) private readonly orderModel: Model<PosOrder>,
     @Inject(getModelToken(Role.name)) private readonly roleModel: Model<Role>,
+    @Inject(getModelToken(TenantSupportTicket.name))
+    private readonly supportTicketModel: Model<TenantSupportTicket>,
+    @Inject(getModelToken(PlatformBroadcast.name))
+    private readonly broadcastModel: Model<PlatformBroadcast>,
+    @Inject(getModelToken(PlatformGlobalSettings.name))
+    private readonly globalSettingsModel: Model<PlatformGlobalSettings>,
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
@@ -76,15 +91,19 @@ export class PlatformController {
       ? {}
       : { tenantId: new Types.ObjectId(auth.activeTenantId) };
 
-    const [tenants, branches, users, subscriptions] = await Promise.all([
-      this.tenantModel.find(tenantScopeFilter).lean().exec(),
-      this.branchModel.find(childScopeFilter).lean().exec(),
-      this.userModel.find(childScopeFilter).select('tenantId isActive').lean().exec(),
-      this.subModel.find(childScopeFilter).lean().exec(),
-    ]);
+    const [tenants, branches, users, subscriptions, tickets, broadcasts, settings] =
+      await Promise.all([
+        this.tenantModel.find(tenantScopeFilter).lean().exec(),
+        this.branchModel.find(childScopeFilter).lean().exec(),
+        this.userModel.find(childScopeFilter).select('tenantId isActive roleKey').lean().exec(),
+        this.subModel.find(childScopeFilter).lean().exec(),
+        this.supportTicketModel.find(childScopeFilter).select('status priority').lean().exec(),
+        this.broadcastModel.find({ isActive: true }).select('_id').lean().exec(),
+        this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec(),
+      ]);
 
     const mrr = subscriptions
-      .filter(s => s.status === 'Active' || s.status === 'Trial')
+      .filter((s) => s.status === 'Active' || s.status === 'Trial')
       .reduce((sum, s) => sum + (s.monthlyPrice || 0), 0);
 
     const planDistributionMap = new Map<string, number>();
@@ -101,15 +120,22 @@ export class PlatformController {
       isPlatformAdmin,
       summary: {
         totalTenants: tenants.length,
-        activeTenants: tenants.filter(t => t.status === 'Active').length,
-        trialTenants: tenants.filter(t => t.status === 'Trial').length,
-        suspendedTenants: tenants.filter(t => t.status === 'Suspended').length,
+        activeTenants: tenants.filter((t) => t.status === 'Active').length,
+        trialTenants: tenants.filter((t) => t.status === 'Trial').length,
+        suspendedTenants: tenants.filter((t) => t.status === 'Suspended').length,
         totalBranches: branches.length,
-        openBranches: branches.filter(b => b.status === 'Open').length,
+        openBranches: branches.filter((b) => b.status === 'Open').length,
         totalUsers: users.length,
-        activeUsers: users.filter(u => u.isActive).length,
-        activeSubscriptions: subscriptions.filter(s => s.status === 'Active').length,
-        pastDueSubscriptions: subscriptions.filter(s => s.status === 'Past Due').length,
+        activeUsers: users.filter((u) => u.isActive).length,
+        activeSubscriptions: subscriptions.filter((s) => s.status === 'Active').length,
+        pastDueSubscriptions: subscriptions.filter((s) => s.status === 'Past Due').length,
+        openSupportTickets: tickets.filter((t) => t.status !== 'Resolved' && t.status !== 'Closed')
+          .length,
+        urgentSupportTickets: tickets.filter(
+          (t) => t.priority === 'Urgent' && t.status !== 'Resolved' && t.status !== 'Closed'
+        ).length,
+        activeBroadcasts: broadcasts.length,
+        maintenanceMode: Boolean(settings?.maintenanceMode),
         mrr: Number(mrr.toFixed(2)),
         arr: Number((mrr * 12).toFixed(2)),
       },
@@ -122,6 +148,7 @@ export class PlatformController {
         count,
       })),
       plans: SUBSCRIPTION_PLANS,
+      featureDefinitions: TENANT_FEATURE_DEFINITIONS,
     };
   }
 
@@ -138,7 +165,7 @@ export class PlatformController {
     );
     const filter: Record<string, unknown> = auth.permissions.includes('platform:manage')
       ? {}
-      : { _id: new Types.ObjectId(auth.tenantId) };
+      : { _id: new Types.ObjectId(auth.activeTenantId) };
 
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
@@ -159,7 +186,7 @@ export class PlatformController {
       this.tenantModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.tenantModel.countDocuments(filter).exec(),
       this.branchModel.find().select('tenantId').lean().exec(),
-      this.userModel.find().select('tenantId').lean().exec(),
+      this.userModel.find().select('tenantId roleKey email name').lean().exec(),
       this.subModel.find().lean().exec(),
     ]);
 
@@ -169,19 +196,30 @@ export class PlatformController {
       branchCountByTenant.set(k, (branchCountByTenant.get(k) ?? 0) + 1);
     }
     const userCountByTenant = new Map<string, number>();
+    const ownerByTenant = new Map<string, { name: string; email: string }>();
+    const adminByTenant = new Map<string, { name: string; email: string }>();
     for (const u of users) {
+      if (!u.tenantId) continue;
       const k = String(u.tenantId);
       userCountByTenant.set(k, (userCountByTenant.get(k) ?? 0) + 1);
+      if (u.roleKey === RoleKey.TENANT_OWNER) {
+        ownerByTenant.set(k, { name: u.name, email: u.email });
+      } else if (u.roleKey === RoleKey.TENANT_ADMIN) {
+        adminByTenant.set(k, { name: u.name, email: u.email });
+      }
     }
-    const subByTenant = new Map(subs.map(s => [String(s.tenantId), s]));
+    const subByTenant = new Map(subs.map((s) => [String(s.tenantId), s]));
 
-    const enriched = items.map(t => {
+    const enriched = items.map((t) => {
       const tid = String(t._id);
       const sub = subByTenant.get(tid);
       return {
         ...t,
+        featureMatrix: t.featureMatrix ?? { ...DEFAULT_TENANT_FEATURES },
         branchCount: branchCountByTenant.get(tid) ?? 0,
         userCount: userCountByTenant.get(tid) ?? 0,
+        ownerContact: ownerByTenant.get(tid) ?? null,
+        adminContact: adminByTenant.get(tid) ?? null,
         subscriptionStatus: sub?.status ?? 'Active',
         maxBranches: sub?.maxBranches ?? 5,
         maxUsers: sub?.maxUsers ?? 60,
@@ -208,22 +246,78 @@ export class PlatformController {
       billingCycle?: 'Monthly' | 'Annual';
       billingEmail?: string;
       status?: string;
+      ownerName?: string;
+      ownerEmail?: string;
+      ownerPassword?: string;
+      adminName?: string;
+      adminEmail?: string;
+      adminPassword?: string;
+      featureMatrix?: Record<string, boolean>;
     }
   ) {
     const name = asCleanString(body?.name, 100);
     if (!name) throw new BadRequestException('Tenant name is required.');
+
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
     const slug = `${name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, '-')
       .replace(/^-|-$/g, '')}-${Date.now().toString().slice(-4)}`;
-    const currencyCode = (asCleanString(body?.currency, 10) || 'NPR').toUpperCase();
+
+    const ownerName = asCleanString(body?.ownerName, 80) || `${name} Owner`;
+    const ownerEmail =
+      asCleanString(body?.ownerEmail, 120).toLowerCase() || `owner@${slug}.restroos.com`;
+    const adminName = asCleanString(body?.adminName, 80) || `${name} Admin`;
+    const adminEmail =
+      asCleanString(body?.adminEmail, 120).toLowerCase() || `admin@${slug}.restroos.com`;
+
+    if (ownerEmail === adminEmail) {
+      throw new BadRequestException(
+        'Tenant Owner and Tenant Admin must have distinct email addresses.'
+      );
+    }
+
+    const ownerPassword =
+      typeof body?.ownerPassword === 'string' && body.ownerPassword.trim()
+        ? body.ownerPassword
+        : 'RestroOwner#2026';
+    const adminPassword =
+      typeof body?.adminPassword === 'string' && body.adminPassword.trim()
+        ? body.adminPassword
+        : 'RestroAdmin#2026';
+
+    const ownerPwErr = validatePasswordAgainstPolicy(ownerPassword, settings?.securityPolicy);
+    if (ownerPwErr) {
+      throw new BadRequestException(`Tenant Owner password invalid: ${ownerPwErr}`);
+    }
+    const adminPwErr = validatePasswordAgainstPolicy(adminPassword, settings?.securityPolicy);
+    if (adminPwErr) {
+      throw new BadRequestException(`Tenant Admin password invalid: ${adminPwErr}`);
+    }
+
+    const existingUsers = await this.userModel
+      .find({ email: { $in: [ownerEmail, adminEmail] } })
+      .select('email')
+      .lean()
+      .exec();
+    if (existingUsers.length > 0) {
+      throw new BadRequestException(
+        `Email already in use: ${existingUsers.map((u) => u.email).join(', ')}`
+      );
+    }
+
+    const currencyCode = (
+      asCleanString(body?.currency, 10) ||
+      settings?.defaultCurrency ||
+      'NPR'
+    ).toUpperCase();
     const currencySymbol = resolveCurrencySymbol(
       currencyCode,
       asCleanString(body?.currencySymbol, 10)
     );
     const planPreset =
       SUBSCRIPTION_PLANS.find(
-        p => p.name === body?.subscriptionPlan || p.id === body?.subscriptionPlan
+        (p) => p.name === body?.subscriptionPlan || p.id === body?.subscriptionPlan
       ) ?? SUBSCRIPTION_PLANS[1]!;
 
     const tenantStatus = body?.status === 'Trial' ? 'Trial' : 'Active';
@@ -233,21 +327,34 @@ export class PlatformController {
     if (billingCycle === 'Annual') nextRenewal.setFullYear(nextRenewal.getFullYear() + 1);
     else nextRenewal.setMonth(nextRenewal.getMonth() + 1);
 
+    const baseFeatures = {
+      ...DEFAULT_TENANT_FEATURES,
+      ...(settings?.defaultFeatureMatrix ?? {}),
+    };
+    if (body?.featureMatrix && typeof body.featureMatrix === 'object') {
+      for (const def of TENANT_FEATURE_DEFINITIONS) {
+        if (def.key in body.featureMatrix) {
+          baseFeatures[def.key] = Boolean(body.featureMatrix[def.key]);
+        }
+      }
+    }
+
     const tenant = await this.tenantModel.create({
       name,
       slug,
       venueType: asCleanString(body?.venueType, 60) || 'Restaurant',
       currency: currencyCode,
       currencySymbol,
-      timezone: asCleanString(body?.timezone, 60) || 'Asia/Kathmandu',
-      taxRate: asPositiveNumber(body?.taxRate, 13),
-      vatRate: asPositiveNumber(body?.taxRate, 13),
+      timezone: asCleanString(body?.timezone, 60) || settings?.defaultTimezone || 'Asia/Kathmandu',
+      taxRate: asPositiveNumber(body?.taxRate, settings?.defaultTaxRate ?? 13),
+      vatRate: asPositiveNumber(body?.taxRate, settings?.defaultTaxRate ?? 13),
       status: tenantStatus,
       subscriptionPlan: planPreset.name,
       isClaimed: true,
+      featureMatrix: baseFeatures,
     });
 
-    await this.branchModel.create({
+    const flagshipBranch = await this.branchModel.create({
       tenantId: tenant._id,
       name: `${name} — Main Flagship`,
       code: `${slug.slice(0, 4).toUpperCase()}-01`,
@@ -257,14 +364,89 @@ export class PlatformController {
       status: 'Open',
     });
 
-    await this.roleModel.create({
-      tenantId: tenant._id,
-      key: RoleKey.TENANT_OWNER,
-      name: 'Hospitality Owner',
-      description: 'Full tenant operations control',
-      permissions: ALL_PERMISSIONS.filter(p => p !== 'platform:manage'),
-      isSystem: true,
-    });
+    await this.roleModel.create([
+      {
+        tenantId: tenant._id,
+        key: RoleKey.TENANT_OWNER,
+        name: 'Hospitality Owner',
+        description: 'Complete tenant operations, finance, theme, payroll, and all-branch control.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.TENANT_OWNER]],
+        isSystem: true,
+      },
+      {
+        tenantId: tenant._id,
+        key: RoleKey.TENANT_ADMIN,
+        name: 'Tenant Administrator',
+        description: 'Manages tenant settings, branches, users, roles, and operational settings.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.TENANT_ADMIN]],
+        isSystem: true,
+      },
+      {
+        tenantId: tenant._id,
+        key: RoleKey.GENERAL_MANAGER,
+        name: 'General Manager',
+        description: 'Branch operations, staff scheduling, inventory, reservations, and reconciliation.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.GENERAL_MANAGER]],
+        isSystem: true,
+      },
+      {
+        tenantId: tenant._id,
+        key: RoleKey.CHEF_KITCHEN,
+        name: 'Executive Chef / KDS Lead',
+        description: 'Kitchen display queue, production batches, catering, procurement, and inventory.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.CHEF_KITCHEN]],
+        isSystem: true,
+      },
+      {
+        tenantId: tenant._id,
+        key: RoleKey.CASHIER_POS,
+        name: 'Cashier & POS Specialist',
+        description: 'Front-of-house POS terminal, retail, tables, payments, and customer loyalty.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.CASHIER_POS]],
+        isSystem: true,
+      },
+      {
+        tenantId: tenant._id,
+        key: RoleKey.HR_PAYROLL,
+        name: 'HR & Payroll Director',
+        description: 'Employees, departments, leave approvals, finance, and payroll runs.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.HR_PAYROLL]],
+        isSystem: true,
+      },
+      {
+        tenantId: tenant._id,
+        key: RoleKey.DELIVERY_LEAD,
+        name: 'Online & Delivery Dispatcher',
+        description: 'Online aggregator orders, rider dispatch, and delivery tracking.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.DELIVERY_LEAD]],
+        isSystem: true,
+      },
+    ]);
+
+    const [ownerUser, adminUser] = await this.userModel.create([
+      {
+        tenantId: tenant._id,
+        branchId: flagshipBranch._id,
+        name: ownerName,
+        email: ownerEmail,
+        passwordHash: hashPassword(ownerPassword),
+        roleKey: RoleKey.TENANT_OWNER,
+        isActive: true,
+        isOwner: true,
+        isEmailVerified: true,
+      },
+      {
+        tenantId: tenant._id,
+        branchId: flagshipBranch._id,
+        name: adminName,
+        email: adminEmail,
+        passwordHash: hashPassword(adminPassword),
+        roleKey: RoleKey.TENANT_ADMIN,
+        isActive: true,
+        isOwner: false,
+        isEmailVerified: true,
+      },
+    ]);
 
     await this.subModel.create({
       tenantId: tenant._id,
@@ -275,7 +457,7 @@ export class PlatformController {
       maxUsers: planPreset.maxUsers,
       status: tenantStatus === 'Trial' ? 'Trial' : 'Active',
       renewalDate: nextRenewal.toISOString().slice(0, 10),
-      billingEmail: asCleanString(body?.billingEmail, 120),
+      billingEmail: asCleanString(body?.billingEmail, 120) || ownerEmail,
       autoRenew: true,
       features: planPreset.features,
     });
@@ -287,10 +469,14 @@ export class PlatformController {
       action: 'CREATE',
       resource: 'Tenant',
       resourceId: String(tenant._id),
-      summary: `Provisioned new hospitality tenant ${tenant.name} on ${planPreset.name}`,
+      summary: `Provisioned tenant ${tenant.name} with Owner (${ownerUser.email}) & Admin (${adminUser.email})`,
     });
 
-    return tenant;
+    return {
+      ...tenant.toObject(),
+      ownerUser: { id: String(ownerUser._id), name: ownerUser.name, email: ownerUser.email, roleKey: ownerUser.roleKey },
+      adminUser: { id: String(adminUser._id), name: adminUser.name, email: adminUser.email, roleKey: adminUser.roleKey },
+    };
   }
 
   @Patch('tenants/:id')
@@ -319,6 +505,12 @@ export class PlatformController {
     const existing = await this.tenantModel.findById(id).lean().exec();
     if (!existing) throw new NotFoundException('Tenant not found.');
 
+    if (existing.status === 'Suspended' && !body.status) {
+      throw new ForbiddenException(
+        'Suspended tenant data is frozen. Reactivate the tenant before making modifications.'
+      );
+    }
+
     const update: Record<string, unknown> = {};
     if (body.name !== undefined) {
       const cleanName = asCleanString(body.name, 100);
@@ -345,13 +537,10 @@ export class PlatformController {
     if (body.status !== undefined) {
       if (!isPlatformAdmin) {
         throw new ForbiddenException(
-          'Only a Platform Super Admin can change tenant lifecycle status.'
+          'Only Platform Super Admin can suspend or reactivate a tenant.'
         );
       }
       if (['Active', 'Trial', 'Suspended'].includes(body.status)) {
-        if (existing.slug === 'saffron-hearth' && body.status === 'Suspended') {
-          throw new BadRequestException('Primary platform flagship tenant cannot be suspended.');
-        }
         update.status = body.status;
       }
     }
@@ -377,18 +566,53 @@ export class PlatformController {
     return updated;
   }
 
+  @Patch('tenants/:id/features')
+  @RequirePermissions('platform:manage')
+  async updateTenantFeatures(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { featureMatrix?: Record<string, boolean> }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid tenant id');
+    const tenant = await this.tenantModel.findById(id).exec();
+    if (!tenant) throw new NotFoundException('Tenant not found.');
+
+    const nextMatrix: Record<string, boolean> = {
+      ...DEFAULT_TENANT_FEATURES,
+      ...(tenant.featureMatrix ?? {}),
+    };
+    if (body?.featureMatrix && typeof body.featureMatrix === 'object') {
+      for (const def of TENANT_FEATURE_DEFINITIONS) {
+        if (def.key in body.featureMatrix) {
+          nextMatrix[def.key] = Boolean(body.featureMatrix[def.key]);
+        }
+      }
+    }
+    tenant.featureMatrix = nextMatrix;
+    await tenant.save();
+
+    await this.governanceService.recordAudit({
+      tenantId: id,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'TenantFeatureMatrix',
+      resourceId: id,
+      summary: `Updated module feature matrix for ${tenant.name}`,
+    });
+    return tenant.toObject();
+  }
+
   @Delete('tenants/:id')
   @RequirePermissions('platform:manage')
   async deleteTenant(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid tenant id');
-    if (id === auth.activeTenantId || id === auth.tenantId) {
-      throw new BadRequestException('Cannot delete your currently active workspace.');
+    const totalTenants = await this.tenantModel.countDocuments().exec();
+    if (totalTenants <= 1) {
+      throw new BadRequestException('Cannot delete the only remaining tenant on the platform.');
     }
     const tenant = await this.tenantModel.findById(id).lean().exec();
     if (!tenant) throw new NotFoundException('Tenant not found.');
-    if (tenant.slug === 'saffron-hearth') {
-      throw new BadRequestException('Primary platform flagship tenant cannot be deleted.');
-    }
 
     const tenantObj = new Types.ObjectId(id);
     await Promise.all([
@@ -396,18 +620,22 @@ export class PlatformController {
       this.branchModel.deleteMany({ tenantId: tenantObj }).exec(),
       this.subModel.deleteMany({ tenantId: tenantObj }).exec(),
       this.roleModel.deleteMany({ tenantId: tenantObj }).exec(),
-      this.userModel.deleteMany({ tenantId: tenantObj }).exec(),
+      this.userModel.deleteMany({ tenantId: tenantObj, roleKey: { $ne: RoleKey.SUPER_ADMIN } }).exec(),
+      this.supportTicketModel.deleteMany({ tenantId: tenantObj }).exec(),
     ]);
 
-    await this.governanceService.recordAudit({
-      tenantId: auth.activeTenantId,
-      actorName: auth.name,
-      actorRole: auth.roleName,
-      action: 'DELETE',
-      resource: 'Tenant',
-      resourceId: id,
-      summary: `Deprovisioned tenant ${tenant.name} (${tenant.slug})`,
-    });
+    const fallbackTenant = await this.tenantModel.findOne().select('_id').lean().exec();
+    if (fallbackTenant) {
+      await this.governanceService.recordAudit({
+        tenantId: String(fallbackTenant._id),
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'DELETE',
+        resource: 'Tenant',
+        resourceId: id,
+        summary: `Deprovisioned tenant ${tenant.name} (${tenant.slug})`,
+      });
+    }
     return { ok: true };
   }
 
@@ -512,7 +740,7 @@ export class PlatformController {
       action: 'UPDATE',
       resource: 'IrdTaxConfig',
       resourceId: auth.activeTenantId,
-      summary: `Updated IRD PAN/VAT & Currency config (PAN: ${updated?.panNumber ?? ''}, VAT: ${updated?.vatRate ?? 13}%, Currency: ${updated?.currency ?? 'NPR'} ${updated?.currencySymbol ?? 'Rs.'})`,
+      summary: `Updated IRD PAN/VAT & Currency config (PAN: ${updated?.panNumber ?? ''}, VAT: ${updated?.vatRate ?? 13}%)`,
     });
 
     return updated;
@@ -569,6 +797,9 @@ export class PlatformController {
       'desc'
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    if (!auth.hasAllBranchAccess && auth.enforcedBranchId) {
+      filter._id = new Types.ObjectId(auth.enforcedBranchId);
+    }
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -761,7 +992,7 @@ export class PlatformController {
         this.userModel.countDocuments({ tenantId: new Types.ObjectId(auth.activeTenantId) }).exec(),
       ]);
 
-    const tenantMap = new Map(tenants.map(t => [String(t._id), t]));
+    const tenantMap = new Map(tenants.map((t) => [String(t._id), t]));
     const branchCountMap = new Map<string, number>();
     for (const b of branches) {
       const k = String(b.tenantId);
@@ -769,11 +1000,12 @@ export class PlatformController {
     }
     const userCountMap = new Map<string, number>();
     for (const u of users) {
+      if (!u.tenantId) continue;
       const k = String(u.tenantId);
       userCountMap.set(k, (userCountMap.get(k) ?? 0) + 1);
     }
 
-    let enriched = allSubs.map(s => {
+    let enriched = allSubs.map((s) => {
       const tid = String(s.tenantId);
       const t = tenantMap.get(tid);
       return {
@@ -789,7 +1021,7 @@ export class PlatformController {
     if (search) {
       const q = search.toLowerCase();
       enriched = enriched.filter(
-        s =>
+        (s) =>
           s.planName.toLowerCase().includes(q) ||
           s.tenantName.toLowerCase().includes(q) ||
           s.status.toLowerCase().includes(q) ||
@@ -864,7 +1096,7 @@ export class PlatformController {
     }
 
     const preset =
-      SUBSCRIPTION_PLANS.find(p => p.name === body?.planName) ?? SUBSCRIPTION_PLANS[1]!;
+      SUBSCRIPTION_PLANS.find((p) => p.name === body?.planName) ?? SUBSCRIPTION_PLANS[1]!;
     const billingCycle: 'Monthly' | 'Annual' =
       body?.billingCycle === 'Annual' ? 'Annual' : 'Monthly';
     const nextRenewal = new Date();
@@ -953,7 +1185,7 @@ export class PlatformController {
     const setFields: Record<string, unknown> = {};
     if (body.planName) {
       setFields.planName = asCleanString(body.planName, 60);
-      const matchedPreset = SUBSCRIPTION_PLANS.find(p => p.name === setFields.planName);
+      const matchedPreset = SUBSCRIPTION_PLANS.find((p) => p.name === setFields.planName);
       if (matchedPreset && !Array.isArray(body.features)) {
         setFields.features = matchedPreset.features;
       }
@@ -976,7 +1208,7 @@ export class PlatformController {
     if (body.trialEndsAt !== undefined) setFields.trialEndsAt = asCleanString(body.trialEndsAt, 20);
     if (body.notes !== undefined) setFields.notes = asCleanString(body.notes, 240);
     if (Array.isArray(body.features))
-      setFields.features = body.features.map(f => asCleanString(f, 80)).filter(Boolean);
+      setFields.features = body.features.map((f) => asCleanString(f, 80)).filter(Boolean);
 
     const sub = await this.subModel
       .findByIdAndUpdate(id, { $set: setFields }, { returnDocument: 'after' })
@@ -1046,6 +1278,642 @@ export class PlatformController {
     return sub.toObject();
   }
 
+  @Delete('subscriptions/:id')
+  @RequirePermissions('platform:manage')
+  async deleteSubscription(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid subscription id');
+    const existing = await this.subModel.findById(id).lean().exec();
+    if (!existing) throw new NotFoundException('Subscription record not found.');
+
+    await this.subModel.deleteOne({ _id: new Types.ObjectId(id) }).exec();
+    await this.governanceService.recordAudit({
+      tenantId: String(existing.tenantId),
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'Subscription',
+      resourceId: id,
+      summary: `Removed ${existing.planName} subscription record`,
+    });
+    return { ok: true };
+  }
+
+  // =========================================================================
+  // TENANT SUPPORT HELP DESK (MANAGED BY SUPER_ADMIN, USED BY TENANTS)
+  // =========================================================================
+
+  @Get('support-tickets')
+  async listSupportTickets(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['ticketNumber', 'subject', 'category', 'priority', 'status', 'tenantName', 'createdAt'],
+      'createdAt',
+      'desc'
+    );
+    const isPlatformAdmin = auth.isSuperAdmin || auth.permissions.includes('platform:manage');
+    const filter: Record<string, unknown> = isPlatformAdmin
+      ? {}
+      : { tenantId: new Types.ObjectId(auth.activeTenantId) };
+
+    const reqTenantId = asCleanString(query.tenantId, 64);
+    if (isPlatformAdmin && reqTenantId && Types.ObjectId.isValid(reqTenantId)) {
+      filter.tenantId = new Types.ObjectId(reqTenantId);
+    }
+    const status = asCleanString(query.status, 30);
+    if (status && status !== 'All') filter.status = status;
+    const priority = asCleanString(query.priority, 20);
+    if (priority && priority !== 'All') filter.priority = priority;
+    const category = asCleanString(query.category, 40);
+    if (category && category !== 'All') filter.category = category;
+
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [
+        { ticketNumber: rx },
+        { subject: rx },
+        { description: rx },
+        { tenantName: rx },
+        { createdByName: rx },
+      ];
+    }
+
+    const [items, total, allScoped] = await Promise.all([
+      this.supportTicketModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.supportTicketModel.countDocuments(filter).exec(),
+      this.supportTicketModel
+        .find(isPlatformAdmin ? {} : { tenantId: new Types.ObjectId(auth.activeTenantId) })
+        .select('status priority')
+        .lean()
+        .exec(),
+    ]);
+
+    return {
+      items,
+      meta: buildPaginationMeta(page, limit, total),
+      summary: {
+        total: allScoped.length,
+        open: allScoped.filter((t) => t.status === 'Open').length,
+        inProgress: allScoped.filter((t) => t.status === 'In Progress').length,
+        resolved: allScoped.filter((t) => t.status === 'Resolved' || t.status === 'Closed').length,
+        urgent: allScoped.filter(
+          (t) => t.priority === 'Urgent' && t.status !== 'Resolved' && t.status !== 'Closed'
+        ).length,
+      },
+    };
+  }
+
+  @Post('support-tickets')
+  async createSupportTicket(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body()
+    body: {
+      tenantId?: string;
+      subject?: string;
+      description?: string;
+      category?: string;
+      priority?: string;
+    }
+  ) {
+    const subject = asCleanString(body?.subject, 160);
+    const description = asCleanString(body?.description, 2000);
+    if (!subject || !description) {
+      throw new BadRequestException('Support ticket subject and description are required.');
+    }
+
+    const targetTenantId =
+      auth.isSuperAdmin && body?.tenantId && Types.ObjectId.isValid(body.tenantId)
+        ? body.tenantId
+        : auth.activeTenantId;
+    const tenant = await this.tenantModel.findById(targetTenantId).lean().exec();
+    if (!tenant) throw new NotFoundException('Target tenant not found.');
+
+    const allowedCategories = [
+      'Billing',
+      'Technical',
+      'Security',
+      'Feature Request',
+      'Account',
+      'Operations',
+    ] as const;
+    const allowedPriorities = ['Low', 'Medium', 'High', 'Urgent'] as const;
+
+    const category = (allowedCategories as readonly string[]).includes(String(body?.category))
+      ? (String(body.category) as (typeof allowedCategories)[number])
+      : 'Technical';
+    const priority = (allowedPriorities as readonly string[]).includes(String(body?.priority))
+      ? (String(body.priority) as (typeof allowedPriorities)[number])
+      : 'Medium';
+
+    const ticketCount = await this.supportTicketModel.countDocuments().exec();
+    const ticket = await this.supportTicketModel.create({
+      tenantId: tenant._id,
+      tenantName: tenant.name,
+      branchId: auth.branchId ? new Types.ObjectId(auth.branchId) : undefined,
+      ticketNumber: `SUP-${new Date().getFullYear()}-${101 + ticketCount}`,
+      subject,
+      description,
+      category,
+      priority,
+      status: 'Open',
+      createdByUserId: auth.userId,
+      createdByName: auth.name,
+      createdByEmail: auth.email,
+      assignedToName: 'Platform Support',
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: String(tenant._id),
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'CREATE',
+      resource: 'TenantSupportTicket',
+      resourceId: String(ticket._id),
+      summary: `Opened support ticket ${ticket.ticketNumber}: ${ticket.subject}`,
+    });
+
+    return ticket;
+  }
+
+  @Patch('support-tickets/:id')
+  async updateSupportTicket(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      status?: string;
+      priority?: string;
+      assignedToName?: string;
+      resolutionSummary?: string;
+      comment?: string;
+    }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid ticket id');
+    const isPlatformAdmin = auth.isSuperAdmin || auth.permissions.includes('platform:manage');
+    const ticket = await this.supportTicketModel.findById(id).exec();
+    if (!ticket) throw new NotFoundException('Support ticket not found.');
+    if (!isPlatformAdmin && String(ticket.tenantId) !== auth.activeTenantId) {
+      throw new ForbiddenException('You can only access support tickets for your workspace.');
+    }
+
+    if (body.comment !== undefined) {
+      const msg = asCleanString(body.comment, 1000);
+      if (msg) {
+        ticket.comments.push({
+          authorName: auth.name,
+          authorRole: auth.roleName,
+          isPlatformStaff: isPlatformAdmin,
+          message: msg,
+          createdAt: new Date(),
+        });
+      }
+    }
+
+    if (body.status !== undefined) {
+      const allowedStatuses = ['Open', 'In Progress', 'Waiting on Tenant', 'Resolved', 'Closed'];
+      if (allowedStatuses.includes(body.status)) {
+        if (!isPlatformAdmin && !['Closed', 'Open'].includes(body.status)) {
+          throw new ForbiddenException(
+            'Only Platform Super Admin can change ticket triage status.'
+          );
+        }
+        ticket.status = body.status as typeof ticket.status;
+      }
+    }
+
+    if (body.priority !== undefined && isPlatformAdmin) {
+      const allowedPriorities = ['Low', 'Medium', 'High', 'Urgent'];
+      if (allowedPriorities.includes(body.priority)) {
+        ticket.priority = body.priority as typeof ticket.priority;
+      }
+    }
+    if (body.assignedToName !== undefined && isPlatformAdmin) {
+      ticket.assignedToName = asCleanString(body.assignedToName, 80);
+    }
+    if (body.resolutionSummary !== undefined && isPlatformAdmin) {
+      ticket.resolutionSummary = asCleanString(body.resolutionSummary, 1000);
+    }
+
+    await ticket.save();
+
+    await this.governanceService.recordAudit({
+      tenantId: String(ticket.tenantId),
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UPDATE',
+      resource: 'TenantSupportTicket',
+      resourceId: id,
+      summary: `Updated ticket ${ticket.ticketNumber} (status: ${ticket.status})`,
+    });
+
+    return ticket.toObject();
+  }
+
+  @Delete('support-tickets/:id')
+  @RequirePermissions('platform:manage')
+  async deleteSupportTicket(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid ticket id');
+    const ticket = await this.supportTicketModel.findById(id).lean().exec();
+    if (!ticket) throw new NotFoundException('Support ticket not found.');
+    await this.supportTicketModel.deleteOne({ _id: new Types.ObjectId(id) }).exec();
+    await this.governanceService.recordAudit({
+      tenantId: String(ticket.tenantId),
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'DELETE',
+      resource: 'TenantSupportTicket',
+      resourceId: id,
+      summary: `Deleted support ticket ${ticket.ticketNumber}`,
+    });
+    return { ok: true };
+  }
+
+  // =========================================================================
+  // PLATFORM BROADCASTS
+  // =========================================================================
+
+  @Get('broadcasts')
+  async listBroadcasts(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query() query: Record<string, unknown>
+  ) {
+    const isPlatformAdmin = auth.isSuperAdmin || auth.permissions.includes('platform:manage');
+    const manageMode = isPlatformAdmin && query.scope !== 'active';
+
+    if (!manageMode) {
+      const now = new Date();
+      const active = await this.broadcastModel
+        .find({
+          isActive: true,
+          $and: [
+            { $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }] },
+            {
+              $or: [
+                { targetScope: 'ALL_TENANTS' },
+                { targetTenantIds: auth.activeTenantId },
+              ],
+            },
+          ],
+        })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .lean()
+        .exec();
+      return { items: active, meta: buildPaginationMeta(1, 10, active.length) };
+    }
+
+    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(
+      query,
+      ['title', 'severity', 'targetScope', 'isActive', 'createdAt'],
+      'createdAt',
+      'desc'
+    );
+    const filter: Record<string, unknown> = {};
+    const status = asCleanString(query.status, 20);
+    if (status === 'Active') filter.isActive = true;
+    if (status === 'Inactive') filter.isActive = false;
+    if (search) {
+      const rx = new RegExp(escapeRegExp(search), 'i');
+      filter.$or = [{ title: rx }, { message: rx }];
+    }
+    const [items, total] = await Promise.all([
+      this.broadcastModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
+      this.broadcastModel.countDocuments(filter).exec(),
+    ]);
+    return { items, meta: buildPaginationMeta(page, limit, total) };
+  }
+
+  @Post('broadcasts')
+  @RequirePermissions('platform:manage')
+  async createBroadcast(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body()
+    body: {
+      title?: string;
+      message?: string;
+      severity?: string;
+      targetScope?: string;
+      targetTenantIds?: string[];
+      expiresAt?: string;
+    }
+  ) {
+    const title = asCleanString(body?.title, 120);
+    const message = asCleanString(body?.message, 1000);
+    if (!title || !message) {
+      throw new BadRequestException('Broadcast title and message are required.');
+    }
+    const severity = ['info', 'warning', 'critical', 'success'].includes(String(body?.severity))
+      ? (String(body.severity) as 'info' | 'warning' | 'critical' | 'success')
+      : 'info';
+    const targetScope =
+      body?.targetScope === 'SPECIFIC_TENANTS' ? 'SPECIFIC_TENANTS' : 'ALL_TENANTS';
+    const targetTenantIds = Array.isArray(body?.targetTenantIds)
+      ? body.targetTenantIds.filter((id) => Types.ObjectId.isValid(id))
+      : [];
+
+    const created = await this.broadcastModel.create({
+      title,
+      message,
+      severity,
+      targetScope,
+      targetTenantIds,
+      isActive: true,
+      expiresAt: body?.expiresAt ? new Date(body.expiresAt) : undefined,
+      createdByName: auth.name,
+    });
+
+    if (auth.activeTenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'CREATE',
+        resource: 'PlatformBroadcast',
+        resourceId: String(created._id),
+        summary: `Published platform broadcast "${created.title}" (${created.targetScope})`,
+      });
+    }
+    return created;
+  }
+
+  @Patch('broadcasts/:id')
+  @RequirePermissions('platform:manage')
+  async updateBroadcast(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { isActive?: boolean; title?: string; message?: string; severity?: string }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid broadcast id');
+    const update: Record<string, unknown> = {};
+    if (body.isActive !== undefined) update.isActive = Boolean(body.isActive);
+    if (body.title) update.title = asCleanString(body.title, 120);
+    if (body.message) update.message = asCleanString(body.message, 1000);
+    if (body.severity && ['info', 'warning', 'critical', 'success'].includes(body.severity)) {
+      update.severity = body.severity;
+    }
+    const updated = await this.broadcastModel
+      .findByIdAndUpdate(id, { $set: update }, { returnDocument: 'after' })
+      .lean()
+      .exec();
+    if (!updated) throw new NotFoundException('Broadcast not found.');
+    if (auth.activeTenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'UPDATE',
+        resource: 'PlatformBroadcast',
+        resourceId: id,
+        summary: `Updated platform broadcast "${updated.title}"`,
+      });
+    }
+    return updated;
+  }
+
+  @Delete('broadcasts/:id')
+  @RequirePermissions('platform:manage')
+  async deleteBroadcast(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid broadcast id');
+    await this.broadcastModel.deleteOne({ _id: new Types.ObjectId(id) }).exec();
+    if (auth.activeTenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'DELETE',
+        resource: 'PlatformBroadcast',
+        resourceId: id,
+        summary: `Deleted platform broadcast ${id}`,
+      });
+    }
+    return { ok: true };
+  }
+
+  // =========================================================================
+  // GLOBAL PLATFORM SETTINGS & PLATFORM SECURITY POLICY
+  // =========================================================================
+
+  @Get('settings')
+  @RequirePermissions('platform:manage')
+  async getGlobalSettings() {
+    let settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    if (!settings) {
+      settings = (
+        await this.globalSettingsModel.create({
+          key: 'GLOBAL',
+          defaultFeatureMatrix: { ...DEFAULT_TENANT_FEATURES },
+        })
+      ).toObject();
+    }
+    return settings;
+  }
+
+  @Patch('settings')
+  @RequirePermissions('platform:manage')
+  async updateGlobalSettings(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body()
+    body: {
+      appName?: string;
+      supportEmail?: string;
+      maintenanceMode?: boolean;
+      maintenanceMessage?: string;
+      defaultCurrency?: string;
+      defaultTimezone?: string;
+      defaultTaxRate?: number;
+      securityPolicy?: {
+        minPasswordLength?: number;
+        requireUppercaseAndNumber?: boolean;
+        enforceTwoFactorForAdmins?: boolean;
+        sessionTimeoutMinutes?: number;
+        maxFailedLogins?: number;
+        allowCustomRoles?: boolean;
+      };
+      defaultFeatureMatrix?: Record<string, boolean>;
+    }
+  ) {
+    let settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).exec();
+    if (!settings) {
+      settings = await this.globalSettingsModel.create({ key: 'GLOBAL' });
+    }
+
+    if (body.appName !== undefined) settings.appName = asCleanString(body.appName, 80) || 'RestroOS';
+    if (body.supportEmail !== undefined)
+      settings.supportEmail = asCleanString(body.supportEmail, 120) || 'support@restroos.com';
+    if (body.maintenanceMode !== undefined) settings.maintenanceMode = Boolean(body.maintenanceMode);
+    if (body.maintenanceMessage !== undefined)
+      settings.maintenanceMessage = asCleanString(body.maintenanceMessage, 300);
+    if (body.defaultCurrency !== undefined)
+      settings.defaultCurrency = (asCleanString(body.defaultCurrency, 10) || 'NPR').toUpperCase();
+    if (body.defaultTimezone !== undefined)
+      settings.defaultTimezone = asCleanString(body.defaultTimezone, 60) || 'Asia/Kathmandu';
+    if (body.defaultTaxRate !== undefined)
+      settings.defaultTaxRate = asPositiveNumber(body.defaultTaxRate, 13);
+
+    if (body.securityPolicy && typeof body.securityPolicy === 'object') {
+      settings.securityPolicy = {
+        minPasswordLength: Math.min(
+          32,
+          Math.max(
+            6,
+            Number(body.securityPolicy.minPasswordLength) ||
+              settings.securityPolicy?.minPasswordLength ||
+              8
+          )
+        ),
+        requireUppercaseAndNumber:
+          body.securityPolicy.requireUppercaseAndNumber ??
+          Boolean(settings.securityPolicy?.requireUppercaseAndNumber),
+        enforceTwoFactorForAdmins:
+          body.securityPolicy.enforceTwoFactorForAdmins ??
+          Boolean(settings.securityPolicy?.enforceTwoFactorForAdmins),
+        sessionTimeoutMinutes: Math.max(
+          15,
+          Number(body.securityPolicy.sessionTimeoutMinutes) ||
+            settings.securityPolicy?.sessionTimeoutMinutes ||
+            480
+        ),
+        maxFailedLogins: Math.max(
+          3,
+          Number(body.securityPolicy.maxFailedLogins) ||
+            settings.securityPolicy?.maxFailedLogins ||
+            5
+        ),
+        allowCustomRoles:
+          body.securityPolicy.allowCustomRoles ??
+          (settings.securityPolicy?.allowCustomRoles !== false),
+      };
+      settings.markModified('securityPolicy');
+    }
+
+    if (body.defaultFeatureMatrix && typeof body.defaultFeatureMatrix === 'object') {
+      const next = { ...DEFAULT_TENANT_FEATURES, ...(settings.defaultFeatureMatrix ?? {}) };
+      for (const def of TENANT_FEATURE_DEFINITIONS) {
+        if (def.key in body.defaultFeatureMatrix) {
+          next[def.key] = Boolean(body.defaultFeatureMatrix[def.key]);
+        }
+      }
+      settings.defaultFeatureMatrix = next;
+      settings.markModified('defaultFeatureMatrix');
+    }
+
+    await settings.save();
+
+    if (auth.activeTenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'UPDATE',
+        resource: 'PlatformGlobalSettings',
+        summary: `Updated global platform & security settings (maintenanceMode: ${settings.maintenanceMode})`,
+      });
+    }
+    return settings.toObject();
+  }
+
+  // =========================================================================
+  // PLATFORM-WIDE ROLES & ACCESS GOVERNANCE (SUPER_ADMIN)
+  // =========================================================================
+
+  @Get('roles')
+  @RequirePermissions('platform:manage')
+  async listPlatformRoles(@Query() query: Record<string, unknown>) {
+    const filter: Record<string, unknown> = {};
+    const tenantId = asCleanString(query.tenantId, 64);
+    if (tenantId === 'GLOBAL') {
+      filter.$or = [{ tenantId: null }, { tenantId: { $exists: false } }];
+    } else if (tenantId && Types.ObjectId.isValid(tenantId)) {
+      filter.tenantId = new Types.ObjectId(tenantId);
+    }
+
+    const [roles, tenants, users] = await Promise.all([
+      this.roleModel.find(filter).sort({ isSystem: -1, key: 1 }).lean().exec(),
+      this.tenantModel.find().select('name status').lean().exec(),
+      this.userModel.find().select('tenantId roleKey').lean().exec(),
+    ]);
+    const tenantMap = new Map(tenants.map((t) => [String(t._id), t]));
+    const countMap = new Map<string, number>();
+    for (const u of users) {
+      const k = `${u.tenantId ? String(u.tenantId) : 'GLOBAL'}::${u.roleKey}`;
+      countMap.set(k, (countMap.get(k) ?? 0) + 1);
+    }
+
+    const search = asCleanString(query.search, 100).toLowerCase();
+    let items = roles.map((r) => {
+      const tid = r.tenantId ? String(r.tenantId) : 'GLOBAL';
+      const tenant = r.tenantId ? tenantMap.get(tid) : null;
+      return {
+        ...r,
+        tenantName: tenant ? tenant.name : 'Global Platform',
+        tenantStatus: tenant ? tenant.status : 'Active',
+        userCount: countMap.get(`${tid}::${r.key}`) ?? 0,
+        permissionsCount: (r.permissions || []).length,
+      };
+    });
+
+    if (search) {
+      items = items.filter(
+        (r) =>
+          r.name.toLowerCase().includes(search) ||
+          r.key.toLowerCase().includes(search) ||
+          r.tenantName.toLowerCase().includes(search)
+      );
+    }
+
+    return { items, total: items.length };
+  }
+
+  @Patch('roles/:id')
+  @RequirePermissions('platform:manage')
+  async updatePlatformRole(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { permissions?: string[]; description?: string }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid role id');
+    const role = await this.roleModel.findById(id).exec();
+    if (!role) throw new NotFoundException('Role not found.');
+
+    if (role.key === RoleKey.SUPER_ADMIN) {
+      role.permissions = [...ALL_PERMISSIONS];
+    } else if (Array.isArray(body?.permissions)) {
+      const validSet = new Set<string>(ALL_PERMISSIONS);
+      let nextPerms = Array.from(new Set(body.permissions)).filter(
+        (p) => validSet.has(p) && p !== 'platform:manage'
+      );
+      if (!role.isSystem) {
+        const blocked = new Set<string>(PRIVILEGED_ADMIN_PERMISSIONS);
+        nextPerms = nextPerms.filter((p) => !blocked.has(p));
+      }
+      role.permissions = nextPerms;
+    }
+
+    if (body?.description !== undefined) {
+      role.description = asCleanString(body.description, 200);
+    }
+    await role.save();
+
+    if (auth.activeTenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: role.tenantId ? String(role.tenantId) : auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'UPDATE',
+        resource: 'PlatformRole',
+        resourceId: id,
+        summary: `Platform governance updated permissions for ${role.name} (${role.key})`,
+      });
+    }
+    return role.toObject();
+  }
+
+  // =========================================================================
+  // EXTERNAL 3RD-PARTY INTEGRATIONS (PLATFORM & TENANT SCOPED)
+  // =========================================================================
+
   @Get('integrations')
   async listIntegrations(
     @CurrentUser() auth: AuthenticatedContext,
@@ -1065,7 +1933,20 @@ export class PlatformController {
       'createdAt',
       'desc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const isPlatformAdmin = auth.isSuperAdmin || auth.permissions.includes('platform:manage');
+    const requestedScope = asCleanString(query.scope, 20);
+    const filter: Record<string, unknown> =
+      isPlatformAdmin && requestedScope === 'platform'
+        ? { scope: 'platform' }
+        : isPlatformAdmin && requestedScope === 'all'
+          ? {
+              $or: [
+                { scope: 'platform' },
+                { tenantId: new Types.ObjectId(auth.activeTenantId) },
+              ],
+            }
+          : { tenantId: new Types.ObjectId(auth.activeTenantId), scope: { $ne: 'platform' } };
+
     const statusFilter = asCleanString(query.status, 30);
     if (statusFilter && statusFilter !== 'All') filter.syncStatus = statusFilter;
     const categoryFilter = asCleanString(query.category, 50);
@@ -1097,6 +1978,7 @@ export class PlatformController {
       category?: string;
       webhookUrl?: string;
       accountIdentifier?: string;
+      scope?: 'platform' | 'tenant';
     }
   ) {
     const displayName = asCleanString(body?.displayName, 80);
@@ -1105,8 +1987,17 @@ export class PlatformController {
     if (webhookUrl && !isSafePublicWebhookUrl(webhookUrl)) {
       throw new BadRequestException('Webhook URL must be a valid public http(s) endpoint.');
     }
+
+    const isPlatformScope = body?.scope === 'platform';
+    if (isPlatformScope && !auth.permissions.includes('platform:manage')) {
+      throw new ForbiddenException(
+        'Only Platform Super Admin can configure platform-wide 3rd party integrations.'
+      );
+    }
+
     return this.intModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
+      tenantId: isPlatformScope ? undefined : new Types.ObjectId(auth.activeTenantId),
+      scope: isPlatformScope ? 'platform' : 'tenant',
       providerKey:
         asCleanString(body?.providerKey, 50) || displayName.toLowerCase().replace(/\s+/g, '_'),
       displayName,
@@ -1134,6 +2025,19 @@ export class PlatformController {
     }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid integration id');
+    const existing = await this.intModel.findById(id).lean().exec();
+    if (!existing) throw new NotFoundException('Integration not found.');
+    if (existing.scope === 'platform' && !auth.permissions.includes('platform:manage')) {
+      throw new ForbiddenException('Only Platform Super Admin can update platform integrations.');
+    }
+    if (
+      existing.scope !== 'platform' &&
+      !auth.permissions.includes('platform:manage') &&
+      String(existing.tenantId) !== auth.activeTenantId
+    ) {
+      throw new ForbiddenException('Cannot modify another tenant integration.');
+    }
+
     const webhookUrl =
       body.webhookUrl !== undefined ? asCleanString(body.webhookUrl, 300) : undefined;
     if (webhookUrl && !isSafePublicWebhookUrl(webhookUrl)) {
@@ -1141,8 +2045,8 @@ export class PlatformController {
     }
 
     const updated = await this.intModel
-      .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+      .findByIdAndUpdate(
+        id,
         {
           $set: {
             ...(body.displayName ? { displayName: asCleanString(body.displayName, 80) } : {}),
@@ -1165,15 +2069,17 @@ export class PlatformController {
       .lean()
       .exec();
 
-    await this.governanceService.recordAudit({
-      tenantId: auth.activeTenantId,
-      actorName: auth.name,
-      actorRole: auth.roleName,
-      action: 'UPDATE',
-      resource: 'Integration',
-      resourceId: id,
-      summary: `Updated integration ${updated?.displayName ?? id}`,
-    });
+    if (auth.activeTenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: existing.tenantId ? String(existing.tenantId) : auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'UPDATE',
+        resource: 'Integration',
+        resourceId: id,
+        summary: `Updated integration ${updated?.displayName ?? id}`,
+      });
+    }
     return updated;
   }
 
@@ -1181,29 +2087,48 @@ export class PlatformController {
   @RequirePermissions('integrations:manage')
   async deleteIntegration(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid integration id');
-    await this.intModel
-      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
-      .exec();
-    await this.governanceService.recordAudit({
-      tenantId: auth.activeTenantId,
-      actorName: auth.name,
-      actorRole: auth.roleName,
-      action: 'DELETE',
-      resource: 'Integration',
-      resourceId: id,
-      summary: `Removed integration ${id}`,
-    });
+    const existing = await this.intModel.findById(id).lean().exec();
+    if (!existing) throw new NotFoundException('Integration not found.');
+    if (existing.scope === 'platform' && !auth.permissions.includes('platform:manage')) {
+      throw new ForbiddenException('Only Platform Super Admin can remove platform integrations.');
+    }
+    if (
+      existing.scope !== 'platform' &&
+      !auth.permissions.includes('platform:manage') &&
+      String(existing.tenantId) !== auth.activeTenantId
+    ) {
+      throw new ForbiddenException('Cannot remove another tenant integration.');
+    }
+
+    await this.intModel.deleteOne({ _id: new Types.ObjectId(id) }).exec();
+    if (auth.activeTenantId) {
+      await this.governanceService.recordAudit({
+        tenantId: existing.tenantId ? String(existing.tenantId) : auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'DELETE',
+        resource: 'Integration',
+        resourceId: id,
+        summary: `Removed integration ${existing.displayName}`,
+      });
+    }
     return { ok: true };
   }
 
   @Get('health')
   async getApplicationHealth(@CurrentUser() auth: AuthenticatedContext) {
     const mem = process.memoryUsage();
-    const [tenantCount, branchCount, userCount, orderCount] = await Promise.all([
+    const tenantFilter = auth.activeTenantId
+      ? { tenantId: new Types.ObjectId(auth.activeTenantId) }
+      : {};
+    const [tenantCount, branchCount, userCount, orderCount, openTickets] = await Promise.all([
       this.tenantModel.countDocuments().exec(),
-      this.branchModel.countDocuments({ tenantId: new Types.ObjectId(auth.activeTenantId) }).exec(),
-      this.userModel.countDocuments({ tenantId: new Types.ObjectId(auth.activeTenantId) }).exec(),
-      this.orderModel.countDocuments({ tenantId: new Types.ObjectId(auth.activeTenantId) }).exec(),
+      this.branchModel.countDocuments(tenantFilter).exec(),
+      this.userModel.countDocuments(tenantFilter).exec(),
+      this.orderModel.countDocuments(tenantFilter).exec(),
+      this.supportTicketModel
+        .countDocuments({ status: { $nin: ['Resolved', 'Closed'] } })
+        .exec(),
     ]);
 
     const readyStateMap: Record<number, string> = {
@@ -1233,6 +2158,7 @@ export class PlatformController {
         branches: branchCount,
         users: userCount,
         orders: orderCount,
+        openTickets,
       },
       checkedAt: new Date().toISOString(),
     };

@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -78,6 +79,28 @@ export class ProcurementController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService,
   ) {}
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
+  private async getBranchWarehouseIds(
+    auth: AuthenticatedContext,
+    queryBranchId?: unknown
+  ): Promise<Types.ObjectId[] | null> {
+    const scope = this.branchScope(auth, queryBranchId);
+    if (!scope.branchId) return null;
+    const whs = await this.warehouseModel
+      .find({ tenantId: new Types.ObjectId(auth.activeTenantId), ...scope })
+      .select('_id')
+      .lean()
+      .exec();
+    return whs.map((w) => w._id as Types.ObjectId);
+  }
+
   private async ensureSettings(tenantId: Types.ObjectId): Promise<ProcurementSettings> {
     let settings = await this.settingsModel.findOne({ tenantId }).exec();
     if (!settings) {
@@ -145,14 +168,16 @@ export class ProcurementController {
   @RequirePermissions('procurement:read')
   async getDashboard(@CurrentUser() auth: AuthenticatedContext, @Query('branchId') branchId?: string) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const branchMatch = branchId && Types.ObjectId.isValid(branchId) ? { branchId: new Types.ObjectId(branchId) } : {};
+    const branchMatch = this.branchScope(auth, branchId);
+    const whIds = await this.getBranchWarehouseIds(auth, branchId);
+    const whFilter = whIds ? { warehouseId: { $in: whIds } } : {};
 
     const [suppliers, catalog, reqs, pos, receipts, invoices, returns] = await Promise.all([
       this.supplierModel.find({ tenantId }).lean().exec(),
       this.catalogModel.find({ tenantId }).lean().exec(),
       this.reqModel.find({ tenantId, ...branchMatch }).sort({ createdAt: -1 }).lean().exec(),
       this.poModel.find({ tenantId, ...branchMatch }).sort({ createdAt: -1 }).lean().exec(),
-      this.receiptModel.find({ tenantId }).sort({ createdAt: -1 }).lean().exec(),
+      this.receiptModel.find({ tenantId, ...whFilter }).sort({ createdAt: -1 }).lean().exec(),
       this.invoiceModel.find({ tenantId, ...branchMatch }).sort({ createdAt: -1 }).lean().exec(),
       this.returnModel.find({ tenantId, ...branchMatch }).sort({ createdAt: -1 }).lean().exec(),
     ]);
@@ -493,7 +518,10 @@ export class ProcurementController {
       query,
       ['createdAt', 'prNumber', 'departmentName', 'requestedBy', 'neededByDate', 'priority', 'estimatedTotal', 'status'],
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -539,9 +567,16 @@ export class ProcurementController {
       : 'Normal') as 'Low' | 'Normal' | 'High' | 'Urgent';
     const initialStatus = body?.status === 'Submitted' ? 'Submitted' : 'Draft';
 
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body.branchId, 64);
     const doc = await this.reqModel.create({
       tenantId,
-      branchId: body.branchId && Types.ObjectId.isValid(String(body.branchId)) ? new Types.ObjectId(String(body.branchId)) : undefined,
+      branchId:
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
+          : undefined,
       prNumber: `PR-2026-${Math.floor(100 + Math.random() * 899)}`,
       departmentName: asCleanString(body?.departmentName, 80) || 'Culinary & Hot Line',
       requestedBy: asCleanString(body?.requestedBy, 80) || auth.name,
@@ -570,7 +605,9 @@ export class ProcurementController {
   async updateRequisition(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid requisition id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const doc = await this.reqModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    const doc = await this.reqModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
+      .exec();
     if (!doc) throw new NotFoundException('Purchase requisition not found');
     if (doc.status === 'Converted') throw new BadRequestException('Converted requisition cannot be modified.');
 
@@ -612,7 +649,9 @@ export class ProcurementController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid requisition id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const reqDoc = await this.reqModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    const reqDoc = await this.reqModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
+      .exec();
     if (!reqDoc) throw new NotFoundException('Purchase requisition not found');
     if (reqDoc.status === 'Converted') throw new BadRequestException('Requisition already converted to a Purchase Order.');
     if (reqDoc.status === 'Rejected') throw new BadRequestException('Rejected requisition cannot be converted.');
@@ -693,7 +732,9 @@ export class ProcurementController {
   async deleteRequisition(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid requisition id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const doc = await this.reqModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    const doc = await this.reqModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
+      .exec();
     if (!doc) throw new NotFoundException('Requisition not found');
     if (doc.status === 'Converted') throw new BadRequestException('Converted requisition cannot be deleted.');
     await doc.deleteOne();
@@ -711,7 +752,10 @@ export class ProcurementController {
       query,
       ['createdAt', 'poNumber', 'supplierName', 'expectedDate', 'totalAmount', 'status', 'warehouseName'],
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const supplierId = asCleanString(query.supplierId, 64);
@@ -786,9 +830,16 @@ export class ProcurementController {
       status = totalAmount > settings.autoApproveLimit && body.bypassApproval !== true ? 'Pending Approval' : 'Ordered';
     }
 
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body.branchId, 64);
     const po = await this.poModel.create({
       tenantId,
-      branchId: body.branchId && Types.ObjectId.isValid(String(body.branchId)) ? new Types.ObjectId(String(body.branchId)) : undefined,
+      branchId:
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
+          : undefined,
       poNumber: `PO-2026-${Math.floor(100 + Math.random() * 899)}`,
       supplierId: supplier ? String(supplier._id) : supplierId,
       supplierName,
@@ -829,7 +880,9 @@ export class ProcurementController {
   async updatePurchaseOrder(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid PO id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const po = await this.poModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    const po = await this.poModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
+      .exec();
     if (!po) throw new NotFoundException('Purchase order not found');
 
     const prevStatus = po.status;
@@ -867,7 +920,9 @@ export class ProcurementController {
   async deletePurchaseOrder(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid PO id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const po = await this.poModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    const po = await this.poModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
+      .exec();
     if (!po) throw new NotFoundException('Purchase order not found');
     if (!['Draft', 'Cancelled'].includes(po.status)) {
       throw new BadRequestException('Only Draft or Cancelled purchase orders can be deleted.');
@@ -888,6 +943,8 @@ export class ProcurementController {
       ['createdAt', 'receiptNumber', 'poNumber', 'supplierName', 'warehouseName', 'receivedDate', 'totalValue', 'qcStatus', 'status'],
     );
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) filter.warehouseId = { $in: whIds };
     const qcStatus = asCleanString(query.qcStatus, 30);
     if (qcStatus && qcStatus !== 'All') filter.qcStatus = qcStatus;
     const supplierId = asCleanString(query.supplierId, 64);
@@ -909,8 +966,11 @@ export class ProcurementController {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
     const poId = asCleanString(body?.poId, 64);
     const po = poId && Types.ObjectId.isValid(poId)
-      ? await this.poModel.findOne({ _id: new Types.ObjectId(poId), tenantId }).exec()
+      ? await this.poModel.findOne({ _id: new Types.ObjectId(poId), tenantId, ...this.branchScope(auth) }).exec()
       : null;
+    if (poId && Types.ObjectId.isValid(poId) && !po && !auth.hasAllBranchAccess) {
+      throw new ForbiddenException('Purchase order belongs to another branch.');
+    }
 
     let supplierId = asCleanString(body?.supplierId, 64) || po?.supplierId || '';
     let supplierName = asCleanString(body?.supplierName, 100) || po?.supplierName || '';
@@ -1093,7 +1153,10 @@ export class ProcurementController {
       query,
       ['createdAt', 'returnNumber', 'supplierName', 'poNumber', 'returnDate', 'totalAmount', 'status'],
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const supplierId = asCleanString(query.supplierId, 64);
@@ -1187,9 +1250,16 @@ export class ProcurementController {
       : 'Issued') as PurchaseReturn['status'];
     const roundedTotal = Number(totalAmount.toFixed(2));
 
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body.branchId, 64);
     const doc = await this.returnModel.create({
       tenantId,
-      branchId: body.branchId && Types.ObjectId.isValid(String(body.branchId)) ? new Types.ObjectId(String(body.branchId)) : undefined,
+      branchId:
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
+          : undefined,
       returnNumber,
       supplierId: supplier ? String(supplier._id) : supplierId,
       supplierName,
@@ -1229,7 +1299,9 @@ export class ProcurementController {
   async updateReturn(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid return id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const doc = await this.returnModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    const doc = await this.returnModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
+      .exec();
     if (!doc) throw new NotFoundException('Purchase return not found');
 
     const prevStatus = doc.status;
@@ -1253,7 +1325,11 @@ export class ProcurementController {
   async deleteReturn(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid return id');
     const doc = await this.returnModel
-      .findOneAndDelete({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .findOneAndDelete({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .lean()
       .exec();
     if (!doc) throw new NotFoundException('Purchase return not found');
@@ -1373,7 +1449,10 @@ export class ProcurementController {
       query,
       ['createdAt', 'invoiceNumber', 'supplierName', 'poNumber', 'invoiceDate', 'dueDate', 'totalAmount', 'balanceDue', 'matchStatus', 'status'],
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const matchStatus = asCleanString(query.matchStatus, 30);
@@ -1452,8 +1531,16 @@ export class ProcurementController {
       ? body.status
       : 'Pending Approval') as SupplierInvoice['status'];
 
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64);
     const doc = await this.invoiceModel.create({
       tenantId,
+      branchId:
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
+          : po?.branchId,
       invoiceNumber: `INV-AP-${Math.floor(1000 + Math.random() * 8999)}`,
       vendorInvoiceRef: asCleanString(body?.vendorInvoiceRef, 60) || `BILL-${Math.floor(10000 + Math.random() * 89999)}`,
       supplierId,
@@ -1498,7 +1585,11 @@ export class ProcurementController {
   async updateInvoice(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid invoice id');
     const doc = await this.invoiceModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     if (!doc) throw new NotFoundException('Supplier invoice not found');
 
@@ -1518,7 +1609,9 @@ export class ProcurementController {
   async payInvoice(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid invoice id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const inv = await this.invoiceModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
+    const inv = await this.invoiceModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
+      .exec();
     if (!inv) throw new NotFoundException('Supplier invoice not found');
     if (inv.status === 'Paid' || inv.balanceDue <= 0) return inv;
 
@@ -1554,7 +1647,11 @@ export class ProcurementController {
   async deleteInvoice(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid invoice id');
     const inv = await this.invoiceModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     if (!inv) throw new NotFoundException('Invoice not found');
     if (inv.paidAmount > 0) throw new BadRequestException('Paid invoices cannot be deleted.');

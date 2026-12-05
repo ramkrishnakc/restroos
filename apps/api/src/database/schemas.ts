@@ -1,6 +1,11 @@
 import { Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
-import { Document, Types } from 'mongoose';
-import type { TenantThemeConfig } from '@restro/shared';
+import { Document, Types, type Model } from 'mongoose';
+import {
+  DEFAULT_TENANT_FEATURES,
+  RoleKey,
+  type DashboardPreference,
+  type TenantThemeConfig,
+} from '@restro/shared';
 
 @Schema({ timestamps: true })
 export class Tenant extends Document {
@@ -70,6 +75,9 @@ export class Tenant extends Document {
 
   @Prop({ type: Boolean, default: true })
   irdCbmsEnabled!: boolean;
+
+  @Prop({ type: Object, default: () => ({ ...DEFAULT_TENANT_FEATURES }) })
+  featureMatrix!: Record<string, boolean>;
 }
 export const TenantSchema = SchemaFactory.createForClass(Tenant);
 
@@ -150,8 +158,8 @@ export const DesignationSchema = SchemaFactory.createForClass(Designation);
 
 @Schema({ timestamps: true })
 export class Role extends Document {
-  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
-  tenantId!: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: false, index: true })
+  tenantId?: Types.ObjectId;
 
   @Prop({ type: String, required: true, trim: true })
   key!: string;
@@ -169,11 +177,12 @@ export class Role extends Document {
   isSystem!: boolean;
 }
 export const RoleSchema = SchemaFactory.createForClass(Role);
+RoleSchema.index({ tenantId: 1, key: 1 }, { unique: true });
 
 @Schema({ timestamps: true })
 export class User extends Document {
-  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
-  tenantId!: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: false, index: true })
+  tenantId?: Types.ObjectId;
 
   @Prop({ type: Types.ObjectId, ref: 'Branch' })
   branchId?: Types.ObjectId;
@@ -234,8 +243,95 @@ export class User extends Document {
 
   @Prop({ type: Date })
   emailVerificationExpires?: Date;
+
+  @Prop({ type: Object, default: {} })
+  dashboardConfigs!: Record<string, DashboardPreference>;
 }
 export const UserSchema = SchemaFactory.createForClass(User);
+
+UserSchema.index(
+  { roleKey: 1 },
+  { unique: true, partialFilterExpression: { roleKey: RoleKey.SUPER_ADMIN } }
+);
+
+const SUPER_ADMIN_IMMUTABLE_FIELDS = new Set([
+  'tenantId',
+  'branchId',
+  'employeeId',
+  'name',
+  'email',
+  'roleKey',
+  'phone',
+  'avatarUrl',
+  'isActive',
+  'isOwner',
+]);
+
+UserSchema.pre('save', function () {
+  if (!this.isNew && this.roleKey === RoleKey.SUPER_ADMIN) {
+    for (const field of SUPER_ADMIN_IMMUTABLE_FIELDS) {
+      if (this.isModified(field)) {
+        throw new Error(
+          `SUPER_ADMIN user record cannot be modified (${field}). Only password reset is permitted.`
+        );
+      }
+    }
+  }
+});
+
+UserSchema.pre('deleteOne', async function () {
+  const filter = this.getFilter();
+  const target = await this.model.findOne(filter).select('roleKey').lean().exec();
+  if (target?.roleKey === RoleKey.SUPER_ADMIN) {
+    throw new Error('SUPER_ADMIN account cannot be deleted from the database.');
+  }
+});
+
+UserSchema.pre('findOneAndDelete', async function () {
+  const filter = this.getFilter();
+  const target = await this.model.findOne(filter).select('roleKey').lean().exec();
+  if (target?.roleKey === RoleKey.SUPER_ADMIN) {
+    throw new Error('SUPER_ADMIN account cannot be deleted from the database.');
+  }
+});
+
+UserSchema.pre('deleteMany', async function () {
+  const filter = this.getFilter();
+  const count = await this.model
+    .countDocuments({ ...filter, roleKey: RoleKey.SUPER_ADMIN })
+    .exec();
+  if (count > 0) {
+    throw new Error('SUPER_ADMIN account cannot be deleted from the database.');
+  }
+});
+
+async function guardSuperAdminUpdate(queryCtx: {
+  getFilter: () => Record<string, unknown>;
+  getUpdate: () => Record<string, unknown> | null;
+  model: Model<User>;
+}) {
+  const filter = queryCtx.getFilter();
+  const target = await queryCtx.model.findOne(filter).select('roleKey').lean().exec();
+  if (!target || target.roleKey !== RoleKey.SUPER_ADMIN) return;
+  const upd = queryCtx.getUpdate() ?? {};
+  const setObj = (upd.$set as Record<string, unknown> | undefined) ?? upd;
+  const unsetObj = (upd.$unset as Record<string, unknown> | undefined) ?? {};
+  for (const field of SUPER_ADMIN_IMMUTABLE_FIELDS) {
+    if (field in setObj || field in unsetObj) {
+      throw new Error(
+        `SUPER_ADMIN user record cannot be modified (${field}). Only password reset is permitted.`
+      );
+    }
+  }
+}
+
+UserSchema.pre('findOneAndUpdate', async function () {
+  await guardSuperAdminUpdate(this as unknown as Parameters<typeof guardSuperAdminUpdate>[0]);
+});
+
+UserSchema.pre('updateOne', async function () {
+  await guardSuperAdminUpdate(this as unknown as Parameters<typeof guardSuperAdminUpdate>[0]);
+});
 
 @Schema({ timestamps: true })
 export class Employee extends Document {
@@ -1529,8 +1625,11 @@ export const SubscriptionRecordSchema = SchemaFactory.createForClass(Subscriptio
 
 @Schema({ timestamps: true })
 export class IntegrationConfig extends Document {
-  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
-  tenantId!: Types.ObjectId;
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: false, index: true })
+  tenantId?: Types.ObjectId;
+
+  @Prop({ type: String, default: 'tenant' })
+  scope!: 'platform' | 'tenant';
 
   @Prop({ type: String, required: true })
   providerKey!: string;
@@ -4187,3 +4286,155 @@ export class PurchaseReturn extends Document {
   notes!: string;
 }
 export const PurchaseReturnSchema = SchemaFactory.createForClass(PurchaseReturn);
+
+// =========================================================================
+// PLATFORM GOVERNANCE: HELP DESK, BROADCASTS & GLOBAL SETTINGS
+// =========================================================================
+
+@Schema({ timestamps: true })
+export class TenantSupportTicket extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  tenantName!: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  ticketNumber!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  subject!: string;
+
+  @Prop({ type: String, required: true })
+  description!: string;
+
+  @Prop({ type: String, default: 'Technical' })
+  category!: 'Billing' | 'Technical' | 'Security' | 'Feature Request' | 'Account' | 'Operations';
+
+  @Prop({ type: String, default: 'Medium' })
+  priority!: 'Low' | 'Medium' | 'High' | 'Urgent';
+
+  @Prop({ type: String, default: 'Open' })
+  status!: 'Open' | 'In Progress' | 'Waiting on Tenant' | 'Resolved' | 'Closed';
+
+  @Prop({ type: String, default: '' })
+  createdByUserId!: string;
+
+  @Prop({ type: String, default: '' })
+  createdByName!: string;
+
+  @Prop({ type: String, default: '' })
+  createdByEmail!: string;
+
+  @Prop({ type: String, default: 'Platform Support' })
+  assignedToName!: string;
+
+  @Prop({ type: String, default: '' })
+  resolutionSummary!: string;
+
+  @Prop({
+    type: [
+      {
+        authorName: String,
+        authorRole: String,
+        isPlatformStaff: Boolean,
+        message: String,
+        createdAt: Date,
+      },
+    ],
+    default: [],
+  })
+  comments!: Array<{
+    authorName: string;
+    authorRole: string;
+    isPlatformStaff: boolean;
+    message: string;
+    createdAt: Date;
+  }>;
+}
+export const TenantSupportTicketSchema = SchemaFactory.createForClass(TenantSupportTicket);
+
+@Schema({ timestamps: true })
+export class PlatformBroadcast extends Document {
+  @Prop({ type: String, required: true, trim: true })
+  title!: string;
+
+  @Prop({ type: String, required: true })
+  message!: string;
+
+  @Prop({ type: String, default: 'info' })
+  severity!: 'info' | 'warning' | 'critical' | 'success';
+
+  @Prop({ type: String, default: 'ALL_TENANTS' })
+  targetScope!: 'ALL_TENANTS' | 'SPECIFIC_TENANTS';
+
+  @Prop({ type: [String], default: [] })
+  targetTenantIds!: string[];
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+
+  @Prop({ type: Date })
+  expiresAt?: Date;
+
+  @Prop({ type: String, default: 'Platform Super Admin' })
+  createdByName!: string;
+}
+export const PlatformBroadcastSchema = SchemaFactory.createForClass(PlatformBroadcast);
+
+@Schema({ timestamps: true })
+export class PlatformGlobalSettings extends Document {
+  @Prop({ type: String, unique: true, default: 'GLOBAL' })
+  key!: string;
+
+  @Prop({ type: String, default: 'RestroOS' })
+  appName!: string;
+
+  @Prop({ type: String, default: 'support@restroos.com' })
+  supportEmail!: string;
+
+  @Prop({ type: Boolean, default: false })
+  maintenanceMode!: boolean;
+
+  @Prop({ type: String, default: 'Platform is undergoing scheduled maintenance. Please check back shortly.' })
+  maintenanceMessage!: string;
+
+  @Prop({ type: String, default: 'NPR' })
+  defaultCurrency!: string;
+
+  @Prop({ type: String, default: 'Asia/Kathmandu' })
+  defaultTimezone!: string;
+
+  @Prop({ type: Number, default: 13 })
+  defaultTaxRate!: number;
+
+  @Prop({ type: Boolean, default: false })
+  isBootstrapped!: boolean;
+
+  @Prop({
+    type: Object,
+    default: {
+      minPasswordLength: 8,
+      requireUppercaseAndNumber: false,
+      enforceTwoFactorForAdmins: false,
+      sessionTimeoutMinutes: 480,
+      maxFailedLogins: 5,
+      allowCustomRoles: true,
+    },
+  })
+  securityPolicy!: {
+    minPasswordLength: number;
+    requireUppercaseAndNumber: boolean;
+    enforceTwoFactorForAdmins: boolean;
+    sessionTimeoutMinutes: number;
+    maxFailedLogins: number;
+    allowCustomRoles: boolean;
+  };
+
+  @Prop({ type: Object, default: () => ({ ...DEFAULT_TENANT_FEATURES }) })
+  defaultFeatureMatrix!: Record<string, boolean>;
+}
+export const PlatformGlobalSettingsSchema = SchemaFactory.createForClass(PlatformGlobalSettings);

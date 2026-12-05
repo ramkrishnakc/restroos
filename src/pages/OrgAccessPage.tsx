@@ -1,4 +1,10 @@
-import type { PaginationMeta, PermissionCatalogItem } from '@restro/shared';
+import {
+  ALL_BRANCH_ROLES,
+  PRIVILEGED_ADMIN_PERMISSIONS,
+  RoleKey,
+  type PaginationMeta,
+  type PermissionCatalogItem,
+} from '@restro/shared';
 import {
   ArrowDown,
   ArrowUp,
@@ -9,6 +15,7 @@ import {
   Copy,
   Edit2,
   KeyRound,
+  Lock,
   Plus,
   Search,
   Shield,
@@ -210,7 +217,7 @@ export function OrgAccessPage() {
       setAllDepts(res.data.items ?? []);
     }).catch(() => {});
     apiClient.get('/organization/roles', { params: { limit: 100 } }).then((res) => {
-      const items: RoleRow[] = res.data.items ?? [];
+      const items: RoleRow[] = (res.data.items ?? []).filter((r: RoleRow) => r.key !== RoleKey.SUPER_ADMIN);
       setAllRoles(items);
       if (Array.isArray(res.data.permissionCatalog)) {
         setCatalogMaster(res.data.permissionCatalog);
@@ -300,7 +307,7 @@ export function OrgAccessPage() {
           },
         })
         .then((res) => {
-          const list: RoleRow[] = res.data.items ?? [];
+          const list: RoleRow[] = (res.data.items ?? []).filter((r: RoleRow) => r.key !== RoleKey.SUPER_ADMIN);
           setRoles(list);
           setMeta(res.data.meta);
           if (Array.isArray(res.data.permissionCatalog)) {
@@ -503,7 +510,14 @@ export function OrgAccessPage() {
     setUEmail('');
     setUPhone('');
     setUPassword('');
-    setURoleKey(allRoles.find((r) => r.key !== 'SUPER_ADMIN')?.key ?? 'CASHIER_POS');
+    const defaultRole =
+      allRoles.find(
+        (r) =>
+          r.key !== RoleKey.SUPER_ADMIN &&
+          r.key !== RoleKey.TENANT_OWNER &&
+          r.key !== RoleKey.TENANT_ADMIN,
+      )?.key ?? 'CASHIER_POS';
+    setURoleKey(defaultRole);
     setUBranchId(branches[0]?._id ?? '');
     setUActive(true);
     setUserModalOpen(true);
@@ -516,7 +530,7 @@ export function OrgAccessPage() {
     setUPhone(u.phone || '');
     setUPassword('');
     setURoleKey(u.roleKey);
-    setUBranchId(u.branchId || '');
+    setUBranchId(u.branchId || (!ALL_BRANCH_ROLES.includes(u.roleKey) ? branches[0]?._id ?? '' : ''));
     setUActive(u.isActive);
     setUserModalOpen(true);
   };
@@ -659,10 +673,14 @@ export function OrgAccessPage() {
 
   const toggleModulePermsForRole = async (role: RoleRow, modulePerms: string[]) => {
     try {
-      const allSelected = modulePerms.every((p) => role.permissions.includes(p));
+      const allowedModulePerms = role.isSystem
+        ? modulePerms
+        : modulePerms.filter((p) => !(PRIVILEGED_ADMIN_PERMISSIONS as readonly string[]).includes(p));
+      if (allowedModulePerms.length === 0) return;
+      const allSelected = allowedModulePerms.every((p) => role.permissions.includes(p));
       const nextPerms = allSelected
-        ? role.permissions.filter((p) => !modulePerms.includes(p))
-        : Array.from(new Set([...role.permissions, ...modulePerms]));
+        ? role.permissions.filter((p) => !allowedModulePerms.includes(p))
+        : Array.from(new Set([...role.permissions, ...allowedModulePerms]));
       const res = await apiClient.patch(`/organization/roles/${role._id}`, { permissions: nextPerms });
       setSelectedRole(res.data);
       loadLookups();
@@ -1108,23 +1126,38 @@ export function OrgAccessPage() {
               key: 'actions',
               label: 'Actions',
               align: 'right',
-              render: (r) => (
-                <div className="inline-flex items-center gap-2.5">
-                  {canWriteUsers && (
-                    <>
-                      <button type="button" onClick={() => openEditUser(r)} className="text-xs font-medium text-accent hover:underline">
-                        Edit
-                      </button>
-                      <button type="button" onClick={() => toggleUserActive(r)} className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline">
-                        {r.isActive ? 'Suspend' : 'Activate'}
-                      </button>
-                      <button type="button" onClick={() => deleteUser(r)} className="text-xs font-medium text-rose-600 hover:underline">
-                        Delete
-                      </button>
-                    </>
-                  )}
-                </div>
-              ),
+              render: (r) => {
+                const isSingleton = r.roleKey === RoleKey.TENANT_OWNER || r.roleKey === RoleKey.TENANT_ADMIN;
+                const protectedActive = isSingleton && tenant?.status === 'Active';
+                return (
+                  <div className="inline-flex items-center gap-2.5">
+                    {canWriteUsers && (
+                      <>
+                        <button type="button" onClick={() => openEditUser(r)} className="text-xs font-medium text-accent hover:underline">
+                          Edit
+                        </button>
+                        {protectedActive ? (
+                          <span
+                            title="Tenant Owner and Tenant Admin cannot be suspended or removed while the tenant is Active"
+                            className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400"
+                          >
+                            <Lock className="w-3 h-3" /> Protected
+                          </span>
+                        ) : (
+                          <>
+                            <button type="button" onClick={() => toggleUserActive(r)} className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline">
+                              {r.isActive ? 'Suspend' : 'Activate'}
+                            </button>
+                            <button type="button" onClick={() => deleteUser(r)} className="text-xs font-medium text-rose-600 hover:underline">
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </>
+                    )}
+                  </div>
+                );
+              },
             },
           ]}
         />
@@ -1301,25 +1334,31 @@ export function OrgAccessPage() {
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             {perms.map((perm) => {
                               const checked = selectedRole.permissions.includes(perm.key);
+                              const isPrivileged = (PRIVILEGED_ADMIN_PERMISSIONS as readonly string[]).includes(perm.key);
+                              const lockedForCustom = !selectedRole.isSystem && isPrivileged;
                               return (
                                 <label
                                   key={perm.key}
-                                  className={`flex items-start gap-2.5 p-2.5 border rounded-lg text-xs cursor-pointer transition-colors ${
-                                    checked
-                                      ? 'border-emerald-500/40 bg-emerald-50/40 dark:bg-emerald-950/20'
-                                      : 'border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40'
+                                  className={`flex items-start gap-2.5 p-2.5 border rounded-lg text-xs transition-colors ${
+                                    lockedForCustom
+                                      ? 'opacity-50 cursor-not-allowed border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950'
+                                      : checked
+                                        ? 'cursor-pointer border-emerald-500/40 bg-emerald-50/40 dark:bg-emerald-950/20'
+                                        : 'cursor-pointer border-slate-200 dark:border-slate-800 hover:bg-slate-50 dark:hover:bg-slate-800/40'
                                   }`}
                                 >
                                   <input
                                     type="checkbox"
-                                    disabled={!canManageRoles}
+                                    disabled={!canManageRoles || lockedForCustom}
                                     checked={checked}
                                     onChange={() => togglePermission(selectedRole, perm.key)}
                                     className="mt-0.5 rounded border-slate-300"
                                   />
                                   <div className="min-w-0">
                                     <div className="font-medium text-slate-900 dark:text-slate-100">{perm.label}</div>
-                                    <div className="font-mono text-[10px] text-slate-500">{perm.key} · {perm.scope}</div>
+                                    <div className="font-mono text-[10px] text-slate-500">
+                                      {perm.key} · {lockedForCustom ? 'Reserved for Owner / Admin' : perm.scope}
+                                    </div>
                                   </div>
                                 </label>
                               );
@@ -1421,14 +1460,17 @@ export function OrgAccessPage() {
                       </td>
                       {matrixRoles.map((role) => {
                         const checked = (matrixDrafts[role._id] ?? []).includes(perm.key);
+                        const isPrivileged = (PRIVILEGED_ADMIN_PERMISSIONS as readonly string[]).includes(perm.key);
+                        const lockedForCustom = !role.isSystem && isPrivileged;
                         return (
                           <td key={`${perm.key}-${role._id}`} className="py-2 px-3 text-center">
                             <input
                               type="checkbox"
-                              disabled={!canManageRoles}
+                              disabled={!canManageRoles || lockedForCustom}
+                              title={lockedForCustom ? 'Reserved for Owner / Admin roles' : undefined}
                               checked={checked}
                               onChange={() => toggleMatrixCell(role._id, perm.key)}
-                              className="rounded border-slate-300 cursor-pointer"
+                              className="rounded border-slate-300 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                             />
                           </td>
                         );
@@ -1618,26 +1660,58 @@ export function OrgAccessPage() {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium mb-1">Assigned Role</label>
-              <select value={uRoleKey} onChange={(e) => setURoleKey(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {allRoles.map((r) => (
-                  <option key={r._id} value={r.key}>{r.name} ({r.key})</option>
-                ))}
+              <select
+                value={uRoleKey}
+                disabled={Boolean(editingUserId && (uRoleKey === RoleKey.TENANT_OWNER || uRoleKey === RoleKey.TENANT_ADMIN))}
+                onChange={(e) => {
+                  const nextRole = e.target.value;
+                  setURoleKey(nextRole);
+                  if (!ALL_BRANCH_ROLES.includes(nextRole) && !uBranchId && branches[0]?._id) {
+                    setUBranchId(branches[0]._id);
+                  }
+                }}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg disabled:opacity-60"
+              >
+                {allRoles
+                  .filter((r) => {
+                    if (r.key === RoleKey.SUPER_ADMIN) return false;
+                    if (!editingUserId && (r.key === RoleKey.TENANT_OWNER || r.key === RoleKey.TENANT_ADMIN)) {
+                      return false;
+                    }
+                    return true;
+                  })
+                  .map((r) => (
+                    <option key={r._id} value={r.key}>
+                      {r.name} ({r.key})
+                    </option>
+                  ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Primary Branch</label>
-              <select value={uBranchId} onChange={(e) => setUBranchId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                <option value="">All Branches</option>
+              <label className="block text-xs font-medium mb-1">
+                Primary Branch {!ALL_BRANCH_ROLES.includes(uRoleKey) && <span className="text-rose-500">*</span>}
+              </label>
+              <select
+                value={uBranchId}
+                required={!ALL_BRANCH_ROLES.includes(uRoleKey)}
+                onChange={(e) => setUBranchId(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {ALL_BRANCH_ROLES.includes(uRoleKey) && <option value="">All Branches</option>}
                 {branches.map((b) => (
-                  <option key={b._id} value={b._id}>{b.name} ({b.code})</option>
+                  <option key={b._id} value={b._id}>
+                    {b.name} ({b.code})
+                  </option>
                 ))}
               </select>
             </div>
           </div>
-          <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={uActive} onChange={(e) => setUActive(e.target.checked)} className="rounded" />
-            <span>Account Active (can sign in to workspace)</span>
-          </label>
+          {!(editingUserId && (uRoleKey === RoleKey.TENANT_OWNER || uRoleKey === RoleKey.TENANT_ADMIN) && tenant?.status === 'Active') && (
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={uActive} onChange={(e) => setUActive(e.target.checked)} className="rounded" />
+              <span>Account Active (can sign in to workspace)</span>
+            </label>
+          )}
           <div className="flex justify-end gap-2 pt-2">
             <button type="button" onClick={() => setUserModalOpen(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
             <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Save User</button>

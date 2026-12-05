@@ -103,6 +103,14 @@ export class OperationsController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
   @Post(['upload-image', 'upload-image/:productId'])
   @RequirePermissions('pos:write')
   @UseInterceptors(FileInterceptor('file', imageMulterOptions))
@@ -923,9 +931,10 @@ export class OperationsController {
     @CurrentUser() auth: AuthenticatedContext,
     @Query('branchId') branchId?: string
   ) {
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, branchId),
+    };
     const orders = await this.orderModel
       .find(filter)
       .sort({ createdAt: -1 })
@@ -983,10 +992,10 @@ export class OperationsController {
       'status',
       'orderStatus',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const channel = asCleanString(query.channel, 40);
     if (channel && channel !== 'All') {
       if (channel === 'Online') {
@@ -1023,7 +1032,7 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const order = await this.orderModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .lean()
       .exec();
     if (!order) throw new NotFoundException('Order not found');
@@ -1040,7 +1049,10 @@ export class OperationsController {
     @CurrentUser() auth: AuthenticatedContext,
     @Body() body: Record<string, unknown>
   ) {
-    const branchIdStr = asCleanString(body?.branchId, 64) || auth.branchId;
+    const branchIdStr =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64) || auth.branchId;
     if (!branchIdStr || !Types.ObjectId.isValid(branchIdStr)) {
       throw new BadRequestException('Select an active branch before placing an order.');
     }
@@ -1384,7 +1396,7 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const order = await this.orderModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .lean()
       .exec();
     if (!order) throw new NotFoundException('Order not found');
@@ -1423,7 +1435,7 @@ export class OperationsController {
 
     const order = await this.orderModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: tenantObj },
+        { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
         { $inc: { printCount: 1 }, $set: update },
         { returnDocument: 'after' }
       )
@@ -1477,7 +1489,7 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const order = await this.orderModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .exec();
     if (!order) throw new NotFoundException('Order not found');
 
@@ -1556,7 +1568,11 @@ export class OperationsController {
     const nextStatus = asCleanString(body?.kitchenStatus, 30) || 'Preparing';
     const order = await this.orderModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         { $set: { kitchenStatus: nextStatus } },
         { returnDocument: 'after' }
       )
@@ -1593,10 +1609,10 @@ export class OperationsController {
       'station',
       'prepDurationSec',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const station = asCleanString(query.category, 40);
     if (station && station !== 'All') filter.station = station;
     const status = asCleanString(query.status, 30);
@@ -1633,7 +1649,11 @@ export class OperationsController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid ticket id');
     const ticket = await this.ticketModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     if (!ticket) throw new NotFoundException('Ticket not found');
 
@@ -1692,11 +1712,7 @@ export class OperationsController {
     @Query() query: Record<string, unknown>
   ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const branchId = asCleanString(query?.branchId, 64);
-    const branchMatch =
-      branchId && Types.ObjectId.isValid(branchId)
-        ? { branchId: new Types.ObjectId(branchId) }
-        : {};
+    const branchMatch = this.branchScope(auth, query?.branchId);
 
     const [tickets, stations] = await Promise.all([
       this.ticketModel
@@ -2045,9 +2061,10 @@ export class OperationsController {
     @CurrentUser() auth: AuthenticatedContext,
     @Query('branchId') branchId?: string
   ) {
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, branchId),
+    };
     const tables = await this.tableModel.find(filter).sort({ tableNumber: 1 }).lean().exec();
 
     const totalTables = tables.length;
@@ -2275,7 +2292,10 @@ export class OperationsController {
 
       if (Object.keys(setFields).length > 0) {
         const res = await this.tableModel
-          .updateOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, { $set: setFields })
+          .updateOne(
+            { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+            { $set: setFields }
+          )
           .exec();
         if (res.matchedCount > 0) updatedCount += 1;
       }
@@ -2314,10 +2334,10 @@ export class OperationsController {
       ],
       'tableNumber'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const zone = asCleanString(query.zone, 60) || asCleanString(query.category, 60);
@@ -2347,7 +2367,10 @@ export class OperationsController {
     @CurrentUser() auth: AuthenticatedContext,
     @Body() body: Record<string, unknown>
   ) {
-    const branchIdStr = asCleanString(body?.branchId, 64) || auth.branchId;
+    const branchIdStr =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64) || auth.branchId;
     if (!branchIdStr || !Types.ObjectId.isValid(branchIdStr)) {
       throw new BadRequestException('Branch is required for floor table.');
     }
@@ -2478,7 +2501,7 @@ export class OperationsController {
 
     const updated = await this.tableModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: tenantObj },
+        { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
         { $set: update },
         { returnDocument: 'after' }
       )
@@ -2494,7 +2517,7 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid table id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const existing = await this.tableModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .lean()
       .exec();
     if (!existing) throw new NotFoundException('Table not found.');
@@ -2522,9 +2545,10 @@ export class OperationsController {
     @CurrentUser() auth: AuthenticatedContext,
     @Query('branchId') branchId?: string
   ) {
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, branchId),
+    };
     const all = await this.resModel.find(filter).sort({ reservationTime: 1 }).lean().exec();
 
     const todayStr = new Date().toISOString().slice(0, 10);
@@ -2579,10 +2603,10 @@ export class OperationsController {
     @CurrentUser() auth: AuthenticatedContext,
     @Query() query: Record<string, unknown>
   ) {
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const search = asCleanString(query.search, 80);
@@ -2666,10 +2690,10 @@ export class OperationsController {
       'reservationTime',
       'asc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const channel = asCleanString(query.channel, 40) || asCleanString(query.category, 40);
@@ -2706,7 +2730,7 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const reservation = await this.resModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .lean()
       .exec();
     if (!reservation) throw new NotFoundException('Reservation not found.');
@@ -2738,7 +2762,10 @@ export class OperationsController {
     @CurrentUser() auth: AuthenticatedContext,
     @Body() body: Record<string, unknown>
   ) {
-    const branchIdStr = asCleanString(body?.branchId, 64) || auth.branchId;
+    const branchIdStr =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64) || auth.branchId;
     if (!branchIdStr || !Types.ObjectId.isValid(branchIdStr))
       throw new BadRequestException('Branch is required.');
     const guestName = asCleanString(body?.guestName, 100);
@@ -2861,7 +2888,7 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const existing = await this.resModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .exec();
     if (!existing) throw new NotFoundException('Reservation not found.');
 
@@ -3030,7 +3057,7 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const existing = await this.resModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .lean()
       .exec();
     if (!existing) throw new NotFoundException('Reservation not found.');
@@ -3077,7 +3104,10 @@ export class OperationsController {
       'status',
       'createdAt',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -3101,11 +3131,15 @@ export class OperationsController {
     const clientName = asCleanString(body?.clientName, 100);
     if (!eventName || !clientName)
       throw new BadRequestException('Event and client names are required.');
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body.branchId, 64);
     return this.cateringModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
       branchId:
-        body.branchId && Types.ObjectId.isValid(String(body.branchId))
-          ? new Types.ObjectId(String(body.branchId))
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
           : undefined,
       eventName,
       clientName,
@@ -3130,7 +3164,11 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid catering id');
     return this.cateringModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         {
           $set: {
             ...(body.status ? { status: asCleanString(body.status, 30) } : {}),
@@ -3161,7 +3199,10 @@ export class OperationsController {
       'leadChef',
       'status',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -3183,11 +3224,15 @@ export class OperationsController {
   ) {
     const productName = asCleanString(body?.productName, 100);
     if (!productName) throw new BadRequestException('Product name is required.');
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body.branchId, 64);
     return this.batchModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
       branchId:
-        body.branchId && Types.ObjectId.isValid(String(body.branchId))
-          ? new Types.ObjectId(String(body.branchId))
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
           : undefined,
       batchCode: asCleanString(body?.batchCode, 30) || `BCH-${Date.now().toString().slice(-5)}`,
       productName,
@@ -3232,7 +3277,11 @@ export class OperationsController {
     if (body.notes !== undefined) setFields.notes = asCleanString(body.notes, 200);
     return this.batchModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         { $set: setFields },
         { returnDocument: 'after' }
       )
@@ -3255,7 +3304,10 @@ export class OperationsController {
       'deliveryFee',
       'status',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -3289,7 +3341,11 @@ export class OperationsController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid delivery id');
     return this.deliveryModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         {
           $set: {
             ...(body.riderName ? { riderName: asCleanString(body.riderName, 80) } : {}),

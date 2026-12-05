@@ -21,7 +21,14 @@ import {
 } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ALL_PERMISSIONS, PERMISSION_CATALOG } from '@restro/shared';
+import {
+  ALL_BRANCH_ROLES,
+  ALL_PERMISSIONS,
+  PERMISSION_CATALOG,
+  PRIVILEGED_ADMIN_PERMISSIONS,
+  RESERVED_ROLE_KEYS,
+  RoleKey,
+} from '@restro/shared';
 import { Model, Types } from 'mongoose';
 import crypto from 'node:crypto';
 import path from 'node:path';
@@ -42,6 +49,7 @@ import {
   escapeRegExp,
   hashPassword,
   parsePaginationAndSort,
+  validatePasswordAgainstPolicy,
 } from '../../common/security.ts';
 import {
   Branch,
@@ -51,6 +59,7 @@ import {
   FinancialAccount,
   LeaveRequest,
   PayrollRun,
+  PlatformGlobalSettings,
   Role,
   SalaryStructure,
   SubscriptionRecord,
@@ -83,6 +92,8 @@ export class OrganizationController {
     private readonly accountModel: Model<FinancialAccount>,
     @Inject(getModelToken(SalaryStructure.name))
     private readonly salaryStructModel: Model<SalaryStructure>,
+    @Inject(getModelToken(PlatformGlobalSettings.name))
+    private readonly globalSettingsModel: Model<PlatformGlobalSettings>,
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
@@ -99,15 +110,25 @@ export class OrganizationController {
     return undefined;
   }
 
-  private sanitizePermissions(rawPermissions: unknown, callerPermissions: string[]): string[] {
+  private sanitizePermissions(
+    rawPermissions: unknown,
+    callerPermissions: string[],
+    isCustomRole = false
+  ): string[] {
     const allowedSet = new Set<string>(ALL_PERMISSIONS);
     const canAssignPlatform = callerPermissions.includes('platform:manage');
+    const privilegedSet = new Set<string>(PRIVILEGED_ADMIN_PERMISSIONS);
     const list = Array.isArray(rawPermissions) ? rawPermissions : [];
     const deduped = Array.from(
       new Set(
         list
           .map(p => String(p).trim())
-          .filter(p => allowedSet.has(p) && (canAssignPlatform || p !== 'platform:manage'))
+          .filter(p => {
+            if (!allowedSet.has(p)) return false;
+            if (!canAssignPlatform && p === 'platform:manage') return false;
+            if (isCustomRole && privilegedSet.has(p)) return false;
+            return true;
+          })
       )
     );
     return deduped;
@@ -559,6 +580,9 @@ export class OrganizationController {
     );
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const filter: Record<string, unknown> = { tenantId: tenantObj };
+    if (!auth.hasAllBranchAccess && auth.enforcedBranchId) {
+      filter._id = new Types.ObjectId(auth.enforcedBranchId);
+    }
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -685,6 +709,9 @@ export class OrganizationController {
 
   @Post('branches/switch')
   async switchBranch(@CurrentUser() auth: AuthenticatedContext, @Body() body: { branchId?: string }) {
+    if (!auth.hasAllBranchAccess) {
+      throw new ForbiddenException('Branch selection is restricted to your assigned branch.');
+    }
     const branchId = asCleanString(body?.branchId, 64);
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const user = await this.userModel.findById(auth.userId).exec();
@@ -694,16 +721,13 @@ export class OrganizationController {
     if (branchId && Types.ObjectId.isValid(branchId)) {
       const branch = await this.branchModel.findOne({ _id: new Types.ObjectId(branchId), tenantId: tenantObj }).lean().exec();
       if (!branch) throw new BadRequestException('Branch not found.');
-
-      const canSwitchAny = auth.permissions.includes('platform:manage') || auth.permissions.includes('branches:manage') || user.isOwner || auth.roleKey === 'SUPER_ADMIN' || auth.roleKey === 'GENERAL_MANAGER';
-      if (!canSwitchAny && user.branchId && String(user.branchId) !== String(branch._id)) {
-        throw new BadRequestException('Branch selection is restricted by your role permissions.');
-      }
       targetBranchId = branch._id as Types.ObjectId;
     }
 
-    user.branchId = targetBranchId;
-    await user.save();
+    if (!auth.isSuperAdmin) {
+      user.branchId = targetBranchId;
+      await user.save();
+    }
     return { ok: true, branchId: targetBranchId ? String(targetBranchId) : null };
   }
 
@@ -775,19 +799,37 @@ export class OrganizationController {
     @CurrentUser() auth: AuthenticatedContext,
     @Body() body: { name?: string; key?: string; description?: string; permissions?: string[] }
   ) {
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    if (settings?.securityPolicy?.allowCustomRoles === false && !auth.isSuperAdmin) {
+      throw new ForbiddenException('Custom role creation is disabled by Platform Security policy.');
+    }
+
     const name = asCleanString(body?.name, 80);
     if (!name) throw new BadRequestException('Role name is required.');
     const key = (
       asCleanString(body?.key, 40).toUpperCase() || name.toUpperCase().replace(/[^A-Z0-9]+/g, '_')
     ).replace(/^_|_$/g, '');
     if (!key) throw new BadRequestException('Valid role key is required.');
+    if (RESERVED_ROLE_KEYS.includes(key)) {
+      throw new BadRequestException(`Role key "${key}" is reserved for a core system role.`);
+    }
 
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const duplicate = await this.roleModel.findOne({ tenantId: tenantObj, key }).lean().exec();
     if (duplicate)
       throw new BadRequestException(`Role key "${key}" already exists in this workspace.`);
 
-    const permissions = this.sanitizePermissions(body?.permissions, auth.permissions);
+    const requestedPerms = Array.isArray(body?.permissions) ? body.permissions : [];
+    const forbiddenRequested = requestedPerms.filter(p =>
+      (PRIVILEGED_ADMIN_PERMISSIONS as readonly string[]).includes(String(p))
+    );
+    if (forbiddenRequested.length > 0) {
+      throw new ForbiddenException(
+        `Custom roles cannot be granted admin/owner/platform permissions: ${forbiddenRequested.join(', ')}`
+      );
+    }
+
+    const permissions = this.sanitizePermissions(requestedPerms, auth.permissions, true);
 
     const role = await this.roleModel.create({
       tenantId: tenantObj,
@@ -805,7 +847,7 @@ export class OrganizationController {
       action: 'CREATE',
       resource: 'Role',
       resourceId: String(role._id),
-      summary: `Created RBAC role ${role.name} (${role.key}) with ${permissions.length} permissions`,
+      summary: `Created custom role ${role.name} (${role.key}) with ${permissions.length} permissions`,
     });
     return role;
   }
@@ -817,6 +859,11 @@ export class OrganizationController {
     @Param('id') id: string,
     @Body() body: { name?: string; key?: string }
   ) {
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    if (settings?.securityPolicy?.allowCustomRoles === false && !auth.isSuperAdmin) {
+      throw new ForbiddenException('Custom role creation is disabled by Platform Security policy.');
+    }
+
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid role id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const source = await this.roleModel
@@ -828,7 +875,10 @@ export class OrganizationController {
     const name = asCleanString(body?.name, 80) || `${source.name} (Copy)`;
     const baseKey = asCleanString(body?.key, 40).toUpperCase() || `${source.key}_COPY`;
     const uniqueKey = `${baseKey.replace(/[^A-Z0-9_]/g, '_')}_${Date.now().toString().slice(-3)}`;
-    const permissions = this.sanitizePermissions(source.permissions, auth.permissions);
+    if (RESERVED_ROLE_KEYS.includes(uniqueKey)) {
+      throw new BadRequestException('Cloned role key cannot match a reserved system role key.');
+    }
+    const permissions = this.sanitizePermissions(source.permissions, auth.permissions, true);
 
     const cloned = await this.roleModel.create({
       tenantId: tenantObj,
@@ -846,7 +896,7 @@ export class OrganizationController {
       action: 'CREATE',
       resource: 'Role',
       resourceId: String(cloned._id),
-      summary: `Cloned role ${source.name} into ${cloned.name}`,
+      summary: `Cloned role ${source.name} into custom role ${cloned.name}`,
     });
     return cloned;
   }
@@ -866,21 +916,25 @@ export class OrganizationController {
       .exec();
     if (!existing) throw new NotFoundException('Role not found.');
 
-    if (existing.key === 'SUPER_ADMIN' && !auth.permissions.includes('platform:manage')) {
-      throw new ForbiddenException(
-        'Only a Platform Super Admin can modify the Platform Super Admin role.'
-      );
+    if (existing.key === RoleKey.SUPER_ADMIN) {
+      throw new ForbiddenException('The Platform Super Admin role cannot be modified here.');
     }
 
-    let permissions = Array.isArray(body?.permissions)
-      ? this.sanitizePermissions(body.permissions, auth.permissions)
+    const isCustomRole = !existing.isSystem;
+    if (isCustomRole && Array.isArray(body?.permissions)) {
+      const forbiddenRequested = body.permissions.filter(p =>
+        (PRIVILEGED_ADMIN_PERMISSIONS as readonly string[]).includes(String(p))
+      );
+      if (forbiddenRequested.length > 0) {
+        throw new ForbiddenException(
+          `Custom roles cannot be granted admin/owner/platform permissions: ${forbiddenRequested.join(', ')}`
+        );
+      }
+    }
+
+    const permissions = Array.isArray(body?.permissions)
+      ? this.sanitizePermissions(body.permissions, auth.permissions, isCustomRole)
       : undefined;
-
-    if (permissions && existing.key === 'SUPER_ADMIN') {
-      permissions = Array.from(
-        new Set([...permissions, 'platform:manage', 'roles:manage', 'users:write', 'users:read'])
-      );
-    }
 
     const updated = await this.roleModel
       .findOneAndUpdate(
@@ -1041,16 +1095,9 @@ export class OrganizationController {
           .findOne({ _id: new Types.ObjectId(roleId), tenantId: tenantObj })
           .exec();
         if (!role) return false;
-        if (role.key === 'SUPER_ADMIN' && !auth.permissions.includes('platform:manage'))
-          return false;
-
-        let nextPerms = this.sanitizePermissions(entry.permissions, auth.permissions);
-        if (role.key === 'SUPER_ADMIN') {
-          nextPerms = Array.from(
-            new Set([...nextPerms, 'platform:manage', 'roles:manage', 'users:write', 'users:read'])
-          );
-        }
-        role.permissions = nextPerms;
+        if (role.key === RoleKey.SUPER_ADMIN) return false;
+        const isCustomRole = !role.isSystem;
+        role.permissions = this.sanitizePermissions(entry.permissions, auth.permissions, isCustomRole);
         await role.save();
         return true;
       })
@@ -1088,7 +1135,9 @@ export class OrganizationController {
     if (statusFilter === 'Inactive') filter.isActive = false;
     const roleFilter = asCleanString(query.roleKey, 40) || asCleanString(query.category, 40);
     if (roleFilter && roleFilter !== 'All') filter.roleKey = roleFilter;
-    const branchId = asCleanString(query.branchId, 64);
+    const branchId = !auth.hasAllBranchAccess && auth.enforcedBranchId
+      ? auth.enforcedBranchId
+      : asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId))
       filter.branchId = new Types.ObjectId(branchId);
 
@@ -1142,16 +1191,26 @@ export class OrganizationController {
     const name = asCleanString(body?.name, 80);
     const email = asCleanString(body?.email, 120).toLowerCase();
     const password = typeof body?.password === 'string' ? body.password : '';
-    if (!name || !email || !email.includes('@') || password.length < 6) {
-      throw new BadRequestException('Valid name, email, and password (min 6 chars) are required.');
+    const settings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec();
+    const policyErr = validatePasswordAgainstPolicy(password, settings?.securityPolicy);
+    if (!name || !email || !email.includes('@') || policyErr) {
+      throw new BadRequestException(policyErr || 'Valid name, email, and password are required.');
+    }
+
+    const requestedRoleKey = asCleanString(body?.roleKey, 40) || 'CASHIER_POS';
+    if (requestedRoleKey === RoleKey.SUPER_ADMIN) {
+      throw new ForbiddenException(
+        'Only a single Platform Super Admin can exist in the application and cannot be created under a tenant.'
+      );
     }
 
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const [exists, sub, currentUsersCount, tenant] = await Promise.all([
+    const [exists, sub, currentUsersCount, tenant, targetRole] = await Promise.all([
       this.userModel.findOne({ email }).lean().exec(),
       this.subModel.findOne({ tenantId: tenantObj }).lean().exec(),
       this.userModel.countDocuments({ tenantId: tenantObj }).exec(),
       this.tenantModel.findById(tenantObj).lean().exec(),
+      this.roleModel.findOne({ tenantId: tenantObj, key: requestedRoleKey }).lean().exec(),
     ]);
     if (exists) throw new BadRequestException('A user with this email already exists.');
     if (sub && currentUsersCount >= (sub.maxUsers || 150)) {
@@ -1159,25 +1218,25 @@ export class OrganizationController {
         `Subscription user limit reached (${sub.maxUsers} max users). Upgrade plan to add more users.`
       );
     }
-
-    const requestedRoleKey = asCleanString(body?.roleKey, 40) || 'CASHIER_POS';
-    const targetRole = await this.roleModel
-      .findOne({ tenantId: tenantObj, key: requestedRoleKey })
-      .lean()
-      .exec();
-    if (!targetRole)
+    if (!targetRole) {
       throw new BadRequestException(
         `Role "${requestedRoleKey}" does not exist in this organization.`
       );
-    if (
-      (targetRole.permissions.includes('platform:manage') || targetRole.key === 'SUPER_ADMIN') &&
-      !auth.permissions.includes('platform:manage')
-    ) {
-      throw new ForbiddenException(
-        'Only a Platform Super Admin can assign the Platform Super Admin role.'
-      );
     }
 
+    if (requestedRoleKey === RoleKey.TENANT_OWNER || requestedRoleKey === RoleKey.TENANT_ADMIN) {
+      const existingSingleton = await this.userModel
+        .findOne({ tenantId: tenantObj, roleKey: requestedRoleKey })
+        .lean()
+        .exec();
+      if (existingSingleton) {
+        throw new BadRequestException(
+          `Only a single ${requestedRoleKey === RoleKey.TENANT_OWNER ? 'Tenant Owner' : 'Tenant Admin'} is allowed per tenant.`
+        );
+      }
+    }
+
+    const isAllBranchRole = ALL_BRANCH_ROLES.includes(targetRole.key);
     let validBranchId: Types.ObjectId | undefined;
     if (body.branchId && Types.ObjectId.isValid(body.branchId)) {
       const br = await this.branchModel
@@ -1185,6 +1244,11 @@ export class OrganizationController {
         .lean()
         .exec();
       if (br) validBranchId = br._id as Types.ObjectId;
+    }
+    if (!isAllBranchRole && !validBranchId) {
+      throw new BadRequestException(
+        `Branch assignment is required for role "${targetRole.name}".`
+      );
     }
 
     const verificationToken = crypto.randomBytes(32).toString('hex');
@@ -1195,6 +1259,7 @@ export class OrganizationController {
       email,
       passwordHash: hashPassword(password),
       roleKey: targetRole.key,
+      isOwner: targetRole.key === RoleKey.TENANT_OWNER,
       phone: asCleanString(body?.phone, 40),
       isActive: body?.isActive !== false,
       isEmailVerified: false,
@@ -1264,10 +1329,21 @@ export class OrganizationController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid user id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const existing = await this.userModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
-      .exec();
+    const [existing, tenant, settings] = await Promise.all([
+      this.userModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).exec(),
+      this.tenantModel.findById(tenantObj).lean().exec(),
+      this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec(),
+    ]);
     if (!existing) throw new NotFoundException('User not found.');
+    if (existing.roleKey === RoleKey.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform Super Admin account cannot be modified.');
+    }
+
+    const isTenantActive = tenant?.status !== 'Suspended';
+    const isSingletonAccount =
+      existing.roleKey === RoleKey.TENANT_OWNER ||
+      existing.roleKey === RoleKey.TENANT_ADMIN ||
+      existing.isOwner;
 
     const update: Record<string, unknown> = {};
     if (body.name !== undefined) {
@@ -1289,55 +1365,71 @@ export class OrganizationController {
     }
     if (body.phone !== undefined) update.phone = asCleanString(body.phone, 40);
 
-    if (body.roleKey !== undefined) {
+    let effectiveRoleKey = existing.roleKey;
+    if (body.roleKey !== undefined && body.roleKey !== existing.roleKey) {
       const nextRoleKey = asCleanString(body.roleKey, 40);
+      if (nextRoleKey === RoleKey.SUPER_ADMIN) {
+        throw new ForbiddenException('Cannot assign Platform Super Admin role.');
+      }
+      if (isSingletonAccount && isTenantActive) {
+        throw new BadRequestException(
+          `Cannot change the role of ${existing.roleKey} while the tenant is Active.`
+        );
+      }
+      if (nextRoleKey === RoleKey.TENANT_OWNER || nextRoleKey === RoleKey.TENANT_ADMIN) {
+        const dupSingleton = await this.userModel
+          .findOne({ tenantId: tenantObj, roleKey: nextRoleKey, _id: { $ne: existing._id } })
+          .lean()
+          .exec();
+        if (dupSingleton) {
+          throw new BadRequestException(
+            `Only a single ${nextRoleKey === RoleKey.TENANT_OWNER ? 'Tenant Owner' : 'Tenant Admin'} is allowed per tenant.`
+          );
+        }
+      }
       const roleDoc = await this.roleModel
         .findOne({ tenantId: tenantObj, key: nextRoleKey })
         .lean()
         .exec();
       if (!roleDoc) throw new BadRequestException(`Role "${nextRoleKey}" not found.`);
-      if (
-        (roleDoc.permissions.includes('platform:manage') || roleDoc.key === 'SUPER_ADMIN') &&
-        !auth.permissions.includes('platform:manage')
-      ) {
-        throw new ForbiddenException(
-          'Only a Platform Super Admin can assign a platform-admin role.'
-        );
-      }
-      if (
-        existing.isOwner &&
-        nextRoleKey !== existing.roleKey &&
-        !auth.permissions.includes('platform:manage')
-      ) {
-        throw new ForbiddenException('Cannot downgrade the workspace owner role.');
-      }
       update.roleKey = roleDoc.key;
+      update.isOwner = roleDoc.key === RoleKey.TENANT_OWNER;
+      effectiveRoleKey = roleDoc.key;
     }
 
     if (body.isActive !== undefined) {
-      if (!body.isActive && (existing.isOwner || String(existing._id) === auth.userId)) {
-        throw new BadRequestException(
-          'Cannot deactivate the primary owner or your own active session.'
-        );
+      if (!body.isActive) {
+        if (String(existing._id) === auth.userId) {
+          throw new BadRequestException('You cannot suspend or deactivate your own active session.');
+        }
+        if (isSingletonAccount && isTenantActive) {
+          throw new BadRequestException(
+            `${existing.roleKey === RoleKey.TENANT_ADMIN ? 'Tenant Admin' : 'Tenant Owner'} cannot be suspended while the tenant is Active.`
+          );
+        }
       }
       update.isActive = Boolean(body.isActive);
     }
 
     if (body.branchId !== undefined) {
       if (body.branchId === '' || body.branchId === null) {
+        if (!ALL_BRANCH_ROLES.includes(effectiveRoleKey)) {
+          throw new BadRequestException('A valid branch assignment is required for this role.');
+        }
         update.branchId = undefined;
       } else if (Types.ObjectId.isValid(body.branchId)) {
         const br = await this.branchModel
           .findOne({ _id: new Types.ObjectId(body.branchId), tenantId: tenantObj })
           .lean()
           .exec();
-        if (br) update.branchId = br._id;
+        if (!br) throw new BadRequestException('Branch not found in this tenant.');
+        update.branchId = br._id;
       }
     }
 
     if (typeof body.password === 'string' && body.password.trim().length > 0) {
-      if (body.password.length < 6)
-        throw new BadRequestException('New password must be at least 6 characters.');
+      const pwErr = validatePasswordAgainstPolicy(body.password, settings?.securityPolicy);
+      if (pwErr) throw new BadRequestException(pwErr);
       update.passwordHash = hashPassword(body.password);
     }
 
@@ -1369,13 +1461,25 @@ export class OrganizationController {
   async deleteUser(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid user id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const existing = await this.userModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
-      .lean()
-      .exec();
+    const [existing, tenant] = await Promise.all([
+      this.userModel.findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }).lean().exec(),
+      this.tenantModel.findById(tenantObj).lean().exec(),
+    ]);
     if (!existing) throw new NotFoundException('User not found.');
-    if (existing.isOwner)
-      throw new BadRequestException('Workspace owner account cannot be deleted.');
+    if (existing.roleKey === RoleKey.SUPER_ADMIN) {
+      throw new ForbiddenException('Platform Super Admin account cannot be removed.');
+    }
+    const isTenantActive = tenant?.status !== 'Suspended';
+    if (
+      isTenantActive &&
+      (existing.isOwner ||
+        existing.roleKey === RoleKey.TENANT_OWNER ||
+        existing.roleKey === RoleKey.TENANT_ADMIN)
+    ) {
+      throw new BadRequestException(
+        `${existing.roleKey === RoleKey.TENANT_ADMIN ? 'Tenant Admin' : 'Tenant Owner'} cannot be removed while the tenant is Active.`
+      );
+    }
     if (String(existing._id) === auth.userId)
       throw new BadRequestException('You cannot delete your own active account.');
 
@@ -1412,7 +1516,9 @@ export class OrganizationController {
       'createdAt',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
+    const branchId = !auth.hasAllBranchAccess && auth.enforcedBranchId
+      ? auth.enforcedBranchId
+      : asCleanString(query.branchId, 64);
     if (branchId && Types.ObjectId.isValid(branchId))
       filter.branchId = new Types.ObjectId(branchId);
     const status = asCleanString(query.status, 30);
@@ -1460,7 +1566,9 @@ export class OrganizationController {
       }
     }
 
-    const branchIdStr = asCleanString(body?.branchId, 64);
+    const branchIdStr = !auth.hasAllBranchAccess && auth.enforcedBranchId
+      ? auth.enforcedBranchId
+      : asCleanString(body?.branchId, 64);
     const branch =
       branchIdStr && Types.ObjectId.isValid(branchIdStr)
         ? await this.branchModel
@@ -1627,6 +1735,11 @@ export class OrganizationController {
       'status',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    if (!auth.hasAllBranchAccess && auth.enforcedBranchId) {
+      filter.branchId = new Types.ObjectId(auth.enforcedBranchId);
+    } else if (asCleanString(query.branchId, 64) && Types.ObjectId.isValid(String(query.branchId))) {
+      filter.branchId = new Types.ObjectId(String(query.branchId));
+    }
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -1732,6 +1845,11 @@ export class OrganizationController {
       'status',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    if (!auth.hasAllBranchAccess && auth.enforcedBranchId) {
+      filter.branchId = new Types.ObjectId(auth.enforcedBranchId);
+    } else if (asCleanString(query.branchId, 64) && Types.ObjectId.isValid(String(query.branchId))) {
+      filter.branchId = new Types.ObjectId(String(query.branchId));
+    }
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {

@@ -1,4 +1,10 @@
-import type { AuthUserDTO, OfflineSyncMutation, SelectedModifierDTO, TenantThemeConfig } from '@restro/shared';
+import {
+  RESERVED_ROLE_KEYS,
+  type AuthUserDTO,
+  type OfflineSyncMutation,
+  type SelectedModifierDTO,
+  type TenantThemeConfig,
+} from '@restro/shared';
 import type { Dispatch } from 'redux';
 import { apiClient } from '../services/api';
 
@@ -14,6 +20,7 @@ export interface TenantRecord {
   status: string;
   subscriptionPlan: string;
   themeConfig: TenantThemeConfig;
+  featureMatrix?: Record<string, boolean>;
   legalName?: string;
   panNumber?: string;
   vatNumber?: string;
@@ -22,6 +29,17 @@ export interface TenantRecord {
   serviceChargeRate?: number;
   irdInvoicePrefix?: string;
   irdCbmsEnabled?: boolean;
+}
+
+export interface PlatformBroadcastItem {
+  _id: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'critical' | 'success';
+  targetScope: 'ALL_TENANTS' | 'SPECIFIC_TENANTS';
+  createdByName?: string;
+  createdAt?: string;
+  expiresAt?: string;
 }
 
 export interface BranchRecord {
@@ -59,6 +77,7 @@ export const WORKSPACE_SET_CONTEXT = 'workspace/SET_CONTEXT' as const;
 export const WORKSPACE_SET_ACTIVE_BRANCH = 'workspace/SET_ACTIVE_BRANCH' as const;
 export const WORKSPACE_SET_THEME = 'workspace/SET_THEME' as const;
 export const WORKSPACE_SET_PERSPECTIVE = 'workspace/SET_PERSPECTIVE' as const;
+export const WORKSPACE_SET_BROADCASTS = 'workspace/SET_BROADCASTS' as const;
 
 export const POS_ADD_ITEM = 'pos/ADD_ITEM' as const;
 export const POS_UPDATE_QTY = 'pos/UPDATE_QTY' as const;
@@ -108,6 +127,10 @@ export function setRolePerspectiveAction(roleKey: string) {
   return { type: WORKSPACE_SET_PERSPECTIVE, payload: roleKey };
 }
 
+export function setActiveBroadcastsAction(broadcasts: PlatformBroadcastItem[]) {
+  return { type: WORKSPACE_SET_BROADCASTS, payload: broadcasts };
+}
+
 export function posAddCartItemAction(item: CartItem) {
   return { type: POS_ADD_ITEM, payload: item };
 }
@@ -146,14 +169,17 @@ export function removeSyncedMutationsAction(ids: string[]) {
 
 export function fetchWorkspaceContext() {
   return async (dispatch: Dispatch) => {
-    const [meRes, tenantsRes] = await Promise.all([
+    const [meRes, tenantsRes, broadcastsRes] = await Promise.all([
       apiClient.get('/auth/me'),
       apiClient.get('/platform/tenants?limit=50'),
+      apiClient.get('/platform/broadcasts?scope=active').catch(() => ({ data: { items: [] } })),
     ]);
     const { user, tenant, branches } = meRes.data;
     const tenants = tenantsRes.data.items ?? (tenant ? [tenant] : []);
-    const defaultBranchId =
-      user.branchId || branches.find((b: BranchRecord) => b.isFlagship)?._id || branches[0]?._id || '';
+    const hasAllBranches = Boolean(user.hasAllBranchAccess);
+    const defaultBranchId = !hasAllBranches
+      ? user.branchId || branches[0]?._id || ''
+      : user.branchId || branches.find((b: BranchRecord) => b.isFlagship)?._id || branches[0]?._id || '';
 
     dispatch(updateUserAction(user));
     dispatch(
@@ -164,23 +190,28 @@ export function fetchWorkspaceContext() {
         activeBranchId: defaultBranchId,
       }),
     );
+    dispatch(setActiveBroadcastsAction(broadcastsRes.data?.items ?? []));
     if (tenant?.themeConfig) {
       dispatch(setThemeAction(tenant.themeConfig));
     }
-    dispatch(setRolePerspectiveAction(user.roleKey));
+    const perspective = RESERVED_ROLE_KEYS.includes(user.roleKey) ? user.roleKey : 'CUSTOM';
+    dispatch(setRolePerspectiveAction(perspective));
   };
 }
 
 export function switchTenantThunk(tenantId: string) {
   return async (dispatch: Dispatch) => {
-    const [meRes, tenantsRes] = await Promise.all([
+    const [meRes, tenantsRes, broadcastsRes] = await Promise.all([
       apiClient.get('/auth/me', { headers: { 'x-tenant-id': tenantId } }),
       apiClient.get('/platform/tenants?limit=50'),
+      apiClient
+        .get('/platform/broadcasts?scope=active', { headers: { 'x-tenant-id': tenantId } })
+        .catch(() => ({ data: { items: [] } })),
     ]);
     const { user, tenant, branches } = meRes.data;
     const tenants = tenantsRes.data.items ?? [];
     const defaultBranchId = branches.find((b: BranchRecord) => b.isFlagship)?._id || branches[0]?._id || '';
-    dispatch(updateUserAction({ ...user, tenantId }));
+    dispatch(updateUserAction({ ...user, activeTenantId: tenantId }));
     dispatch(
       setWorkspaceContextAction({
         tenant,
@@ -189,6 +220,7 @@ export function switchTenantThunk(tenantId: string) {
         activeBranchId: defaultBranchId,
       }),
     );
+    dispatch(setActiveBroadcastsAction(broadcastsRes.data?.items ?? []));
     if (tenant?.themeConfig) {
       dispatch(setThemeAction(tenant.themeConfig));
     }

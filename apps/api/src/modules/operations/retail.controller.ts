@@ -61,15 +61,27 @@ export class RetailController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
   @Get('dashboard')
-  async getDashboard(@CurrentUser() auth: AuthenticatedContext) {
+  async getDashboard(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query('branchId') branchId?: string
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchMatch = this.branchScope(auth, branchId);
     const [products, brands, bundles, zones, serials, returns, services, warranties] =
       await Promise.all([
         this.menuModel.find({ tenantId: tenantObj, itemType: 'retail' }).lean().exec(),
         this.brandModel.find({ tenantId: tenantObj }).lean().exec(),
         this.bundleModel.find({ tenantId: tenantObj }).lean().exec(),
-        this.layoutModel.find({ tenantId: tenantObj }).lean().exec(),
+        this.layoutModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
         this.serialModel.find({ tenantId: tenantObj }).lean().exec(),
         this.returnModel.find({ tenantId: tenantObj }).sort({ createdAt: -1 }).lean().exec(),
         this.serviceModel.find({ tenantId: tenantObj }).sort({ createdAt: -1 }).lean().exec(),
@@ -329,7 +341,10 @@ export class RetailController {
       'zoneCode',
       'asc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status === 'Active') filter.isActive = true;
     else if (status === 'Inactive') filter.isActive = false;
@@ -364,12 +379,17 @@ export class RetailController {
     const zoneType = allowedTypes.includes(body?.zoneType as (typeof allowedTypes)[number])
       ? (body.zoneType as (typeof allowedTypes)[number])
       : 'Wall Bay';
+    const resolvedBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? new Types.ObjectId(auth.enforcedBranchId)
+        : body?.branchId && Types.ObjectId.isValid(String(body.branchId))
+          ? new Types.ObjectId(String(body.branchId))
+          : auth.branchId && Types.ObjectId.isValid(auth.branchId)
+            ? new Types.ObjectId(auth.branchId)
+            : undefined;
     return this.layoutModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId:
-        body?.branchId && Types.ObjectId.isValid(String(body.branchId))
-          ? new Types.ObjectId(String(body.branchId))
-          : undefined,
+      branchId: resolvedBranchId,
       zoneName,
       zoneCode: asCleanString(body?.zoneCode, 20) || `ZN-${Date.now().toString().slice(-4)}`,
       zoneType,
@@ -392,7 +412,11 @@ export class RetailController {
   async deleteLayoutZone(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid layout zone id');
     await this.layoutModel
-      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .deleteOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     return { ok: true };
   }

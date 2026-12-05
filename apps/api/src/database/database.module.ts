@@ -92,6 +92,10 @@ import {
   PayrollPeriodSchema,
   PayrollRun,
   PayrollRunSchema,
+  PlatformBroadcast,
+  PlatformBroadcastSchema,
+  PlatformGlobalSettings,
+  PlatformGlobalSettingsSchema,
   PosOrder,
   PosOrderSchema,
   PriceList,
@@ -164,6 +168,8 @@ import {
   TaxCategorySchema,
   Tenant,
   TenantSchema,
+  TenantSupportTicket,
+  TenantSupportTicketSchema,
   UnitOfMeasurement,
   UnitOfMeasurementSchema,
   User,
@@ -292,6 +298,9 @@ const FEATURE_MODELS = MongooseModule.forFeature([
   { name: PurchaseReturn.name, schema: PurchaseReturnSchema },
   { name: SupplierCatalogItem.name, schema: SupplierCatalogItemSchema },
   { name: SupplierInvoice.name, schema: SupplierInvoiceSchema },
+  { name: TenantSupportTicket.name, schema: TenantSupportTicketSchema },
+  { name: PlatformBroadcast.name, schema: PlatformBroadcastSchema },
+  { name: PlatformGlobalSettings.name, schema: PlatformGlobalSettingsSchema },
 ]);
 
 @Global()

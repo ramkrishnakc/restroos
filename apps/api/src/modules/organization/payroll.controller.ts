@@ -58,18 +58,27 @@ export class PayrollController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
   @Get('dashboard')
   @RequirePermissions('payroll:read')
-  async getDashboard(@CurrentUser() auth: AuthenticatedContext) {
+  async getDashboard(@CurrentUser() auth: AuthenticatedContext, @Query('branchId') branchId?: string) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const branchMatch = this.branchScope(auth, branchId);
     const [slips, runs, periods, structures, payments, employees] = await Promise.all([
-      this.slipModel.find({ tenantId }).sort({ createdAt: -1 }).lean().exec(),
+      this.slipModel.find({ tenantId, ...branchMatch }).sort({ createdAt: -1 }).lean().exec(),
       this.batchRunModel.find({ tenantId }).sort({ createdAt: -1 }).lean().exec(),
       this.periodModel.find({ tenantId }).sort({ startDate: -1 }).lean().exec(),
       this.structureModel.find({ tenantId }).sort({ name: 1 }).lean().exec(),
       this.paymentModel.find({ tenantId }).sort({ paidAt: -1 }).lean().exec(),
       this.empModel
-        .find({ tenantId, status: { $ne: 'Terminated' } })
+        .find({ tenantId, status: { $ne: 'Terminated' }, ...branchMatch })
         .lean()
         .exec(),
     ]);
@@ -285,7 +294,11 @@ export class PayrollController {
     if (empIds.length === 0) throw new BadRequestException('Select at least one employee.');
     await this.empModel
       .updateMany(
-        { _id: { $in: empIds.map(eid => new Types.ObjectId(eid)) }, tenantId },
+        {
+          _id: { $in: empIds.map(eid => new Types.ObjectId(eid)) },
+          tenantId,
+          ...this.branchScope(auth),
+        },
         { $set: { salaryStructureId: String(structure._id), salaryStructureName: structure.name } }
       )
       .exec();
@@ -458,7 +471,7 @@ export class PayrollController {
       .exec();
     if (!run) throw new NotFoundException('Payroll run not found.');
     const slips = await this.slipModel
-      .find({ tenantId, batchRunId: String(run._id) })
+      .find({ tenantId, batchRunId: String(run._id), ...this.branchScope(auth) })
       .sort({ employeeName: 1 })
       .lean()
       .exec();
@@ -489,7 +502,11 @@ export class PayrollController {
     const departmentFilter = asCleanString(body?.departmentFilter, 80) || 'All Departments';
     const overtimeHoursDefault = asPositiveNumber(body?.defaultOvertimeHours, 2);
 
-    const empFilter: Record<string, unknown> = { tenantId, status: 'Active' };
+    const empFilter: Record<string, unknown> = {
+      tenantId,
+      status: 'Active',
+      ...this.branchScope(auth, body?.branchId),
+    };
     if (departmentFilter && departmentFilter !== 'All Departments') {
       empFilter.departmentName = departmentFilter;
     }
@@ -719,7 +736,11 @@ export class PayrollController {
     const method = asCleanString(body?.paymentMethod, 40) || 'Bank Transfer';
     const refBase = asCleanString(body?.paymentReference, 60);
 
-    const slipQuery: Record<string, unknown> = { tenantId, status: 'Pending' };
+    const slipQuery: Record<string, unknown> = {
+      tenantId,
+      status: 'Pending',
+      ...this.branchScope(auth),
+    };
     if (body?.slipId) {
       if (!Types.ObjectId.isValid(body.slipId)) throw new BadRequestException('Invalid slip id');
       slipQuery._id = new Types.ObjectId(body.slipId);
@@ -854,7 +875,10 @@ export class PayrollController {
       'netPay',
       'status',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const periodLabel = asCleanString(query.periodLabel, 80);

@@ -30,6 +30,8 @@ export const ALL_PERMISSIONS = [
   'users:read',
   'users:write',
   'roles:manage',
+  'support:read',
+  'support:write',
   'pos:read',
   'pos:write',
   'kitchen:read',
@@ -73,6 +75,134 @@ export const ALL_PERMISSIONS = [
 ] as const;
 
 export type Permission = (typeof ALL_PERMISSIONS)[number];
+
+export const RESERVED_ROLE_KEYS: string[] = Object.values(RoleKey);
+
+export const ALL_BRANCH_ROLES: string[] = [
+  RoleKey.SUPER_ADMIN,
+  RoleKey.TENANT_OWNER,
+  RoleKey.TENANT_ADMIN,
+];
+
+export const PRIVILEGED_ADMIN_PERMISSIONS: Permission[] = [
+  'platform:manage',
+  'tenant:manage',
+  'branch:manage',
+  'subscriptions:manage',
+  'users:write',
+  'roles:manage',
+  'integrations:manage',
+  'theme:manage',
+];
+
+export const ROLE_DEFAULT_PERMISSIONS: Record<RoleKey, Permission[]> = {
+  [RoleKey.SUPER_ADMIN]: [...ALL_PERMISSIONS],
+  [RoleKey.TENANT_OWNER]: ALL_PERMISSIONS.filter((p) => p !== 'platform:manage'),
+  [RoleKey.TENANT_ADMIN]: ALL_PERMISSIONS.filter((p) => p !== 'platform:manage'),
+  [RoleKey.GENERAL_MANAGER]: [
+    'users:read',
+    'support:read',
+    'support:write',
+    'pos:read',
+    'pos:write',
+    'kitchen:read',
+    'kitchen:write',
+    'tables:read',
+    'tables:write',
+    'reservations:read',
+    'reservations:write',
+    'catering:read',
+    'catering:write',
+    'production:read',
+    'production:write',
+    'online_orders:read',
+    'online_orders:write',
+    'delivery:read',
+    'delivery:write',
+    'inventory:read',
+    'inventory:write',
+    'procurement:read',
+    'procurement:write',
+    'hr:read',
+    'hr:write',
+    'attendance:read',
+    'attendance:write',
+    'payroll:read',
+    'finance:read',
+    'reconciliation:manage',
+    'customers:read',
+    'customers:write',
+    'marketing:read',
+    'marketing:write',
+    'files:read',
+    'files:write',
+    'reports:read',
+    'audit:read',
+  ],
+  [RoleKey.CHEF_KITCHEN]: [
+    'support:read',
+    'support:write',
+    'kitchen:read',
+    'kitchen:write',
+    'production:read',
+    'production:write',
+    'inventory:read',
+    'inventory:write',
+    'procurement:read',
+    'procurement:write',
+    'catering:read',
+    'catering:write',
+    'pos:read',
+    'files:read',
+    'reports:read',
+  ],
+  [RoleKey.CASHIER_POS]: [
+    'support:read',
+    'support:write',
+    'pos:read',
+    'pos:write',
+    'tables:read',
+    'tables:write',
+    'reservations:read',
+    'reservations:write',
+    'customers:read',
+    'customers:write',
+    'marketing:read',
+    'online_orders:read',
+    'finance:read',
+    'reconciliation:manage',
+  ],
+  [RoleKey.HR_PAYROLL]: [
+    'support:read',
+    'support:write',
+    'users:read',
+    'hr:read',
+    'hr:write',
+    'attendance:read',
+    'attendance:write',
+    'payroll:read',
+    'payroll:write',
+    'finance:read',
+    'finance:write',
+    'reconciliation:manage',
+    'reports:read',
+    'files:read',
+    'files:write',
+    'audit:read',
+  ],
+  [RoleKey.DELIVERY_LEAD]: [
+    'support:read',
+    'support:write',
+    'delivery:read',
+    'delivery:write',
+    'online_orders:read',
+    'online_orders:write',
+    'pos:read',
+    'tables:read',
+    'customers:read',
+    'reports:read',
+  ],
+};
 
 export type PermissionScope = 'read' | 'write' | 'admin';
 
@@ -150,6 +280,20 @@ export const PERMISSION_CATALOG: PermissionCatalogItem[] = [
     label: 'RBAC & Permissions',
     description: 'Create, edit, clone, and delete roles and modify role permission matrices.',
     scope: 'admin',
+  },
+  {
+    key: 'support:read',
+    module: 'Platform & Tenants',
+    label: 'View Support Help Desk',
+    description: 'View tenant help desk tickets, status updates, and resolution history.',
+    scope: 'read',
+  },
+  {
+    key: 'support:write',
+    module: 'Platform & Tenants',
+    label: 'Submit & Update Support Tickets',
+    description: 'Submit help desk issues to Platform Super Admin and reply to ticket threads.',
+    scope: 'write',
   },
 
   {
@@ -537,10 +681,105 @@ export interface ListQueryParams {
   branchId?: string;
 }
 
+export interface TenantFeatureDefinition {
+  key: string;
+  label: string;
+  description: string;
+}
+
+export const TENANT_FEATURE_DEFINITIONS: TenantFeatureDefinition[] = [
+  { key: 'pos', label: 'POS Terminal & Orders', description: 'Counter & table checkout, IRD tax bills, order history' },
+  { key: 'kitchen', label: 'Kitchen Display (KDS)', description: 'Live prep stations, routing rules, SLA tracking' },
+  { key: 'tables', label: 'Floor & Reservations', description: 'Dining floor plan, tables, guest bookings' },
+  { key: 'onlineOrders', label: 'Online & QR Ordering', description: 'Web direct, QR & aggregator channels' },
+  { key: 'delivery', label: 'Delivery Dispatch', description: 'Rider dispatch, ETAs & route management' },
+  { key: 'catering', label: 'Catering & Banquets', description: 'Large events, schedules & deposits' },
+  { key: 'production', label: 'Central Production & BOMs', description: 'Recipes, prep plans & commissary batches' },
+  { key: 'retail', label: 'Retail Storefront', description: 'Packaged goods, serials, warranties & returns' },
+  { key: 'inventory', label: 'Inventory & Warehouses', description: 'Multi-warehouse stock, batches, adjustments & transfers' },
+  { key: 'procurement', label: 'Procurement & Vendors', description: 'Requisitions, suppliers, POs, GRNs & invoices' },
+  { key: 'hr', label: 'HR, Attendance & Leave', description: 'Employees, shifts, biometric devices, leaves & reviews' },
+  { key: 'payroll', label: 'Payroll Disbursement', description: 'Salary structures, pay periods & batch runs' },
+  { key: 'finance', label: 'Finance & Reconciliation', description: 'Payments, ledger accounts & shift cash reconciliation' },
+  { key: 'customers', label: 'Guest CRM & Marketing', description: 'Loyalty tiers, guest profiles & promo campaigns' },
+  { key: 'reports', label: 'Reports & Audit Trail', description: 'Financial/operational CSV exports, alerts & audit logs' },
+  { key: 'integrations', label: 'External Integrations', description: '3rd-party webhooks, aggregators & accounting connectors' },
+];
+
+export const DEFAULT_TENANT_FEATURES: Record<string, boolean> = Object.fromEntries(
+  TENANT_FEATURE_DEFINITIONS.map((f) => [f.key, true])
+);
+
+export interface CustomTargetKpi {
+  id: string;
+  label: string;
+  metricKey: string;
+  targetValue: number;
+  targetDirection: 'gte' | 'lte';
+}
+
+export interface DashboardPreference {
+  hiddenKpis: string[];
+  kpiOrder: string[];
+  hiddenWidgets: string[];
+  customKpis: CustomTargetKpi[];
+}
+
+export interface DashboardKpiDefinition {
+  id: string;
+  label: string;
+  metricKey: string;
+  format: 'currency' | 'number' | 'percent' | 'text';
+  roles: string[];
+  requiredPermission?: Permission;
+  subtitle?: string;
+}
+
+export const KPI_CATALOG: DashboardKpiDefinition[] = [
+  // SUPER_ADMIN platform KPIs
+  { id: 'platform_total_tenants', label: 'Total Tenants', metricKey: 'platform.totalTenants', format: 'number', roles: [RoleKey.SUPER_ADMIN], requiredPermission: 'platform:manage' },
+  { id: 'platform_active_tenants', label: 'Active Tenants', metricKey: 'platform.activeTenants', format: 'number', roles: [RoleKey.SUPER_ADMIN], requiredPermission: 'platform:manage' },
+  { id: 'platform_suspended_tenants', label: 'Suspended / Frozen', metricKey: 'platform.suspendedTenants', format: 'number', roles: [RoleKey.SUPER_ADMIN], requiredPermission: 'platform:manage' },
+  { id: 'platform_mrr', label: 'Platform MRR', metricKey: 'platform.mrr', format: 'currency', roles: [RoleKey.SUPER_ADMIN], requiredPermission: 'platform:manage' },
+  { id: 'platform_open_tickets', label: 'Open Support Tickets', metricKey: 'platform.openTickets', format: 'number', roles: [RoleKey.SUPER_ADMIN], requiredPermission: 'platform:manage' },
+  { id: 'platform_active_broadcasts', label: 'Active Broadcasts', metricKey: 'platform.activeBroadcasts', format: 'number', roles: [RoleKey.SUPER_ADMIN], requiredPermission: 'platform:manage' },
+  { id: 'platform_total_users', label: 'Platform Users', metricKey: 'platform.totalUsers', format: 'number', roles: [RoleKey.SUPER_ADMIN], requiredPermission: 'platform:manage' },
+  { id: 'platform_health', label: 'System Health', metricKey: 'platform.systemHealth', format: 'text', roles: [RoleKey.SUPER_ADMIN], requiredPermission: 'platform:manage' },
+
+  // Shared & Role Operational KPIs
+  { id: 'gross_revenue', label: 'Gross Revenue', metricKey: 'summary.totalRevenue', format: 'currency', roles: [RoleKey.SUPER_ADMIN, RoleKey.TENANT_OWNER, RoleKey.TENANT_ADMIN, RoleKey.GENERAL_MANAGER, RoleKey.CASHIER_POS, RoleKey.HR_PAYROLL], requiredPermission: 'pos:read' },
+  { id: 'order_count', label: 'Total Orders', metricKey: 'summary.orderCount', format: 'number', roles: [RoleKey.TENANT_OWNER, RoleKey.TENANT_ADMIN, RoleKey.GENERAL_MANAGER, RoleKey.CASHIER_POS], requiredPermission: 'pos:read' },
+  { id: 'avg_ticket', label: 'Average Ticket', metricKey: 'summary.avgTicket', format: 'currency', roles: [RoleKey.TENANT_OWNER, RoleKey.TENANT_ADMIN, RoleKey.GENERAL_MANAGER, RoleKey.CASHIER_POS], requiredPermission: 'pos:read' },
+  { id: 'branch_count', label: 'Active Branches', metricKey: 'summary.branchCount', format: 'number', roles: [RoleKey.TENANT_OWNER, RoleKey.TENANT_ADMIN] },
+  { id: 'tenant_users', label: 'Workspace Users', metricKey: 'summary.userCount', format: 'number', roles: [RoleKey.TENANT_OWNER, RoleKey.TENANT_ADMIN], requiredPermission: 'users:read' },
+  { id: 'tenant_roles', label: 'RBAC Roles', metricKey: 'summary.roleCount', format: 'number', roles: [RoleKey.TENANT_ADMIN], requiredPermission: 'roles:manage' },
+  { id: 'enabled_integrations', label: 'Active Integrations', metricKey: 'summary.enabledIntegrations', format: 'number', roles: [RoleKey.TENANT_ADMIN, RoleKey.TENANT_OWNER], requiredPermission: 'integrations:manage' },
+  { id: 'occupied_tables', label: 'Occupied Tables', metricKey: 'summary.occupiedTables', format: 'number', roles: [RoleKey.TENANT_OWNER, RoleKey.GENERAL_MANAGER, RoleKey.CASHIER_POS], requiredPermission: 'tables:read' },
+  { id: 'upcoming_reservations', label: 'Reservations Active', metricKey: 'summary.upcomingReservations', format: 'number', roles: [RoleKey.GENERAL_MANAGER, RoleKey.CASHIER_POS], requiredPermission: 'reservations:read' },
+  { id: 'active_kds_tickets', label: 'Active KDS Tickets', metricKey: 'summary.activeKdsTickets', format: 'number', roles: [RoleKey.GENERAL_MANAGER, RoleKey.CHEF_KITCHEN], requiredPermission: 'kitchen:read' },
+  { id: 'production_batches', label: 'Production Batches', metricKey: 'summary.productionBatchCount', format: 'number', roles: [RoleKey.CHEF_KITCHEN], requiredPermission: 'production:read' },
+  { id: 'upcoming_catering', label: 'Catering Events', metricKey: 'summary.cateringEventCount', format: 'number', roles: [RoleKey.CHEF_KITCHEN, RoleKey.GENERAL_MANAGER], requiredPermission: 'catering:read' },
+  { id: 'low_stock_count', label: 'Low Stock Alerts', metricKey: 'summary.lowStockCount', format: 'number', roles: [RoleKey.TENANT_OWNER, RoleKey.GENERAL_MANAGER, RoleKey.CHEF_KITCHEN], requiredPermission: 'inventory:read' },
+  { id: 'pending_pos', label: 'Pending Purchase Orders', metricKey: 'summary.pendingPoCount', format: 'number', roles: [RoleKey.CHEF_KITCHEN, RoleKey.GENERAL_MANAGER], requiredPermission: 'procurement:read' },
+  { id: 'retail_catalog_count', label: 'Retail Items', metricKey: 'summary.retailItemCount', format: 'number', roles: [RoleKey.CASHIER_POS], requiredPermission: 'pos:read' },
+  { id: 'active_staff', label: 'Active Workforce', metricKey: 'summary.activeStaffCount', format: 'number', roles: [RoleKey.TENANT_OWNER, RoleKey.TENANT_ADMIN, RoleKey.GENERAL_MANAGER, RoleKey.HR_PAYROLL], requiredPermission: 'hr:read' },
+  { id: 'pending_leaves', label: 'Pending Leave Requests', metricKey: 'summary.pendingLeaveCount', format: 'number', roles: [RoleKey.HR_PAYROLL, RoleKey.GENERAL_MANAGER], requiredPermission: 'hr:read' },
+  { id: 'payroll_pending', label: 'Pending Payroll Liability', metricKey: 'summary.totalPayrollPending', format: 'currency', roles: [RoleKey.TENANT_OWNER, RoleKey.HR_PAYROLL], requiredPermission: 'payroll:read' },
+  { id: 'reconciliation_flagged', label: 'Flagged Reconciliations', metricKey: 'summary.flaggedReconciliations', format: 'number', roles: [RoleKey.HR_PAYROLL, RoleKey.GENERAL_MANAGER, RoleKey.TENANT_ADMIN], requiredPermission: 'reconciliation:manage' },
+  { id: 'ledger_revenue_balance', label: 'Captured Payments', metricKey: 'summary.capturedPaymentsTotal', format: 'currency', roles: [RoleKey.HR_PAYROLL, RoleKey.TENANT_OWNER], requiredPermission: 'finance:read' },
+  { id: 'active_deliveries', label: 'Active Deliveries', metricKey: 'summary.activeDeliveries', format: 'number', roles: [RoleKey.GENERAL_MANAGER, RoleKey.DELIVERY_LEAD], requiredPermission: 'delivery:read' },
+  { id: 'completed_deliveries', label: 'Completed Deliveries', metricKey: 'summary.deliveredCount', format: 'number', roles: [RoleKey.DELIVERY_LEAD], requiredPermission: 'delivery:read' },
+  { id: 'online_orders_pending', label: 'Online Orders Queue', metricKey: 'summary.onlineOrderCount', format: 'number', roles: [RoleKey.DELIVERY_LEAD, RoleKey.CASHIER_POS], requiredPermission: 'online_orders:read' },
+  { id: 'guest_crm_count', label: 'Registered Guests', metricKey: 'summary.customerCount', format: 'number', roles: [RoleKey.CASHIER_POS, RoleKey.GENERAL_MANAGER], requiredPermission: 'customers:read' },
+];
+
 export interface AuthUserDTO {
   id: string;
   tenantId: string;
+  activeTenantId?: string;
   branchId?: string;
+  hasAllBranchAccess?: boolean;
+  isOwner?: boolean;
   name: string;
   email: string;
   roleKey: RoleKey | string;
@@ -552,6 +791,7 @@ export interface AuthUserDTO {
   departmentName?: string;
   isTwoFactorEnabled?: boolean;
   isEmailVerified?: boolean;
+  dashboardConfigs?: Record<string, DashboardPreference>;
 }
 
 export interface OfflineSyncMutation {

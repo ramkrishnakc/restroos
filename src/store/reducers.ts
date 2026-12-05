@@ -17,11 +17,13 @@ import {
   SYNC_SET_SIMULATED_OFFLINE,
   SYNC_SET_SYNCING,
   WORKSPACE_SET_ACTIVE_BRANCH,
+  WORKSPACE_SET_BROADCASTS,
   WORKSPACE_SET_CONTEXT,
   WORKSPACE_SET_PERSPECTIVE,
   WORKSPACE_SET_THEME,
   type BranchRecord,
   type CartItem,
+  type PlatformBroadcastItem,
   type TenantRecord,
 } from './actions';
 
@@ -58,6 +60,7 @@ export interface WorkspaceState {
   branches: BranchRecord[];
   activeBranchId: string;
   rolePerspective: string;
+  activeBroadcasts: PlatformBroadcastItem[];
   theme: TenantThemeConfig;
 }
 
@@ -67,6 +70,7 @@ const initialWorkspaceState: WorkspaceState = {
   branches: [],
   activeBranchId: '',
   rolePerspective: 'SUPER_ADMIN',
+  activeBroadcasts: [],
   theme: {
     presetName: 'atelier-emerald',
     accentPrimary: '#059669',
@@ -103,6 +107,8 @@ export function workspaceReducer(
       return { ...state, theme: action.payload as TenantThemeConfig };
     case WORKSPACE_SET_PERSPECTIVE:
       return { ...state, rolePerspective: action.payload as string };
+    case WORKSPACE_SET_BROADCASTS:
+      return { ...state, activeBroadcasts: (action.payload as PlatformBroadcastItem[]) ?? [] };
     case AUTH_LOGOUT:
       return initialWorkspaceState;
     default:

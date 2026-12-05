@@ -1,3 +1,4 @@
+import { ShieldAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
@@ -33,15 +34,69 @@ import { ReportsPage } from './pages/ReportsPage';
 import { ReservationsPage } from './pages/ReservationsPage';
 import { RetailPage } from './pages/RetailPage';
 import { ResetPasswordPage } from './pages/ResetPasswordPage';
+import { SupportHelpDeskPage } from './pages/SupportHelpDeskPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { useAppSelector } from './store';
-import { selectIsAuthenticated } from './store/selectors';
+import {
+  selectAuthUser,
+  selectIsAuthenticated,
+  selectIsSuperAdmin,
+  selectTenantFeatureMatrix,
+} from './store/selectors';
 
-function ProtectedShell({ children }: { children: ReactNode }) {
+function ProtectedShell({
+  children,
+  requiredAnyPermissions,
+  featureKey,
+}: {
+  children: ReactNode;
+  requiredAnyPermissions?: string[];
+  featureKey?: string;
+}) {
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
+  const user = useAppSelector(selectAuthUser);
+  const isSuperAdmin = useAppSelector(selectIsSuperAdmin);
+  const featureMatrix = useAppSelector(selectTenantFeatureMatrix);
+
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
+
+  const perms = user?.permissions ?? [];
+  const hasPlatform = isSuperAdmin || perms.includes('platform:manage');
+
+  if (!hasPlatform && featureKey && featureMatrix[featureKey] === false) {
+    return (
+      <AppShell>
+        <div className="max-w-lg mx-auto mt-12 p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-center space-y-2">
+          <ShieldAlert className="w-8 h-8 text-amber-500 mx-auto" />
+          <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Module Disabled</h2>
+          <p className="text-sm text-slate-500 dark:text-slate-400">
+            This module is currently disabled for your tenant in the Platform Feature Matrix. Contact your Platform
+            Super Admin or open a Support Help Desk ticket to enable it.
+          </p>
+        </div>
+      </AppShell>
+    );
+  }
+
+  if (requiredAnyPermissions && requiredAnyPermissions.length > 0 && !hasPlatform) {
+    const allowed = requiredAnyPermissions.some((p) => perms.includes(p));
+    if (!allowed) {
+      return (
+        <AppShell>
+          <div className="max-w-lg mx-auto mt-12 p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl text-center space-y-2">
+            <ShieldAlert className="w-8 h-8 text-red-500 mx-auto" />
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-100">Access Restricted</h2>
+            <p className="text-sm text-slate-500 dark:text-slate-400">
+              Your assigned role ({user?.roleName}) does not hold permission to view this section.
+            </p>
+          </div>
+        </AppShell>
+      );
+    }
+  }
+
   return <AppShell>{children}</AppShell>;
 }
 
@@ -54,36 +109,38 @@ export default function App() {
       <Route path="/reset-password" element={isAuthenticated ? <Navigate to="/" replace /> : <ResetPasswordPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/" element={<ProtectedShell><DashboardPage /></ProtectedShell>} />
-      <Route path="/pos" element={<ProtectedShell><PosTerminalPage /></ProtectedShell>} />
-      <Route path="/menu-management" element={<ProtectedShell><MenuManagementPage /></ProtectedShell>} />
-      <Route path="/kitchen" element={<ProtectedShell><KitchenDisplayPage /></ProtectedShell>} />
-      <Route path="/tables" element={<ProtectedShell><FloorTablesPage /></ProtectedShell>} />
-      <Route path="/reservations" element={<ProtectedShell><ReservationsPage /></ProtectedShell>} />
-      <Route path="/online-orders" element={<ProtectedShell><OnlineOrdersPage /></ProtectedShell>} />
-      <Route path="/orders" element={<ProtectedShell><OrdersPage /></ProtectedShell>} />
-      <Route path="/delivery" element={<ProtectedShell><DeliveryPage /></ProtectedShell>} />
-      <Route path="/catering" element={<ProtectedShell><CateringPage /></ProtectedShell>} />
-      <Route path="/production" element={<ProtectedShell><ProductionPage /></ProtectedShell>} />
-      <Route path="/retail" element={<ProtectedShell><RetailPage /></ProtectedShell>} />
-      <Route path="/inventory" element={<ProtectedShell><InventoryPage /></ProtectedShell>} />
-      <Route path="/procurement" element={<ProtectedShell><ProcurementPage /></ProtectedShell>} />
-      <Route path="/hr" element={<ProtectedShell><HrManagementPage /></ProtectedShell>} />
-      <Route path="/employees" element={<ProtectedShell><EmployeesPage /></ProtectedShell>} />
-      <Route path="/attendance" element={<ProtectedShell><AttendancePage /></ProtectedShell>} />
-      <Route path="/leave" element={<ProtectedShell><LeaveManagementPage /></ProtectedShell>} />
-      <Route path="/payroll" element={<ProtectedShell><PayrollManagementPage /></ProtectedShell>} />
-      <Route path="/org" element={<ProtectedShell><OrgAccessPage /></ProtectedShell>} />
-      <Route path="/finance" element={<ProtectedShell><FinancePage /></ProtectedShell>} />
-      <Route path="/reconciliation" element={<ProtectedShell><ReconciliationPage /></ProtectedShell>} />
-      <Route path="/customers" element={<ProtectedShell><CustomersMarketingPage /></ProtectedShell>} />
-      <Route path="/reports" element={<ProtectedShell><ReportsPage /></ProtectedShell>} />
-      <Route path="/files" element={<ProtectedShell><FilesPage /></ProtectedShell>} />
-      <Route path="/integrations" element={<ProtectedShell><IntegrationsPage /></ProtectedShell>} />
-      <Route path="/notifications" element={<ProtectedShell><NotificationsAuditPage /></ProtectedShell>} />
-      <Route path="/platform" element={<ProtectedShell><PlatformTenantsPage /></ProtectedShell>} />
-      <Route path="/offline-sync" element={<ProtectedShell><OfflineSyncPage /></ProtectedShell>} />
+      <Route path="/support" element={<ProtectedShell requiredAnyPermissions={['support:read', 'platform:manage']}><SupportHelpDeskPage /></ProtectedShell>} />
+      <Route path="/pos" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="pos"><PosTerminalPage /></ProtectedShell>} />
+      <Route path="/menu-management" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="pos"><MenuManagementPage /></ProtectedShell>} />
+      <Route path="/kitchen" element={<ProtectedShell requiredAnyPermissions={['kitchen:read']} featureKey="kitchen"><KitchenDisplayPage /></ProtectedShell>} />
+      <Route path="/tables" element={<ProtectedShell requiredAnyPermissions={['tables:read']} featureKey="tables"><FloorTablesPage /></ProtectedShell>} />
+      <Route path="/reservations" element={<ProtectedShell requiredAnyPermissions={['reservations:read']} featureKey="tables"><ReservationsPage /></ProtectedShell>} />
+      <Route path="/online-orders" element={<ProtectedShell requiredAnyPermissions={['online_orders:read']} featureKey="onlineOrders"><OnlineOrdersPage /></ProtectedShell>} />
+      <Route path="/orders" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="pos"><OrdersPage /></ProtectedShell>} />
+      <Route path="/delivery" element={<ProtectedShell requiredAnyPermissions={['delivery:read']} featureKey="delivery"><DeliveryPage /></ProtectedShell>} />
+      <Route path="/catering" element={<ProtectedShell requiredAnyPermissions={['catering:read']} featureKey="catering"><CateringPage /></ProtectedShell>} />
+      <Route path="/production" element={<ProtectedShell requiredAnyPermissions={['production:read']} featureKey="production"><ProductionPage /></ProtectedShell>} />
+      <Route path="/retail" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="retail"><RetailPage /></ProtectedShell>} />
+      <Route path="/inventory" element={<ProtectedShell requiredAnyPermissions={['inventory:read']} featureKey="inventory"><InventoryPage /></ProtectedShell>} />
+      <Route path="/procurement" element={<ProtectedShell requiredAnyPermissions={['procurement:read']} featureKey="procurement"><ProcurementPage /></ProtectedShell>} />
+      <Route path="/hr" element={<ProtectedShell requiredAnyPermissions={['hr:read']} featureKey="hr"><HrManagementPage /></ProtectedShell>} />
+      <Route path="/employees" element={<ProtectedShell requiredAnyPermissions={['hr:read']} featureKey="hr"><EmployeesPage /></ProtectedShell>} />
+      <Route path="/attendance" element={<ProtectedShell requiredAnyPermissions={['attendance:read']} featureKey="hr"><AttendancePage /></ProtectedShell>} />
+      <Route path="/leave" element={<ProtectedShell requiredAnyPermissions={['hr:read']} featureKey="hr"><LeaveManagementPage /></ProtectedShell>} />
+      <Route path="/payroll" element={<ProtectedShell requiredAnyPermissions={['payroll:read']} featureKey="payroll"><PayrollManagementPage /></ProtectedShell>} />
+      <Route path="/org" element={<ProtectedShell requiredAnyPermissions={['users:read', 'users:write', 'roles:manage']}><OrgAccessPage /></ProtectedShell>} />
+      <Route path="/finance" element={<ProtectedShell requiredAnyPermissions={['finance:read']} featureKey="finance"><FinancePage /></ProtectedShell>} />
+      <Route path="/reconciliation" element={<ProtectedShell requiredAnyPermissions={['reconciliation:manage']} featureKey="finance"><ReconciliationPage /></ProtectedShell>} />
+      <Route path="/customers" element={<ProtectedShell requiredAnyPermissions={['customers:read', 'marketing:read']} featureKey="customers"><CustomersMarketingPage /></ProtectedShell>} />
+      <Route path="/reports" element={<ProtectedShell requiredAnyPermissions={['reports:read']} featureKey="reports"><ReportsPage /></ProtectedShell>} />
+      <Route path="/files" element={<ProtectedShell requiredAnyPermissions={['files:read']}><FilesPage /></ProtectedShell>} />
+      <Route path="/integrations" element={<ProtectedShell requiredAnyPermissions={['integrations:manage', 'platform:manage']} featureKey="integrations"><IntegrationsPage /></ProtectedShell>} />
+      <Route path="/notifications" element={<ProtectedShell requiredAnyPermissions={['audit:read', 'reports:read']} featureKey="reports"><NotificationsAuditPage /></ProtectedShell>} />
+      <Route path="/platform" element={<ProtectedShell requiredAnyPermissions={['platform:manage', 'tenant:manage', 'branch:manage', 'subscriptions:manage', 'theme:manage']}><PlatformTenantsPage /></ProtectedShell>} />
+      <Route path="/offline-sync" element={<ProtectedShell requiredAnyPermissions={['pos:write', 'kitchen:write', 'inventory:write', 'tables:write']}><OfflineSyncPage /></ProtectedShell>} />
       <Route path="/profile" element={<ProtectedShell><ProfilePage /></ProtectedShell>} />
       <Route path="*" element={<Navigate to={isAuthenticated ? '/' : '/login'} replace />} />
     </Routes>
   );
 }
+

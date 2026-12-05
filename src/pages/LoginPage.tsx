@@ -74,11 +74,12 @@ export function LoginPage() {
   const navigate = useNavigate();
   const [checking, setChecking] = useState(true);
   const [initialized, setInitialized] = useState(true);
-  const [workspaceName, setWorkspaceName] = useState('Saffron & Hearth Hospitality');
-  const [name, setName] = useState('Elena Vance');
-  const [email, setEmail] = useState('owner@saffronhearth.com');
+  const [workspaceName, setWorkspaceName] = useState('RestroOS Platform');
+  const [name, setName] = useState('Platform Super Admin');
+  const [email, setEmail] = useState('superadmin@restroos.com');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [errorTone, setErrorTone] = useState<'error' | 'warn'>('error');
   const [message, setMessage] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -108,6 +109,7 @@ export function LoginPage() {
   const handleSubmit = async (e: React.SubmitEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError('');
+    setErrorTone('error');
     setMessage('');
     setSubmitting(true);
     try {
@@ -135,7 +137,9 @@ export function LoginPage() {
       await dispatch(fetchUnreadNotificationsThunk() as never);
       return navigate('/', { replace: true });
     } catch (err: unknown) {
-      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      const resp = (err as { response?: { status?: number; data?: { message?: string } } })?.response;
+      const msg = resp?.data?.message;
+      setErrorTone(resp?.status === 503 ? 'warn' : 'error');
       setError(msg || 'Authentication failed. Please check your credentials.');
     } finally {
       setSubmitting(false);
@@ -207,7 +211,7 @@ export function LoginPage() {
                     ? 'Reset Your Password'
                     : initialized
                       ? 'Sign in to your workspace'
-                      : 'Initialize workspace owner account'}
+                      : 'Initialize Platform Super Admin'}
             </h2>
             <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
               {requires2fa
@@ -215,13 +219,19 @@ export function LoginPage() {
                 : showForgot
                   ? 'Enter your account email to receive a secure password reset link.'
                   : initialized
-                    ? 'Enter your hospitality staff or owner credentials to access operations.'
-                    : 'First-time setup: claim the primary owner account and set your password.'}
+                    ? 'Enter your hospitality staff, tenant admin, or platform credentials to sign in.'
+                    : 'First-time setup: claim the Platform Super Admin account and set its password.'}
             </p>
           </div>
 
           {error && (
-            <div className="px-4 py-3 text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg">
+            <div
+              className={`px-4 py-3 text-sm rounded-lg border ${
+                errorTone === 'warn'
+                  ? 'text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800'
+                  : 'text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border-red-200 dark:border-red-900'
+              }`}
+            >
               {error}
             </div>
           )}
@@ -345,7 +355,7 @@ export function LoginPage() {
                   required
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  placeholder="owner@saffronhearth.com"
+                placeholder="superadmin@restroos.com"
                   className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
                 />
               </div>
@@ -356,7 +366,7 @@ export function LoginPage() {
                     htmlFor="password"
                     className="block text-xs font-medium text-slate-700 dark:text-slate-300"
                   >
-                    {initialized ? 'Password' : 'Create Owner Password (min 6 chars)'}
+                    {initialized ? 'Password' : 'Create Super Admin Password (min 6 chars)'}
                   </label>
                   {initialized && (
                     <button
@@ -388,7 +398,7 @@ export function LoginPage() {
                 disabled={submitting}
                 className="w-full btn-accent py-2.5 px-4 text-sm font-medium rounded-lg transition-colors disabled:opacity-60"
               >
-                {submitting ? 'Authenticating...' : initialized ? 'Sign In' : 'Claim Owner Account & Launch RestroOS'}
+                {submitting ? 'Authenticating...' : initialized ? 'Sign In' : 'Claim Super Admin & Launch RestroOS'}
               </button>
             </form>
           ) : null}

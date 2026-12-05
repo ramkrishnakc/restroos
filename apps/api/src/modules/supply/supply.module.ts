@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Inject,
   Module,
@@ -110,6 +111,28 @@ export class SupplyController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
+  private async getBranchWarehouseIds(
+    auth: AuthenticatedContext,
+    queryBranchId?: unknown
+  ): Promise<Types.ObjectId[] | null> {
+    const scope = this.branchScope(auth, queryBranchId);
+    if (!scope.branchId) return null;
+    const whs = await this.warehouseModel
+      .find({ tenantId: new Types.ObjectId(auth.activeTenantId), ...scope })
+      .select('_id')
+      .lean()
+      .exec();
+    return whs.map((w) => w._id as Types.ObjectId);
+  }
+
   private async appendLedger(params: {
     tenantId: Types.ObjectId;
     warehouseId?: Types.ObjectId;
@@ -165,27 +188,37 @@ export class SupplyController {
     @Query('branchId') branchId?: string
   ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const branchMatch =
-      branchId && Types.ObjectId.isValid(branchId)
-        ? { branchId: new Types.ObjectId(branchId) }
-        : {};
+    const branchMatch = this.branchScope(auth, branchId);
+    const whIds = await this.getBranchWarehouseIds(auth, branchId);
+    const whFilter = whIds ? { warehouseId: { $in: whIds } } : {};
 
     const [items, warehouses, batches, ledger, reservations, transfers] = await Promise.all([
       this.invModel
         .find({ tenantId: tenantObj, ...branchMatch })
         .lean()
         .exec(),
-      this.warehouseModel.find({ tenantId: tenantObj }).lean().exec(),
-      this.batchModel.find({ tenantId: tenantObj }).lean().exec(),
+      this.warehouseModel.find({ tenantId: tenantObj, ...branchMatch }).lean().exec(),
+      this.batchModel.find({ tenantId: tenantObj, ...whFilter }).lean().exec(),
       this.ledgerModel
-        .find({ tenantId: tenantObj })
+        .find({ tenantId: tenantObj, ...whFilter })
         .sort({ createdAt: -1 })
         .limit(10)
         .lean()
         .exec(),
-      this.reservationModel.find({ tenantId: tenantObj, status: 'Active' }).lean().exec(),
+      this.reservationModel.find({ tenantId: tenantObj, status: 'Active', ...whFilter }).lean().exec(),
       this.transferModel
-        .find({ tenantId: tenantObj, status: { $in: ['Requested', 'In Transit'] } })
+        .find({
+          tenantId: tenantObj,
+          status: { $in: ['Requested', 'In Transit'] },
+          ...(whIds
+            ? {
+                $or: [
+                  { fromWarehouseId: { $in: whIds.map(String) } },
+                  { toWarehouseId: { $in: whIds.map(String) } },
+                ],
+              }
+            : {}),
+        })
         .lean()
         .exec(),
     ]);
@@ -274,10 +307,10 @@ export class SupplyController {
       'warehouseName',
       'createdAt',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const branchId = asCleanString(query.branchId, 64);
-    if (branchId && Types.ObjectId.isValid(branchId))
-      filter.branchId = new Types.ObjectId(branchId);
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const warehouseId = asCleanString(query.warehouseId, 64);
     if (warehouseId && Types.ObjectId.isValid(warehouseId))
       filter.warehouseId = new Types.ObjectId(warehouseId);
@@ -315,16 +348,33 @@ export class SupplyController {
     const reorderLevel = asPositiveNumber(body?.reorderLevel, 10);
     const unitCost = asPositiveNumber(body?.unitCost, 1);
 
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body.branchId, 64);
+
     let warehouseDoc = null;
     if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
       warehouseDoc = await this.warehouseModel
         .findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId: tenantObj })
         .lean()
         .exec();
+      if (
+        warehouseDoc &&
+        effectiveBranchId &&
+        warehouseDoc.branchId &&
+        String(warehouseDoc.branchId) !== effectiveBranchId
+      ) {
+        throw new ForbiddenException('Selected warehouse belongs to another branch.');
+      }
     }
     if (!warehouseDoc) {
+      const whFilter: Record<string, unknown> = { tenantId: tenantObj };
+      if (effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)) {
+        whFilter.branchId = new Types.ObjectId(effectiveBranchId);
+      }
       warehouseDoc = await this.warehouseModel
-        .findOne({ tenantId: tenantObj })
+        .findOne(whFilter)
         .sort({ isDefault: -1 })
         .lean()
         .exec();
@@ -333,9 +383,9 @@ export class SupplyController {
     const created = await this.invModel.create({
       tenantId: tenantObj,
       branchId:
-        body.branchId && Types.ObjectId.isValid(String(body.branchId))
-          ? new Types.ObjectId(String(body.branchId))
-          : undefined,
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
+          : warehouseDoc?.branchId,
       warehouseId: warehouseDoc?._id,
       warehouseName:
         warehouseDoc?.name || asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler',
@@ -403,7 +453,7 @@ export class SupplyController {
     }
     return this.invModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: tenantObj },
+        { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
         { $set: update },
         { returnDocument: 'after' }
       )
@@ -421,7 +471,7 @@ export class SupplyController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid inventory id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const item = await this.invModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .exec();
     if (!item) throw new NotFoundException('Inventory item not found');
 
@@ -495,7 +545,10 @@ export class SupplyController {
       'name',
       'asc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status === 'Active') filter.isActive = true;
     else if (status === 'Inactive') filter.isActive = false;
@@ -539,11 +592,15 @@ export class SupplyController {
     )
       ? (body.warehouseType as (typeof allowedTypes)[number])
       : 'Dry Store';
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64);
     return this.warehouseModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
       branchId:
-        body?.branchId && Types.ObjectId.isValid(String(body.branchId))
-          ? new Types.ObjectId(String(body.branchId))
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
           : undefined,
       branchName: asCleanString(body?.branchName, 100),
       code: asCleanString(body?.code, 20) || `WH-${Date.now().toString().slice(-4)}`,
@@ -575,7 +632,11 @@ export class SupplyController {
     if (body.isActive !== undefined) update.isActive = Boolean(body.isActive);
     return this.warehouseModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         { $set: update },
         { returnDocument: 'after' }
       )
@@ -588,7 +649,11 @@ export class SupplyController {
   async deleteWarehouse(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid warehouse id');
     await this.warehouseModel
-      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .deleteOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     return { ok: true };
   }
@@ -623,6 +688,8 @@ export class SupplyController {
     );
     const statusFilter = asCleanString(query.status, 30);
     const filter: Record<string, unknown> = { tenantId: tenantObj };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) filter.warehouseId = { $in: whIds };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [
@@ -680,7 +747,7 @@ export class SupplyController {
     const invId = asCleanString(body?.inventoryItemId, 64);
     const invItem = Types.ObjectId.isValid(invId)
       ? await this.invModel
-          .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj })
+          .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
           .lean()
           .exec()
       : null;
@@ -731,6 +798,10 @@ export class SupplyController {
       .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
       .exec();
     if (!batch) throw new NotFoundException('Batch not found');
+    const whIds = await this.getBranchWarehouseIds(auth);
+    if (whIds && batch.warehouseId && !whIds.some((w) => String(w) === String(batch.warehouseId))) {
+      throw new ForbiddenException('Batch belongs to another branch.');
+    }
     const wasteQty = batch.remainingQty;
     if (wasteQty <= 0) return batch;
 
@@ -801,6 +872,8 @@ export class SupplyController {
       'performedBy',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) filter.warehouseId = { $in: whIds };
     const movementType = asCleanString(query.status, 40);
     if (movementType && movementType !== 'All') filter.movementType = movementType;
     if (search) {
@@ -841,6 +914,8 @@ export class SupplyController {
       'status',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) filter.warehouseId = { $in: whIds };
     const adjType = asCleanString(query.status, 30);
     if (adjType && adjType !== 'All') filter.adjustmentType = adjType;
     if (search) {
@@ -863,7 +938,9 @@ export class SupplyController {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const invId = asCleanString(body?.inventoryItemId, 64);
     const inv = Types.ObjectId.isValid(invId)
-      ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj }).exec()
+      ? await this.invModel
+          .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
+          .exec()
       : null;
     if (!inv) throw new BadRequestException('Select a valid inventory item.');
 
@@ -938,6 +1015,8 @@ export class SupplyController {
       'status',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) filter.warehouseId = { $in: whIds };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -1033,6 +1112,10 @@ export class SupplyController {
       .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
       .exec();
     if (!doc) throw new NotFoundException('Stock count not found');
+    const whIds = await this.getBranchWarehouseIds(auth);
+    if (whIds && doc.warehouseId && !whIds.some((w) => String(w) === String(doc.warehouseId))) {
+      throw new ForbiddenException('Stock count belongs to another branch.');
+    }
     if (doc.status === 'Posted') return doc;
     doc.status = 'Posted';
     await doc.save();
@@ -1098,6 +1181,8 @@ export class SupplyController {
       'status',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) filter.warehouseId = { $in: whIds };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [{ issueNumber: rx }, { issuedToDepartment: rx }, { issuedToPerson: rx }];
@@ -1133,7 +1218,7 @@ export class SupplyController {
       const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
       const inv = Types.ObjectId.isValid(invId)
         ? await this.invModel
-            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj })
+            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
             .exec()
         : null;
       if (!inv) continue;
@@ -1208,6 +1293,8 @@ export class SupplyController {
       'status',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) filter.warehouseId = { $in: whIds };
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [{ receiptNumber: rx }, { poNumber: rx }, { supplierName: rx }];
@@ -1252,7 +1339,7 @@ export class SupplyController {
       const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
       const inv = Types.ObjectId.isValid(invId)
         ? await this.invModel
-            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj })
+            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
             .exec()
         : null;
       if (!inv) continue;
@@ -1353,6 +1440,8 @@ export class SupplyController {
       'neededByDate',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) filter.warehouseId = { $in: whIds };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -1380,7 +1469,9 @@ export class SupplyController {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const invId = asCleanString(body?.inventoryItemId, 64);
     const inv = Types.ObjectId.isValid(invId)
-      ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj }).exec()
+      ? await this.invModel
+          .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
+          .exec()
       : null;
     if (!inv) throw new BadRequestException('Select a valid inventory item.');
     const qty = Math.max(0.1, asPositiveNumber(body?.reservedQty, 1));
@@ -1452,6 +1543,10 @@ export class SupplyController {
       .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
       .exec();
     if (!resDoc) throw new NotFoundException('Reservation not found');
+    const whIds = await this.getBranchWarehouseIds(auth);
+    if (whIds && resDoc.warehouseId && !whIds.some((w) => String(w) === String(resDoc.warehouseId))) {
+      throw new ForbiddenException('Stock reservation belongs to another branch.');
+    }
     if (resDoc.status !== 'Active') return resDoc;
 
     const nextStatus = body?.status === 'Fulfilled' ? 'Fulfilled' : 'Released';
@@ -1516,6 +1611,13 @@ export class SupplyController {
       'status',
     ]);
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const whIds = await this.getBranchWarehouseIds(auth, query.branchId);
+    if (whIds) {
+      filter.$or = [
+        { fromWarehouseId: { $in: whIds.map(String) } },
+        { toWarehouseId: { $in: whIds.map(String) } },
+      ];
+    }
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -1719,7 +1821,10 @@ export class SupplyController {
       'totalAmount',
       'status',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -1753,11 +1858,15 @@ export class SupplyController {
     });
     const totalAmount = Number(lines.reduce((acc, l) => acc + l.qty * l.unitCost, 0).toFixed(2));
     const poNumber = `PO-2026-${Math.floor(100 + Math.random() * 899)}`;
+    const effectiveBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body.branchId, 64);
     const po = await this.poModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
       branchId:
-        body.branchId && Types.ObjectId.isValid(String(body.branchId))
-          ? new Types.ObjectId(String(body.branchId))
+        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+          ? new Types.ObjectId(effectiveBranchId)
           : undefined,
       poNumber,
       supplierName,
@@ -1782,7 +1891,11 @@ export class SupplyController {
   async receivePurchaseOrder(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid PO id');
     const po = await this.poModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+      .findOne({
+        _id: new Types.ObjectId(id),
+        tenantId: new Types.ObjectId(auth.activeTenantId),
+        ...this.branchScope(auth),
+      })
       .exec();
     if (!po) throw new NotFoundException('Purchase order not found');
     if (po.status === 'Received') return po;

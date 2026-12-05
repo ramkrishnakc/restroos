@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -62,16 +63,42 @@ export class HrController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
+  private async getBranchEmployeeIds(
+    auth: AuthenticatedContext,
+    queryBranchId?: unknown
+  ): Promise<Set<string> | null> {
+    const branchMatch = this.branchScope(auth, queryBranchId);
+    if (Object.keys(branchMatch).length === 0) return null;
+    const emps = await this.empModel
+      .find({ tenantId: new Types.ObjectId(auth.activeTenantId), ...branchMatch })
+      .select({ _id: 1 })
+      .lean()
+      .exec();
+    return new Set(emps.map(e => String(e._id)));
+  }
+
   @Get('dashboard')
   @RequirePermissions('hr:read')
-  async getDashboard(@CurrentUser() auth: AuthenticatedContext) {
+  async getDashboard(@CurrentUser() auth: AuthenticatedContext, @Query('branchId') branchId?: string) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const [employees, departments, benefits, goals, reviews, policies] = await Promise.all([
-      this.empModel.find({ tenantId }).sort({ hiredAt: -1 }).lean().exec(),
+    const branchMatch = this.branchScope(auth, branchId);
+    const employees = await this.empModel.find({ tenantId, ...branchMatch }).sort({ hiredAt: -1 }).lean().exec();
+    const empIdFilter =
+      Object.keys(branchMatch).length > 0 ? { employeeId: { $in: employees.map(e => String(e._id)) } } : {};
+
+    const [departments, benefits, goals, reviews, policies] = await Promise.all([
       this.deptModel.find({ tenantId }).lean().exec(),
       this.benefitModel.find({ tenantId }).lean().exec(),
-      this.goalModel.find({ tenantId }).sort({ dueDate: 1 }).lean().exec(),
-      this.reviewModel.find({ tenantId }).sort({ reviewedAt: -1 }).lean().exec(),
+      this.goalModel.find({ tenantId, ...empIdFilter }).sort({ dueDate: 1 }).lean().exec(),
+      this.reviewModel.find({ tenantId, ...empIdFilter }).sort({ reviewedAt: -1 }).lean().exec(),
       this.policyModel.find({ tenantId }).lean().exec(),
     ]);
 
@@ -150,6 +177,14 @@ export class HrController {
       .lean()
       .exec();
     if (!employee) throw new NotFoundException('Employee not found.');
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      employee.branchId &&
+      String(employee.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Employee belongs to another branch.');
+    }
 
     const empIdStr = String(employee._id);
     const [
@@ -406,8 +441,18 @@ export class HrController {
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth, query.branchId);
     const empId = asCleanString(query.employeeId, 64);
-    if (empId) filter.employeeId = empId;
+    if (allowedEmpIds) {
+      if (empId) {
+        if (!allowedEmpIds.has(empId)) throw new ForbiddenException('Employee belongs to another branch.');
+        filter.employeeId = empId;
+      } else {
+        filter.employeeId = { $in: Array.from(allowedEmpIds) };
+      }
+    } else if (empId) {
+      filter.employeeId = empId;
+    }
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [{ title: rx }, { employeeName: rx }, { departmentName: rx }, { category: rx }];
@@ -435,6 +480,14 @@ export class HrController {
       .lean()
       .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      emp.branchId &&
+      String(emp.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Cannot create goal for employee in another branch.');
+    }
 
     const targetValue = Math.max(1, asPositiveNumber(body?.targetValue, 100));
     const currentValue = asPositiveNumber(body?.currentValue, 0);
@@ -493,6 +546,16 @@ export class HrController {
     @Body() body: Record<string, unknown>
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid goal id');
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth);
+    if (allowedEmpIds) {
+      const target = await this.goalModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+        .lean()
+        .exec();
+      if (target?.employeeId && !allowedEmpIds.has(target.employeeId)) {
+        throw new ForbiddenException('Goal belongs to another branch.');
+      }
+    }
     const updates: Record<string, unknown> = {};
     if (body.title) updates.title = asCleanString(body.title, 140);
     if (body.currentValue !== undefined)
@@ -519,6 +582,16 @@ export class HrController {
   @RequirePermissions('hr:write')
   async deleteGoal(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid goal id');
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth);
+    if (allowedEmpIds) {
+      const target = await this.goalModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+        .lean()
+        .exec();
+      if (target?.employeeId && !allowedEmpIds.has(target.employeeId)) {
+        throw new ForbiddenException('Goal belongs to another branch.');
+      }
+    }
     await this.goalModel
       .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
       .exec();
@@ -553,8 +626,18 @@ export class HrController {
     const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth, query.branchId);
     const empId = asCleanString(query.employeeId, 64);
-    if (empId) filter.employeeId = empId;
+    if (allowedEmpIds) {
+      if (empId) {
+        if (!allowedEmpIds.has(empId)) throw new ForbiddenException('Employee belongs to another branch.');
+        filter.employeeId = empId;
+      } else {
+        filter.employeeId = { $in: Array.from(allowedEmpIds) };
+      }
+    } else if (empId) {
+      filter.employeeId = empId;
+    }
     if (search) {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [
@@ -586,6 +669,14 @@ export class HrController {
       .lean()
       .exec();
     if (!emp) throw new NotFoundException('Employee not found.');
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      emp.branchId &&
+      String(emp.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Cannot create review for employee in another branch.');
+    }
 
     const rating = Math.min(5, Math.max(1, asPositiveNumber(body?.rating, 4)));
     const kpiScore = Math.min(100, Math.max(0, asPositiveNumber(body?.kpiScore, 85)));
@@ -651,9 +742,19 @@ export class HrController {
     @Body() body: Record<string, unknown>
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid review id');
+    const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth);
+    const existing = await this.reviewModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId })
+      .lean()
+      .exec();
+    if (!existing) throw new NotFoundException('Performance review not found.');
+    if (allowedEmpIds && !allowedEmpIds.has(String(existing.employeeId))) {
+      throw new ForbiddenException('Performance review belongs to another branch.');
+    }
     return this.reviewModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        { _id: new Types.ObjectId(id), tenantId },
         {
           $set: {
             ...(body.rating !== undefined
@@ -684,9 +785,17 @@ export class HrController {
   @RequirePermissions('hr:write')
   async deleteReview(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid review id');
-    await this.reviewModel
-      .deleteOne({ _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) })
+    const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const allowedEmpIds = await this.getBranchEmployeeIds(auth);
+    const existing = await this.reviewModel
+      .findOne({ _id: new Types.ObjectId(id), tenantId })
+      .lean()
       .exec();
+    if (!existing) throw new NotFoundException('Performance review not found.');
+    if (allowedEmpIds && !allowedEmpIds.has(String(existing.employeeId))) {
+      throw new ForbiddenException('Performance review belongs to another branch.');
+    }
+    await this.reviewModel.deleteOne({ _id: new Types.ObjectId(id), tenantId }).exec();
     return { ok: true };
   }
 

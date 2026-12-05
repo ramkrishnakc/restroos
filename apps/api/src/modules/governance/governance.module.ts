@@ -375,7 +375,10 @@ export class GovernanceService {
                 detail: `Already synced as ${duplicate.orderNumber}`,
               };
             }
-            const branchIdStr = asCleanString(mut.payload.branchId, 64) || auth.branchId;
+            const branchIdStr =
+              !auth.hasAllBranchAccess && auth.enforcedBranchId
+                ? auth.enforcedBranchId
+                : asCleanString(mut.payload.branchId, 64) || auth.branchId;
             if (!branchIdStr || !Types.ObjectId.isValid(branchIdStr)) {
               return { id: mut.id, status: 'failed', detail: 'Missing valid branchId' };
             }
@@ -455,13 +458,20 @@ export class GovernanceService {
           } else if (mut.entity === 'table_status') {
             const tableId = asCleanString(mut.payload.tableId, 64);
             const nextStatus = asCleanString(mut.payload.status, 32);
+            const branchGuard =
+              !auth.hasAllBranchAccess && auth.enforcedBranchId
+                ? { branchId: new Types.ObjectId(auth.enforcedBranchId) }
+                : {};
             if (Types.ObjectId.isValid(tableId)) {
-              await this.tableModel
+              const updatedTable = await this.tableModel
                 .findOneAndUpdate(
-                  { _id: new Types.ObjectId(tableId), tenantId: tenantObj },
+                  { _id: new Types.ObjectId(tableId), tenantId: tenantObj, ...branchGuard },
                   { $set: { status: nextStatus } }
                 )
                 .exec();
+              if (!updatedTable) {
+                return { id: mut.id, status: 'failed', detail: 'Table not found in allowed branch' };
+              }
             }
             return {
               id: mut.id,
@@ -471,15 +481,20 @@ export class GovernanceService {
           } else if (mut.entity === 'inventory_adjust') {
             const itemId = asCleanString(mut.payload.itemId, 64);
             const delta = Number(mut.payload.delta) || 0;
+            const branchGuard =
+              !auth.hasAllBranchAccess && auth.enforcedBranchId
+                ? { branchId: new Types.ObjectId(auth.enforcedBranchId) }
+                : {};
             if (Types.ObjectId.isValid(itemId)) {
               const item = await this.invModel
-                .findOne({ _id: new Types.ObjectId(itemId), tenantId: tenantObj })
+                .findOne({ _id: new Types.ObjectId(itemId), tenantId: tenantObj, ...branchGuard })
                 .exec();
-              if (item) {
-                item.currentStock = Math.max(0, Number((item.currentStock + delta).toFixed(2)));
-                item.status = item.currentStock <= item.reorderLevel ? 'Low Stock' : 'In Stock';
-                await item.save();
+              if (!item) {
+                return { id: mut.id, status: 'failed', detail: 'Inventory item not found in allowed branch' };
               }
+              item.currentStock = Math.max(0, Number((item.currentStock + delta).toFixed(2)));
+              item.status = item.currentStock <= item.reorderLevel ? 'Low Stock' : 'In Stock';
+              await item.save();
             }
             return { id: mut.id, status: 'synced', detail: 'Adjusted inventory stock' };
           } else {
@@ -542,7 +557,10 @@ export class GovernanceController {
   @RequirePermissions('reports:read')
   getReport(@CurrentUser() auth: AuthenticatedContext, @Query() query: Record<string, unknown>) {
     const type = asCleanString(query?.type, 50) || 'sales_summary';
-    const branchId = asCleanString(query?.branchId, 64);
+    const branchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(query?.branchId, 64);
     return this.governanceService.generateReport(
       auth.activeTenantId,
       type,
@@ -560,7 +578,10 @@ export class GovernanceController {
     @Res() res: Response
   ) {
     const type = asCleanString(query?.type, 50) || 'sales_summary';
-    const branchId = asCleanString(query?.branchId, 64);
+    const branchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(query?.branchId, 64);
     const report = await this.governanceService.generateReport(
       auth.activeTenantId,
       type,

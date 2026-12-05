@@ -53,13 +53,25 @@ export class ProductionController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
   @Get('dashboard')
-  async getDashboard(@CurrentUser() auth: AuthenticatedContext) {
+  async getDashboard(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Query('branchId') branchId?: string
+  ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchMatch = this.branchScope(auth, branchId);
     const [batches, recipes, plans] = await Promise.all([
-      this.batchModel.find({ tenantId: tenantObj }).sort({ createdAt: -1 }).lean().exec(),
+      this.batchModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ createdAt: -1 }).lean().exec(),
       this.recipeModel.find({ tenantId: tenantObj }).lean().exec(),
-      this.planModel.find({ tenantId: tenantObj }).sort({ planDate: -1 }).lean().exec(),
+      this.planModel.find({ tenantId: tenantObj, ...branchMatch }).sort({ planDate: -1 }).lean().exec(),
     ]);
 
     const totalPlannedQty = batches.reduce((s, b) => s + (b.plannedQty || 0), 0);
@@ -275,7 +287,10 @@ export class ProductionController {
       'status',
       'createdAt',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {
@@ -309,12 +324,17 @@ export class ProductionController {
         unit: asCleanString(r.unit, 20) || 'units',
       };
     });
+    const resolvedBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? new Types.ObjectId(auth.enforcedBranchId)
+        : body?.branchId && Types.ObjectId.isValid(String(body.branchId))
+          ? new Types.ObjectId(String(body.branchId))
+          : auth.branchId && Types.ObjectId.isValid(auth.branchId)
+            ? new Types.ObjectId(auth.branchId)
+            : undefined;
     return this.planModel.create({
       tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId:
-        body?.branchId && Types.ObjectId.isValid(String(body.branchId))
-          ? new Types.ObjectId(String(body.branchId))
-          : undefined,
+      branchId: resolvedBranchId,
       planCode: asCleanString(body?.planCode, 30) || `PLN-${Date.now().toString().slice(-5)}`,
       title,
       planDate: asCleanString(body?.planDate, 20) || new Date().toISOString().slice(0, 10),
@@ -338,7 +358,11 @@ export class ProductionController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid plan id');
     return this.planModel
       .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
+        {
+          _id: new Types.ObjectId(id),
+          tenantId: new Types.ObjectId(auth.activeTenantId),
+          ...this.branchScope(auth),
+        },
         { $set: { ...(body.status ? { status: body.status } : {}) } },
         { returnDocument: 'after' }
       )
@@ -355,7 +379,7 @@ export class ProductionController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid plan id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const plan = await this.planModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
+      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
       .exec();
     if (!plan) throw new NotFoundException('Production plan not found.');
 

@@ -1,24 +1,58 @@
 import {
+  ALL_PERMISSIONS,
   CURRENCY_PRESETS,
+  DEFAULT_TENANT_FEATURES,
+  PERMISSION_CATALOG,
+  PRIVILEGED_ADMIN_PERMISSIONS,
   resolveCurrencySymbol,
+  RoleKey,
   SUBSCRIPTION_PLANS,
+  TENANT_FEATURE_DEFINITIONS,
   TENANT_THEME_PRESETS,
   VenueType,
   type PaginationMeta,
   type TenantThemeConfig,
 } from '@restro/shared';
-import { CreditCard, Edit2, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import {
+  Bell,
+  CreditCard,
+  Edit2,
+  KeyRound,
+  LifeBuoy,
+  Lock,
+  Plus,
+  RefreshCw,
+  Settings,
+  ShieldAlert,
+  Sliders,
+  Trash2,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
 import { fetchWorkspaceContext, setThemeAction, switchTenantThunk } from '../store/actions';
-import { selectActiveTenant, selectHasPermission, selectThemeConfig } from '../store/selectors';
+import {
+  selectActiveTenant,
+  selectHasPermission,
+  selectIsSuperAdmin,
+  selectThemeConfig,
+} from '../store/selectors';
 import { useCurrency } from '../utils/currency';
 
-type PlatformTab = 'tenants' | 'branches' | 'theme' | 'ird' | 'subscriptions' | 'health';
+type PlatformTab =
+  | 'tenants'
+  | 'branches'
+  | 'subscriptions'
+  | 'support'
+  | 'broadcasts'
+  | 'settings'
+  | 'roles'
+  | 'theme'
+  | 'ird'
+  | 'health';
 
 interface TenantRow {
   _id: string;
@@ -38,6 +72,9 @@ interface TenantRow {
   maxBranches?: number;
   maxUsers?: number;
   monthlyPrice?: number;
+  featureMatrix?: Record<string, boolean>;
+  ownerContact?: { name: string; email: string } | null;
+  adminContact?: { name: string; email: string } | null;
 }
 
 interface BranchRow {
@@ -74,6 +111,78 @@ interface SubscriptionRow {
   notes?: string;
 }
 
+interface SupportTicketComment {
+  authorName: string;
+  authorRole: string;
+  isPlatformStaff: boolean;
+  message: string;
+  createdAt: string;
+}
+
+interface SupportTicketRow {
+  _id: string;
+  tenantId: string;
+  tenantName: string;
+  ticketNumber: string;
+  subject: string;
+  description: string;
+  category: string;
+  priority: 'Low' | 'Medium' | 'High' | 'Urgent';
+  status: 'Open' | 'In Progress' | 'Waiting on Tenant' | 'Resolved' | 'Closed';
+  createdByName: string;
+  createdByEmail: string;
+  assignedToName?: string;
+  resolutionSummary?: string;
+  comments: SupportTicketComment[];
+  createdAt: string;
+}
+
+interface BroadcastRow {
+  _id: string;
+  title: string;
+  message: string;
+  severity: 'info' | 'warning' | 'critical' | 'success';
+  targetScope: 'ALL_TENANTS' | 'SPECIFIC_TENANTS';
+  targetTenantIds: string[];
+  isActive: boolean;
+  expiresAt?: string;
+  createdByName?: string;
+  createdAt: string;
+}
+
+interface PlatformSettingsData {
+  appName: string;
+  supportEmail: string;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  defaultCurrency: string;
+  defaultTimezone: string;
+  defaultTaxRate: number;
+  securityPolicy: {
+    minPasswordLength: number;
+    requireUppercaseAndNumber: boolean;
+    enforceTwoFactorForAdmins: boolean;
+    sessionTimeoutMinutes: number;
+    maxFailedLogins: number;
+    allowCustomRoles: boolean;
+  };
+  defaultFeatureMatrix: Record<string, boolean>;
+}
+
+interface PlatformRoleRow {
+  _id: string;
+  key: string;
+  name: string;
+  description: string;
+  permissions: string[];
+  isSystem: boolean;
+  tenantId?: string;
+  tenantName: string;
+  tenantStatus: string;
+  userCount: number;
+  permissionsCount: number;
+}
+
 interface PlatformOverviewData {
   isPlatformAdmin: boolean;
   summary: {
@@ -87,6 +196,10 @@ interface PlatformOverviewData {
     activeUsers: number;
     activeSubscriptions: number;
     pastDueSubscriptions: number;
+    openSupportTickets?: number;
+    urgentSupportTickets?: number;
+    activeBroadcasts?: number;
+    maintenanceMode?: boolean;
     mrr: number;
     arr: number;
   };
@@ -99,9 +212,17 @@ interface HealthData {
   database: { engine: string; state: string; host: string };
   storageProvider: string;
   memoryMb: { rss: number; heapUsed: number; heapTotal: number };
-  counts: { tenants: number; branches: number; users: number; orders: number };
+  counts: {
+    tenants: number;
+    branches: number;
+    users: number;
+    orders: number;
+    openTickets?: number;
+  };
   checkedAt: string;
 }
+
+const PRIVILEGED_SET = new Set<string>(PRIVILEGED_ADMIN_PERMISSIONS);
 
 function getApiError(err: unknown, fallback: string): string {
   const maybe = err as { response?: { data?: { message?: string | string[] } } };
@@ -124,15 +245,50 @@ function getTextColor(r: BranchRow | TenantRow | SubscriptionRow, str?: string):
   return 'text-rose-600';
 }
 
+function getTicketStatusTone(status: string): string {
+  if (status === 'Open') return 'bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 border-amber-200 dark:border-amber-900';
+  if (status === 'In Progress') return 'bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-900';
+  if (status === 'Waiting on Tenant') return 'bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 border-purple-200 dark:border-purple-900';
+  return 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900';
+}
+
+function getPriorityTone(priority: string): string {
+  if (priority === 'Urgent') return 'text-rose-600 font-semibold';
+  if (priority === 'High') return 'text-amber-600 font-semibold';
+  if (priority === 'Medium') return 'text-blue-600';
+  return 'text-slate-500';
+}
+
 export function PlatformTenantsPage() {
   const dispatch = useAppDispatch();
   const activeTenant = useAppSelector(selectActiveTenant);
   const theme = useAppSelector(selectThemeConfig);
-  const isPlatformAdmin = useAppSelector(s => selectHasPermission(s, 'platform:manage'));
+  const isSuperAdmin = useAppSelector(selectIsSuperAdmin);
+  const hasPlatformPerm = useAppSelector(s => selectHasPermission(s, 'platform:manage'));
+  const isPlatformAdmin = isSuperAdmin || hasPlatformPerm;
   const canManageTenant = useAppSelector(s => selectHasPermission(s, 'tenant:manage'));
   const canManageBranches = useAppSelector(s => selectHasPermission(s, 'branch:manage'));
   const canManageSubs = useAppSelector(s => selectHasPermission(s, 'subscriptions:manage'));
+  const canManageTheme = useAppSelector(s => selectHasPermission(s, 'theme:manage'));
   const { format: formatMoney } = useCurrency();
+
+  const visibleTabs = useMemo(() => {
+    const list: Array<{ id: PlatformTab; label: string }> = [];
+    if (isPlatformAdmin || canManageTenant) list.push({ id: 'tenants', label: 'Tenants' });
+    if (isPlatformAdmin || canManageBranches) list.push({ id: 'branches', label: 'Branches' });
+    if (isPlatformAdmin || canManageSubs)
+      list.push({ id: 'subscriptions', label: 'Subscriptions & Billing' });
+    if (isPlatformAdmin) {
+      list.push({ id: 'support', label: 'Support Help Desk' });
+      list.push({ id: 'broadcasts', label: 'Broadcasts' });
+      list.push({ id: 'settings', label: 'Global Settings & Security' });
+      list.push({ id: 'roles', label: 'Platform Roles & Access' });
+    }
+    if (isPlatformAdmin || canManageTheme) list.push({ id: 'theme', label: 'Tenant Theme' });
+    if (isPlatformAdmin || canManageTenant) list.push({ id: 'ird', label: 'Currency & IRD Tax' });
+    list.push({ id: 'health', label: 'App Health' });
+    return list;
+  }, [isPlatformAdmin, canManageTenant, canManageBranches, canManageSubs, canManageTheme]);
 
   const [tab, setTab] = useState<PlatformTab>('tenants');
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
@@ -147,6 +303,49 @@ export function PlatformTenantsPage() {
     usersUsed: 0,
   });
   const [health, setHealth] = useState<HealthData | null>(null);
+
+  // Support Help Desk state
+  const [tickets, setTickets] = useState<SupportTicketRow[]>([]);
+  const [ticketSummary, setTicketSummary] = useState({
+    total: 0,
+    open: 0,
+    inProgress: 0,
+    resolved: 0,
+    urgent: 0,
+  });
+  const [ticketModal, setTicketModal] = useState<SupportTicketRow | null>(null);
+  const [triageStatus, setTriageStatus] = useState('Open');
+  const [triagePriority, setTriagePriority] = useState('Medium');
+  const [triageAssignee, setTriageAssignee] = useState('');
+  const [triageResolution, setTriageResolution] = useState('');
+  const [triageComment, setTriageComment] = useState('');
+
+  // Broadcasts state
+  const [broadcastRows, setBroadcastRows] = useState<BroadcastRow[]>([]);
+  const [allTenantsForPicker, setAllTenantsForPicker] = useState<Array<{ _id: string; name: string }>>([]);
+  const [broadcastModal, setBroadcastModal] = useState(false);
+  const [bcTitle, setBcTitle] = useState('');
+  const [bcMessage, setBcMessage] = useState('');
+  const [bcSeverity, setBcSeverity] = useState<'info' | 'warning' | 'critical' | 'success'>('info');
+  const [bcScope, setBcScope] = useState<'ALL_TENANTS' | 'SPECIFIC_TENANTS'>('ALL_TENANTS');
+  const [bcTargetTenantIds, setBcTargetTenantIds] = useState<string[]>([]);
+  const [bcExpiresAt, setBcExpiresAt] = useState('');
+
+  // Global Settings & Security state
+  const [globalSettings, setGlobalSettings] = useState<PlatformSettingsData | null>(null);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+
+  // Cross-Platform Roles state
+  const [platformRoles, setPlatformRoles] = useState<PlatformRoleRow[]>([]);
+  const [roleTenantFilter, setRoleTenantFilter] = useState('ALL');
+  const [editingRole, setEditingRole] = useState<PlatformRoleRow | null>(null);
+  const [rolePermsDraft, setRolePermsDraft] = useState<string[]>([]);
+  const [roleDescDraft, setRoleDescDraft] = useState('');
+
+  // Feature Matrix Modal state
+  const [featureTenant, setFeatureTenant] = useState<TenantRow | null>(null);
+  const [featureDraft, setFeatureDraft] = useState<Record<string, boolean>>({});
+  const [featureSaving, setFeatureSaving] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [meta, setMeta] = useState<PaginationMeta>();
@@ -170,6 +369,13 @@ export function PlatformTenantsPage() {
   const [tCurrencySymbol, setTCurrencySymbol] = useState('Rs.');
   const [tStatus, setTStatus] = useState('Active');
   const [tTaxRate, setTTaxRate] = useState(13);
+  const [tOwnerName, setTOwnerName] = useState('');
+  const [tOwnerEmail, setTOwnerEmail] = useState('');
+  const [tOwnerPassword, setTOwnerPassword] = useState('');
+  const [tAdminName, setTAdminName] = useState('');
+  const [tAdminEmail, setTAdminEmail] = useState('');
+  const [tAdminPassword, setTAdminPassword] = useState('');
+  const [tFeatures, setTFeatures] = useState<Record<string, boolean>>({ ...DEFAULT_TENANT_FEATURES });
 
   // Create / Edit Branch modal
   const [branchModal, setBranchModal] = useState(false);
@@ -217,6 +423,12 @@ export function PlatformTenantsPage() {
   const [currencyCode, setCurrencyCode] = useState('NPR');
   const [currencySymbol, setCurrencySymbol] = useState('Rs.');
   const [irdSaving, setIrdSaving] = useState(false);
+
+  useEffect(() => {
+    if (visibleTabs.length > 0 && !visibleTabs.some(t => t.id === tab)) {
+      setTab(visibleTabs[0].id);
+    }
+  }, [visibleTabs, tab]);
 
   const loadOverview = () => {
     apiClient
@@ -291,6 +503,81 @@ export function PlatformTenantsPage() {
           setBanner({ type: 'error', text: getApiError(err, 'Failed to load subscriptions.') })
         )
         .finally(() => setLoading(false));
+    } else if (tab === 'support' && isPlatformAdmin) {
+      apiClient
+        .get('/platform/support-tickets', {
+          params: {
+            page,
+            limit: 10,
+            search: search || undefined,
+            status: statusFilter !== 'All' ? statusFilter : undefined,
+            priority: categoryFilter !== 'All' ? categoryFilter : undefined,
+            sortBy: sortBy || 'createdAt',
+            sortOrder,
+          },
+        })
+        .then(res => {
+          setTickets(res.data.items ?? []);
+          setMeta(res.data.meta);
+          if (res.data.summary) setTicketSummary(res.data.summary);
+        })
+        .catch(err =>
+          setBanner({ type: 'error', text: getApiError(err, 'Failed to load support tickets.') })
+        )
+        .finally(() => setLoading(false));
+    } else if (tab === 'broadcasts' && isPlatformAdmin) {
+      Promise.all([
+        apiClient.get('/platform/broadcasts', {
+          params: {
+            page,
+            limit: 10,
+            search: search || undefined,
+            status: statusFilter !== 'All' ? statusFilter : undefined,
+            sortBy: sortBy || 'createdAt',
+            sortOrder,
+          },
+        }),
+        apiClient.get('/platform/tenants', { params: { page: 1, limit: 100 } }),
+      ])
+        .then(([bcRes, tRes]) => {
+          setBroadcastRows(bcRes.data.items ?? []);
+          setMeta(bcRes.data.meta);
+          setAllTenantsForPicker(
+            (tRes.data.items ?? []).map((t: TenantRow) => ({ _id: t._id, name: t.name }))
+          );
+        })
+        .catch(err =>
+          setBanner({ type: 'error', text: getApiError(err, 'Failed to load broadcasts.') })
+        )
+        .finally(() => setLoading(false));
+    } else if (tab === 'settings' && isPlatformAdmin) {
+      apiClient
+        .get('/platform/settings')
+        .then(res => setGlobalSettings(res.data))
+        .catch(err =>
+          setBanner({ type: 'error', text: getApiError(err, 'Failed to load global settings.') })
+        )
+        .finally(() => setLoading(false));
+    } else if (tab === 'roles' && isPlatformAdmin) {
+      Promise.all([
+        apiClient.get('/platform/roles', {
+          params: {
+            search: search || undefined,
+            tenantId: roleTenantFilter !== 'ALL' ? roleTenantFilter : undefined,
+          },
+        }),
+        apiClient.get('/platform/tenants', { params: { page: 1, limit: 100 } }),
+      ])
+        .then(([rRes, tRes]) => {
+          setPlatformRoles(rRes.data.items ?? []);
+          setAllTenantsForPicker(
+            (tRes.data.items ?? []).map((t: TenantRow) => ({ _id: t._id, name: t.name }))
+          );
+        })
+        .catch(err =>
+          setBanner({ type: 'error', text: getApiError(err, 'Failed to load platform roles.') })
+        )
+        .finally(() => setLoading(false));
     } else if (tab === 'health') {
       apiClient
         .get('/platform/health')
@@ -324,7 +611,17 @@ export function PlatformTenantsPage() {
 
   useEffect(() => {
     loadTabData();
-  }, [tab, page, search, statusFilter, categoryFilter, sortBy, sortOrder, activeTenant?._id]);
+  }, [
+    tab,
+    page,
+    search,
+    statusFilter,
+    categoryFilter,
+    roleTenantFilter,
+    sortBy,
+    sortOrder,
+    activeTenant?._id,
+  ]);
 
   const switchTab = (next: PlatformTab) => {
     setTab(next);
@@ -364,6 +661,13 @@ export function PlatformTenantsPage() {
     setTCurrencySymbol('Rs.');
     setTStatus('Active');
     setTTaxRate(13);
+    setTOwnerName('');
+    setTOwnerEmail('');
+    setTOwnerPassword('');
+    setTAdminName('');
+    setTAdminEmail('');
+    setTAdminPassword('');
+    setTFeatures({ ...DEFAULT_TENANT_FEATURES });
     setTenantModal(true);
   };
 
@@ -406,10 +710,19 @@ export function PlatformTenantsPage() {
           currencySymbol: tCurrencySymbol,
           taxRate: tTaxRate,
           status: tStatus,
+          ownerName: tOwnerName || undefined,
+          ownerEmail: tOwnerEmail || undefined,
+          ownerPassword: tOwnerPassword || undefined,
+          adminName: tAdminName || undefined,
+          adminEmail: tAdminEmail || undefined,
+          adminPassword: tAdminPassword || undefined,
+          featureMatrix: tFeatures,
         });
+        const ownerMail = res.data?.ownerUser?.email;
+        const adminMail = res.data?.adminUser?.email;
         setBanner({
           type: 'success',
-          text: `Provisioned tenant "${tName}" and switched workspace.`,
+          text: `Provisioned tenant "${tName}" with Owner (${ownerMail ?? 'auto'}) & Admin (${adminMail ?? 'auto'}).`,
         });
         await dispatch(switchTenantThunk(res.data._id) as never);
       }
@@ -425,7 +738,14 @@ export function PlatformTenantsPage() {
     try {
       const next = t.status === 'Suspended' ? 'Active' : 'Suspended';
       await apiClient.patch(`/platform/tenants/${t._id}`, { status: next });
-      setBanner({ type: 'success', text: `${t.name} status set to ${next}.` });
+      setBanner({
+        type: 'success',
+        text:
+          next === 'Suspended'
+            ? `${t.name} suspended and all tenant data/actions frozen.`
+            : `${t.name} reactivated and unfrozen.`,
+      });
+      await dispatch(fetchWorkspaceContext() as never);
       loadOverview();
       loadTabData();
     } catch (err) {
@@ -442,6 +762,34 @@ export function PlatformTenantsPage() {
       loadTabData();
     } catch (err) {
       setBanner({ type: 'error', text: getApiError(err, 'Failed to delete tenant.') });
+    }
+  };
+
+  // Feature Matrix Modal
+  const openFeatureModal = (t: TenantRow) => {
+    setFeatureTenant(t);
+    setFeatureDraft({ ...DEFAULT_TENANT_FEATURES, ...(t.featureMatrix ?? {}) });
+  };
+
+  const saveFeatureMatrix = async (e: React.SubmitEvent<HTMLElement>) => {
+    e.preventDefault();
+    if (!featureTenant) return;
+    setFeatureSaving(true);
+    try {
+      await apiClient.patch(`/platform/tenants/${featureTenant._id}/features`, {
+        featureMatrix: featureDraft,
+      });
+      setBanner({
+        type: 'success',
+        text: `Updated feature matrix for "${featureTenant.name}".`,
+      });
+      setFeatureTenant(null);
+      await dispatch(fetchWorkspaceContext() as never);
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to update feature matrix.') });
+    } finally {
+      setFeatureSaving(false);
     }
   };
 
@@ -651,13 +999,188 @@ export function PlatformTenantsPage() {
     }
   };
 
+  const deleteSub = async (sub: SubscriptionRow) => {
+    try {
+      await apiClient.delete(`/platform/subscriptions/${sub._id}`);
+      setBanner({
+        type: 'success',
+        text: `Removed subscription record for ${sub.tenantName || 'tenant'}.`,
+      });
+      loadOverview();
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to remove subscription.') });
+    }
+  };
+
+  // Support Tickets triage
+  const openTicketTriage = (t: SupportTicketRow) => {
+    setTicketModal(t);
+    setTriageStatus(t.status);
+    setTriagePriority(t.priority);
+    setTriageAssignee(t.assignedToName || 'Platform Support');
+    setTriageResolution(t.resolutionSummary || '');
+    setTriageComment('');
+  };
+
+  const saveTicketTriage = async (e: React.SubmitEvent<HTMLElement>) => {
+    e.preventDefault();
+    if (!ticketModal) return;
+    try {
+      const res = await apiClient.patch(`/platform/support-tickets/${ticketModal._id}`, {
+        status: triageStatus,
+        priority: triagePriority,
+        assignedToName: triageAssignee,
+        resolutionSummary: triageResolution,
+        comment: triageComment.trim() || undefined,
+      });
+      setTicketModal(res.data);
+      setTriageComment('');
+      setBanner({
+        type: 'success',
+        text: `Updated support ticket ${ticketModal.ticketNumber} (${triageStatus}).`,
+      });
+      loadOverview();
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to update support ticket.') });
+    }
+  };
+
+  const deleteTicket = async (t: SupportTicketRow) => {
+    try {
+      await apiClient.delete(`/platform/support-tickets/${t._id}`);
+      setBanner({ type: 'success', text: `Deleted ticket ${t.ticketNumber}.` });
+      if (ticketModal?._id === t._id) setTicketModal(null);
+      loadOverview();
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to delete ticket.') });
+    }
+  };
+
+  // Broadcasts
+  const openCreateBroadcast = () => {
+    setBcTitle('');
+    setBcMessage('');
+    setBcSeverity('info');
+    setBcScope('ALL_TENANTS');
+    setBcTargetTenantIds([]);
+    setBcExpiresAt('');
+    setBroadcastModal(true);
+  };
+
+  const saveBroadcast = async (e: React.SubmitEvent<HTMLElement>) => {
+    e.preventDefault();
+    try {
+      await apiClient.post('/platform/broadcasts', {
+        title: bcTitle,
+        message: bcMessage,
+        severity: bcSeverity,
+        targetScope: bcScope,
+        targetTenantIds: bcScope === 'SPECIFIC_TENANTS' ? bcTargetTenantIds : [],
+        expiresAt: bcExpiresAt || undefined,
+      });
+      setBanner({ type: 'success', text: `Published platform broadcast "${bcTitle}".` });
+      setBroadcastModal(false);
+      await dispatch(fetchWorkspaceContext() as never);
+      loadOverview();
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to publish broadcast.') });
+    }
+  };
+
+  const toggleBroadcast = async (bc: BroadcastRow) => {
+    try {
+      await apiClient.patch(`/platform/broadcasts/${bc._id}`, { isActive: !bc.isActive });
+      setBanner({
+        type: 'success',
+        text: `${bc.title} ${bc.isActive ? 'paused' : 'activated'}.`,
+      });
+      await dispatch(fetchWorkspaceContext() as never);
+      loadOverview();
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to update broadcast.') });
+    }
+  };
+
+  const deleteBroadcast = async (bc: BroadcastRow) => {
+    try {
+      await apiClient.delete(`/platform/broadcasts/${bc._id}`);
+      setBanner({ type: 'success', text: `Deleted broadcast "${bc.title}".` });
+      await dispatch(fetchWorkspaceContext() as never);
+      loadOverview();
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to delete broadcast.') });
+    }
+  };
+
+  // Global Settings & Security
+  const saveGlobalSettings = async (e: React.SubmitEvent<HTMLElement>) => {
+    e.preventDefault();
+    if (!globalSettings) return;
+    setSettingsSaving(true);
+    try {
+      const res = await apiClient.patch('/platform/settings', globalSettings);
+      setGlobalSettings(res.data);
+      setBanner({
+        type: 'success',
+        text: 'Global platform configuration & security policies saved.',
+      });
+      loadOverview();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to save global settings.') });
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
+
+  // Platform Roles editor
+  const openRoleEditor = (r: PlatformRoleRow) => {
+    setEditingRole(r);
+    setRolePermsDraft([...r.permissions]);
+    setRoleDescDraft(r.description || '');
+  };
+
+  const saveRolePermissions = async (e: React.SubmitEvent<HTMLElement>) => {
+    e.preventDefault();
+    if (!editingRole) return;
+    try {
+      await apiClient.patch(`/platform/roles/${editingRole._id}`, {
+        permissions: rolePermsDraft,
+        description: roleDescDraft,
+      });
+      setBanner({
+        type: 'success',
+        text: `Updated permissions for ${editingRole.name} (${editingRole.tenantName}).`,
+      });
+      setEditingRole(null);
+      loadTabData();
+    } catch (err) {
+      setBanner({ type: 'error', text: getApiError(err, 'Failed to update role permissions.') });
+    }
+  };
+
+  const groupedCatalog = useMemo(() => {
+    const groups = new Map<string, typeof PERMISSION_CATALOG>();
+    for (const item of PERMISSION_CATALOG) {
+      const list = groups.get(item.module) ?? [];
+      list.push(item);
+      groups.set(item.module, list);
+    }
+    return Array.from(groups.entries());
+  }, []);
+
   const activeSub = subs.find(s => String(s.tenantId) === String(activeTenant?._id)) ?? subs[0];
 
   return (
     <div className="space-y-6">
       <PageHeader
-        title="Platform, Tenants, Subscriptions & Health"
-        subtitle="Manage multi-tenant hospitality groups, branches, tenant branding, IRD tax & currency rules, billing plans, and runtime health."
+        title="Platform, Tenants, Governance & Health"
+        subtitle="Manage hospitality tenants, module feature matrices, support help desk, broadcasts, platform security policies, roles, billing, and health."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {canManageBranches && (
@@ -676,6 +1199,16 @@ export function PlatformTenantsPage() {
                 className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
               >
                 Provision Subscription
+              </button>
+            )}
+            {isPlatformAdmin && tab === 'broadcasts' && (
+              <button
+                type="button"
+                onClick={openCreateBroadcast}
+                className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg"
+              >
+                <Bell className="w-4 h-4" />
+                <span>Publish Broadcast</span>
               </button>
             )}
             {isPlatformAdmin && (
@@ -738,30 +1271,38 @@ export function PlatformTenantsPage() {
             </div>
           </div>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-            <div className="text-xs text-slate-500">Annual Run Rate (ARR)</div>
-            <div className="text-xl font-semibold font-mono mt-1">
-              {formatMoney(overview.summary.arr)}
+            <div className="text-xs text-slate-500">
+              {isPlatformAdmin ? 'Help Desk & Broadcasts' : 'Annual Run Rate (ARR)'}
             </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">
-              {overview.isPlatformAdmin ? 'Global Super Admin Scope' : 'Tenant Workspace Scope'}
-            </div>
+            {isPlatformAdmin ? (
+              <>
+                <div className="text-xl font-semibold font-mono mt-1">
+                  {overview.summary.openSupportTickets ?? 0} Open Tickets
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">
+                  {overview.summary.urgentSupportTickets ?? 0} urgent ·{' '}
+                  {overview.summary.activeBroadcasts ?? 0} broadcasts ·{' '}
+                  {overview.summary.maintenanceMode ? 'Maintenance ON' : 'Live'}
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="text-xl font-semibold font-mono mt-1">
+                  {formatMoney(overview.summary.arr)}
+                </div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Tenant Workspace Scope</div>
+              </>
+            )}
           </div>
         </div>
       )}
 
       <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-        {[
-          { id: 'tenants', label: 'Tenants' },
-          { id: 'branches', label: 'Branches' },
-          { id: 'subscriptions', label: 'Subscriptions & Billing' },
-          { id: 'theme', label: 'Tenant Theme' },
-          { id: 'ird', label: 'Currency & IRD Tax' },
-          { id: 'health', label: 'App Health' },
-        ].map(t => (
+        {visibleTabs.map(t => (
           <button
             key={t.id}
             type="button"
-            onClick={() => switchTab(t.id as PlatformTab)}
+            onClick={() => switchTab(t.id)}
             className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === t.id ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}
           >
             {t.label}
@@ -817,6 +1358,13 @@ export function PlatformTenantsPage() {
                 <div>
                   <div className="font-medium text-slate-900 dark:text-slate-100">{r.name}</div>
                   <div className="text-[11px] font-mono text-slate-400">{r.slug}</div>
+                  {(r.ownerContact || r.adminContact) && (
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {r.ownerContact ? `Owner: ${r.ownerContact.email}` : ''}
+                      {r.ownerContact && r.adminContact ? ' · ' : ''}
+                      {r.adminContact ? `Admin: ${r.adminContact.email}` : ''}
+                    </div>
+                  )}
                 </div>
               ),
             },
@@ -830,15 +1378,18 @@ export function PlatformTenantsPage() {
               key: 'subscriptionPlan',
               label: 'Plan & Quotas',
               sortable: true,
-              render: r => (
-                <div>
-                  <div className="text-xs font-medium">{r.subscriptionPlan}</div>
-                  <div className="text-[11px] font-mono text-slate-500">
-                    {r.branchCount ?? 0}/{r.maxBranches ?? 5} branches · {r.userCount ?? 0}/
-                    {r.maxUsers ?? 60} users
+              render: r => {
+                const enabledFeatures = Object.values(r.featureMatrix ?? DEFAULT_TENANT_FEATURES).filter(Boolean).length;
+                return (
+                  <div>
+                    <div className="text-xs font-medium">{r.subscriptionPlan}</div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {r.branchCount ?? 0}/{r.maxBranches ?? 5} br · {r.userCount ?? 0}/
+                      {r.maxUsers ?? 60} usr · {enabledFeatures}/{TENANT_FEATURE_DEFINITIONS.length} modules
+                    </div>
                   </div>
-                </div>
-              ),
+                );
+              },
             },
             {
               key: 'currency',
@@ -846,8 +1397,7 @@ export function PlatformTenantsPage() {
               sortable: true,
               render: r => (
                 <span className="font-mono text-xs">
-                  {r.currency} ({resolveCurrencySymbol(r.currency, r.currencySymbol)}) · {r.taxRate}
-                  %
+                  {r.currency} ({resolveCurrencySymbol(r.currency, r.currencySymbol)}) · {r.taxRate}%
                 </span>
               ),
             },
@@ -856,7 +1406,9 @@ export function PlatformTenantsPage() {
               label: 'Status',
               sortable: true,
               render: r => (
-                <span className={`text-xs font-medium ${getTextColor(r)}`}>{r.status}</span>
+                <span className={`text-xs font-medium ${getTextColor(r)}`}>
+                  {r.status === 'Suspended' ? 'Suspended (Frozen)' : r.status}
+                </span>
               ),
             },
             {
@@ -866,7 +1418,7 @@ export function PlatformTenantsPage() {
               render: r => {
                 const isCurrent = r._id === activeTenant?._id;
                 return (
-                  <div className="inline-flex items-center gap-2">
+                  <div className="inline-flex flex-wrap items-center justify-end gap-2">
                     {isPlatformAdmin && (
                       <button
                         type="button"
@@ -876,7 +1428,16 @@ export function PlatformTenantsPage() {
                           isCurrent ? 'bg-slate-100 dark:bg-slate-800 text-slate-500' : 'btn-accent'
                         }`}
                       >
-                        {isCurrent ? 'Active' : 'Switch'}
+                        {isCurrent ? 'Acting' : 'Act as Admin'}
+                      </button>
+                    )}
+                    {isPlatformAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => openFeatureModal(r)}
+                        className="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline inline-flex items-center gap-1"
+                      >
+                        <Sliders className="w-3 h-3" /> Features
                       </button>
                     )}
                     {canManageTenant && (
@@ -888,12 +1449,12 @@ export function PlatformTenantsPage() {
                         Edit
                       </button>
                     )}
-                    {isPlatformAdmin && r.slug !== 'saffron-hearth' && (
+                    {isPlatformAdmin && (
                       <>
                         <button
                           type="button"
                           onClick={() => toggleTenantStatus(r)}
-                          className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline inline-flex items-center gap-0.5"
+                          className="text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline inline-flex items-center gap-0.5"
                         >
                           <ShieldAlert className="w-3 h-3" />{' '}
                           {r.status === 'Suspended' ? 'Activate' : 'Suspend'}
@@ -1256,9 +1817,650 @@ export function PlatformTenantsPage() {
                         >
                           <RefreshCw className="w-3.5 h-3.5" /> Renew
                         </button>
+                        {isPlatformAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => deleteSub(r)}
+                            className="text-xs font-medium text-rose-600 hover:underline inline-flex items-center gap-1"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" /> Delete
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {tab === 'support' && isPlatformAdmin && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            {[
+              { label: 'Total Tickets', val: ticketSummary.total },
+              { label: 'Open Queue', val: ticketSummary.open },
+              { label: 'In Progress', val: ticketSummary.inProgress },
+              { label: 'Resolved / Closed', val: ticketSummary.resolved },
+              { label: 'Urgent SLA', val: ticketSummary.urgent },
+            ].map(card => (
+              <div
+                key={card.label}
+                className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5"
+              >
+                <div className="text-[11px] text-slate-500">{card.label}</div>
+                <div className="text-lg font-semibold font-mono mt-0.5">{card.val}</div>
+              </div>
+            ))}
+          </div>
+
+          <DataTable
+            rows={tickets}
+            rowKey={r => r._id}
+            loading={loading}
+            search={search}
+            onSearchChange={v => {
+              setSearch(v);
+              setPage(1);
+            }}
+            searchPlaceholder="Search ticket #, tenant, subject, creator..."
+            filterOptions={['All', 'Open', 'In Progress', 'Waiting on Tenant', 'Resolved', 'Closed']}
+            activeFilter={statusFilter}
+            onFilterChange={v => {
+              setStatusFilter(v);
+              setPage(1);
+            }}
+            sortBy={sortBy}
+            sortOrder={sortOrder}
+            onSortChange={handleSort}
+            meta={meta}
+            onPageChange={setPage}
+            toolbarExtra={
+              <select
+                value={categoryFilter}
+                onChange={e => {
+                  setCategoryFilter(e.target.value);
+                  setPage(1);
+                }}
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="All">All Priorities</option>
+                <option value="Urgent">Urgent</option>
+                <option value="High">High</option>
+                <option value="Medium">Medium</option>
+                <option value="Low">Low</option>
+              </select>
+            }
+            columns={[
+              {
+                key: 'ticketNumber',
+                label: 'Ticket',
+                sortable: true,
+                render: r => (
+                  <div>
+                    <div className="font-mono text-xs font-semibold text-accent">
+                      {r.ticketNumber}
+                    </div>
+                    <div className="text-[11px] text-slate-500">{r.category}</div>
+                  </div>
+                ),
+              },
+              {
+                key: 'tenantName',
+                label: 'Tenant & Reporter',
+                sortable: true,
+                render: r => (
+                  <div>
+                    <div className="text-xs font-medium">{r.tenantName}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {r.createdByName} ({r.createdByEmail})
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: 'subject',
+                label: 'Issue',
+                sortable: true,
+                render: r => (
+                  <div className="max-w-xs">
+                    <div className="text-xs font-medium truncate">{r.subject}</div>
+                    <div className="text-[11px] text-slate-500 truncate">{r.description}</div>
+                  </div>
+                ),
+              },
+              {
+                key: 'priority',
+                label: 'Priority',
+                sortable: true,
+                render: r => <span className={`text-xs ${getPriorityTone(r.priority)}`}>{r.priority}</span>,
+              },
+              {
+                key: 'status',
+                label: 'Status',
+                sortable: true,
+                render: r => (
+                  <span
+                    className={`inline-flex px-2 py-0.5 rounded-md border text-[11px] font-medium ${getTicketStatusTone(r.status)}`}
+                  >
+                    {r.status}
+                  </span>
+                ),
+              },
+              {
+                key: 'actions',
+                label: 'Help Desk',
+                align: 'right',
+                render: r => (
+                  <div className="inline-flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openTicketTriage(r)}
+                      className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1"
+                    >
+                      <LifeBuoy className="w-3.5 h-3.5" /> Triage &amp; Reply
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => deleteTicket(r)}
+                      className="text-xs font-medium text-rose-600 hover:underline inline-flex items-center gap-1"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete
+                    </button>
+                  </div>
+                ),
+              },
+            ]}
+          />
+        </div>
+      )}
+
+      {tab === 'broadcasts' && isPlatformAdmin && (
+        <DataTable
+          rows={broadcastRows}
+          rowKey={r => r._id}
+          loading={loading}
+          search={search}
+          onSearchChange={v => {
+            setSearch(v);
+            setPage(1);
+          }}
+          searchPlaceholder="Search broadcast title or message..."
+          filterOptions={['All', 'Active', 'Inactive']}
+          activeFilter={statusFilter}
+          onFilterChange={v => {
+            setStatusFilter(v);
+            setPage(1);
+          }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
+          meta={meta}
+          onPageChange={setPage}
+          columns={[
+            {
+              key: 'title',
+              label: 'Broadcast Announcement',
+              sortable: true,
+              render: r => (
+                <div className="max-w-md">
+                  <div className="font-medium text-xs">{r.title}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{r.message}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'severity',
+              label: 'Severity',
+              sortable: true,
+              render: r => (
+                <span className="text-xs font-mono uppercase font-semibold">{r.severity}</span>
+              ),
+            },
+            {
+              key: 'targetScope',
+              label: 'Audience',
+              sortable: true,
+              render: r => (
+                <span className="text-xs">
+                  {r.targetScope === 'ALL_TENANTS'
+                    ? 'All Tenants'
+                    : `${r.targetTenantIds?.length ?? 0} Selected Tenants`}
+                </span>
+              ),
+            },
+            {
+              key: 'isActive',
+              label: 'State',
+              sortable: true,
+              render: r => (
+                <span
+                  className={`text-xs font-medium ${r.isActive ? 'text-emerald-600' : 'text-slate-500'}`}
+                >
+                  {r.isActive ? 'Active' : 'Paused'}
+                </span>
+              ),
+            },
+            {
+              key: 'expiresAt',
+              label: 'Expires',
+              render: r => (
+                <span className="text-xs font-mono text-slate-500">
+                  {r.expiresAt ? new Date(r.expiresAt).toLocaleDateString() : 'Never'}
+                </span>
+              ),
+            },
+            {
+              key: 'actions',
+              label: 'Actions',
+              align: 'right',
+              render: r => (
+                <div className="inline-flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleBroadcast(r)}
+                    className="text-xs font-medium text-accent hover:underline"
+                  >
+                    {r.isActive ? 'Pause' : 'Activate'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => deleteBroadcast(r)}
+                    className="text-xs font-medium text-rose-600 hover:underline inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Delete
+                  </button>
+                </div>
+              ),
+            },
+          ]}
+        />
+      )}
+
+      {tab === 'settings' && isPlatformAdmin && globalSettings && (
+        <form onSubmit={saveGlobalSettings} className="space-y-6 max-w-4xl">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <div className="flex items-center gap-2">
+              <Settings className="w-4 h-4 text-accent" />
+              <h3 className="text-base font-semibold">Application Global Settings</h3>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="gAppName" className="block text-xs font-medium mb-1">
+                  Platform Application Name
+                </label>
+                <input
+                  id="gAppName"
+                  type="text"
+                  value={globalSettings.appName}
+                  onChange={e =>
+                    setGlobalSettings({ ...globalSettings, appName: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="gSupportEmail" className="block text-xs font-medium mb-1">
+                  Platform Help Desk Email
+                </label>
+                <input
+                  id="gSupportEmail"
+                  type="email"
+                  value={globalSettings.supportEmail}
+                  onChange={e =>
+                    setGlobalSettings({ ...globalSettings, supportEmail: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="gCurr" className="block text-xs font-medium mb-1">
+                  Default Currency Code
+                </label>
+                <input
+                  id="gCurr"
+                  type="text"
+                  value={globalSettings.defaultCurrency}
+                  onChange={e =>
+                    setGlobalSettings({
+                      ...globalSettings,
+                      defaultCurrency: e.target.value.toUpperCase(),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="gTax" className="block text-xs font-medium mb-1">
+                  Default Tax / VAT Rate (%)
+                </label>
+                <input
+                  id="gTax"
+                  type="number"
+                  step="0.1"
+                  value={globalSettings.defaultTaxRate}
+                  onChange={e =>
+                    setGlobalSettings({
+                      ...globalSettings,
+                      defaultTaxRate: Number(e.target.value),
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label htmlFor="gTimezone" className="block text-xs font-medium mb-1">
+                  Default Timezone
+                </label>
+                <input
+                  id="gTimezone"
+                  type="text"
+                  value={globalSettings.defaultTimezone}
+                  onChange={e =>
+                    setGlobalSettings({ ...globalSettings, defaultTimezone: e.target.value })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div className="p-4 rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50/70 dark:bg-amber-950/20 space-y-3">
+              <label className="flex items-center gap-2 text-xs font-semibold text-amber-900 dark:text-amber-200">
+                <input
+                  type="checkbox"
+                  checked={globalSettings.maintenanceMode}
+                  onChange={e =>
+                    setGlobalSettings({ ...globalSettings, maintenanceMode: e.target.checked })
+                  }
+                  className="rounded"
+                />
+                <span>
+                  Enable Global Maintenance Mode (blocks non-Super Admin access with HTTP 503)
+                </span>
+              </label>
+              <input
+                type="text"
+                value={globalSettings.maintenanceMessage}
+                onChange={e =>
+                  setGlobalSettings({ ...globalSettings, maintenanceMessage: e.target.value })
+                }
+                placeholder="Scheduled platform maintenance message..."
+                className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-amber-200 dark:border-amber-800 rounded-lg"
+              />
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-accent" />
+              <h3 className="text-base font-semibold">Platform Security &amp; Identity Policy</h3>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="secMinLen" className="block text-xs font-medium mb-1">
+                  Min Password Length
+                </label>
+                <input
+                  id="secMinLen"
+                  type="number"
+                  min={6}
+                  max={32}
+                  value={globalSettings.securityPolicy.minPasswordLength}
+                  onChange={e =>
+                    setGlobalSettings({
+                      ...globalSettings,
+                      securityPolicy: {
+                        ...globalSettings.securityPolicy,
+                        minPasswordLength: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="secSession" className="block text-xs font-medium mb-1">
+                  Session Timeout (min)
+                </label>
+                <input
+                  id="secSession"
+                  type="number"
+                  min={15}
+                  value={globalSettings.securityPolicy.sessionTimeoutMinutes}
+                  onChange={e =>
+                    setGlobalSettings({
+                      ...globalSettings,
+                      securityPolicy: {
+                        ...globalSettings.securityPolicy,
+                        sessionTimeoutMinutes: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label htmlFor="secMaxFail" className="block text-xs font-medium mb-1">
+                  Max Failed Logins
+                </label>
+                <input
+                  id="secMaxFail"
+                  type="number"
+                  min={3}
+                  value={globalSettings.securityPolicy.maxFailedLogins}
+                  onChange={e =>
+                    setGlobalSettings({
+                      ...globalSettings,
+                      securityPolicy: {
+                        ...globalSettings.securityPolicy,
+                        maxFailedLogins: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={globalSettings.securityPolicy.requireUppercaseAndNumber}
+                  onChange={e =>
+                    setGlobalSettings({
+                      ...globalSettings,
+                      securityPolicy: {
+                        ...globalSettings.securityPolicy,
+                        requireUppercaseAndNumber: e.target.checked,
+                      },
+                    })
+                  }
+                  className="rounded"
+                />
+                <span>Require uppercase &amp; digit in passwords</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={globalSettings.securityPolicy.enforceTwoFactorForAdmins}
+                  onChange={e =>
+                    setGlobalSettings({
+                      ...globalSettings,
+                      securityPolicy: {
+                        ...globalSettings.securityPolicy,
+                        enforceTwoFactorForAdmins: e.target.checked,
+                      },
+                    })
+                  }
+                  className="rounded"
+                />
+                <span>Enforce 2FA for Owner/Admin logins</span>
+              </label>
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={globalSettings.securityPolicy.allowCustomRoles}
+                  onChange={e =>
+                    setGlobalSettings({
+                      ...globalSettings,
+                      securityPolicy: {
+                        ...globalSettings.securityPolicy,
+                        allowCustomRoles: e.target.checked,
+                      },
+                    })
+                  }
+                  className="rounded"
+                />
+                <span>Allow Tenants to create Custom Roles</span>
+              </label>
+            </div>
+          </div>
+
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-semibold">Default Tenant Feature Matrix</h3>
+                <p className="text-xs text-slate-500">
+                  Modules enabled by default whenever a new hospitality tenant is provisioned.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {TENANT_FEATURE_DEFINITIONS.map(def => (
+                <label
+                  key={def.key}
+                  className="flex items-start gap-2.5 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    checked={globalSettings.defaultFeatureMatrix?.[def.key] !== false}
+                    onChange={e =>
+                      setGlobalSettings({
+                        ...globalSettings,
+                        defaultFeatureMatrix: {
+                          ...DEFAULT_TENANT_FEATURES,
+                          ...(globalSettings.defaultFeatureMatrix ?? {}),
+                          [def.key]: e.target.checked,
+                        },
+                      })
+                    }
+                    className="mt-0.5 rounded"
+                  />
+                  <div>
+                    <div className="font-medium">{def.label}</div>
+                    <div className="text-[11px] text-slate-500">{def.description}</div>
+                  </div>
+                </label>
+              ))}
+            </div>
+
+            <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="submit"
+                disabled={settingsSaving}
+                className="btn-accent px-5 py-2 text-xs font-medium rounded-lg disabled:opacity-50"
+              >
+                {settingsSaving ? 'Saving...' : 'Save Global & Security Policies'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {tab === 'roles' && isPlatformAdmin && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                type="text"
+                value={search}
+                onChange={e => setSearch(e.target.value)}
+                placeholder="Search role key, name, or tenant..."
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg w-64"
+              />
+              <select
+                value={roleTenantFilter}
+                onChange={e => setRoleTenantFilter(e.target.value)}
+                className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="ALL">All Scopes (Global + Tenants)</option>
+                <option value="GLOBAL">Global Platform Roles Only</option>
+                {allTenantsForPicker.map(t => (
+                  <option key={t._id} value={t._id}>
+                    Tenant: {t.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <span className="text-xs text-slate-500 font-mono">
+              {platformRoles.length} roles across platform
+            </span>
+          </div>
+
+          <DataTable
+            rows={platformRoles}
+            rowKey={r => r._id}
+            loading={loading}
+            columns={[
+              {
+                key: 'name',
+                label: 'Role',
+                render: r => (
+                  <div>
+                    <div className="font-medium text-xs flex items-center gap-1.5">
+                      <span>{r.name}</span>
+                      {r.isSystem ? (
+                        <span className="px-1.5 py-0.5 text-[10px] rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                          System
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 text-[10px] rounded bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300">
+                          Custom
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400">{r.key}</div>
+                  </div>
+                ),
+              },
+              {
+                key: 'tenantName',
+                label: 'Workspace Scope',
+                render: r => (
+                  <div>
+                    <div className="text-xs font-medium">{r.tenantName}</div>
+                    <div className="text-[11px] text-slate-500">{r.tenantStatus}</div>
+                  </div>
+                ),
+              },
+              {
+                key: 'permissionsCount',
+                label: 'Permissions',
+                align: 'right',
+                render: r => (
+                  <span className="font-mono text-xs">{r.permissionsCount} / {ALL_PERMISSIONS.length}</span>
+                ),
+              },
+              {
+                key: 'userCount',
+                label: 'Assigned Users',
+                align: 'right',
+                render: r => <span className="font-mono text-xs">{r.userCount}</span>,
+              },
+              {
+                key: 'actions',
+                label: 'Governance',
+                align: 'right',
+                render: r => (
+                  <button
+                    type="button"
+                    onClick={() => openRoleEditor(r)}
+                    className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1"
+                  >
+                    <KeyRound className="w-3.5 h-3.5" /> Inspect / Edit
+                  </button>
                 ),
               },
             ]}
@@ -1622,20 +2824,20 @@ export function PlatformTenantsPage() {
               </div>
               <div className="mt-1 text-xs font-mono text-slate-500">
                 {health.counts.tenants} tenants · {health.counts.branches} branches ·{' '}
-                {health.counts.users} users
+                {health.counts.users} users · {health.counts.openTickets ?? 0} open tickets
               </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Tenant Modal */}
+      {/* Tenant Provision / Edit Modal */}
       <Modal
         isOpen={tenantModal}
         onClose={() => setTenantModal(false)}
         title={editingTenantId ? 'Edit Hospitality Tenant' : 'Provision Hospitality Tenant'}
       >
-        <form onSubmit={saveTenant} className="space-y-4">
+        <form onSubmit={saveTenant} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
           <div>
             <label htmlFor="tName" className="block text-xs font-medium mb-1">
               Brand / Tenant Name
@@ -1701,35 +2903,89 @@ export function PlatformTenantsPage() {
             </div>
           </div>
           {!editingTenantId && (
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label htmlFor="tCycle" className="block text-xs font-medium mb-1">
-                  Billing Cycle
-                </label>
-                <select
-                  id="tCycle"
-                  value={tCycle}
-                  onChange={e => setTCycle(e.target.value as 'Monthly' | 'Annual')}
-                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-                >
-                  <option value="Monthly">Monthly</option>
-                  <option value="Annual">Annual</option>
-                </select>
+            <>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label htmlFor="tCycle" className="block text-xs font-medium mb-1">
+                    Billing Cycle
+                  </label>
+                  <select
+                    id="tCycle"
+                    value={tCycle}
+                    onChange={e => setTCycle(e.target.value as 'Monthly' | 'Annual')}
+                    className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  >
+                    <option value="Monthly">Monthly</option>
+                    <option value="Annual">Annual</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="tBillingEmail" className="block text-xs font-medium mb-1">
+                    Billing Email
+                  </label>
+                  <input
+                    id="tBillingEmail"
+                    type="email"
+                    value={tBillingEmail}
+                    onChange={e => setTBillingEmail(e.target.value)}
+                    placeholder="finance@venue.io"
+                    className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                </div>
               </div>
-              <div>
-                <label htmlFor="tBillingEmail" className="block text-xs font-medium mb-1">
-                  Billing Email
-                </label>
-                <input
-                  id="tBillingEmail"
-                  type="email"
-                  value={tBillingEmail}
-                  onChange={e => setTBillingEmail(e.target.value)}
-                  placeholder="finance@venue.io"
-                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-                />
+
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+                <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Initial Tenant Owner &amp; Tenant Admin Accounts (Auto-Provisioned)
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={tOwnerName}
+                    onChange={e => setTOwnerName(e.target.value)}
+                    placeholder="Owner Name (auto)"
+                    className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                  <input
+                    type="email"
+                    value={tOwnerEmail}
+                    onChange={e => setTOwnerEmail(e.target.value)}
+                    placeholder="Owner Email (auto)"
+                    className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                  <input
+                    type="password"
+                    value={tOwnerPassword}
+                    onChange={e => setTOwnerPassword(e.target.value)}
+                    placeholder="Owner Password (default)"
+                    className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={tAdminName}
+                    onChange={e => setTAdminName(e.target.value)}
+                    placeholder="Admin Name (auto)"
+                    className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                  <input
+                    type="email"
+                    value={tAdminEmail}
+                    onChange={e => setTAdminEmail(e.target.value)}
+                    placeholder="Admin Email (auto)"
+                    className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                  <input
+                    type="password"
+                    value={tAdminPassword}
+                    onChange={e => setTAdminPassword(e.target.value)}
+                    placeholder="Admin Password (default)"
+                    className="px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                </div>
               </div>
-            </div>
+            </>
           )}
           <div className="grid grid-cols-3 gap-3">
             <div>
@@ -1782,6 +3038,24 @@ export function PlatformTenantsPage() {
               />
             </div>
           </div>
+          {!editingTenantId && (
+            <div className="space-y-1.5">
+              <div className="text-xs font-medium">Initial Tenant Feature Matrix</div>
+              <div className="grid grid-cols-2 gap-1.5 max-h-36 overflow-y-auto p-2 rounded-lg border border-slate-200 dark:border-slate-800">
+                {TENANT_FEATURE_DEFINITIONS.map(def => (
+                  <label key={def.key} className="flex items-center gap-1.5 text-[11px]">
+                    <input
+                      type="checkbox"
+                      checked={tFeatures[def.key] !== false}
+                      onChange={e => setTFeatures({ ...tFeatures, [def.key]: e.target.checked })}
+                      className="rounded"
+                    />
+                    <span className="truncate">{def.label}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+          )}
           {isPlatformAdmin && (
             <div>
               <label htmlFor="tStatus" className="block text-xs font-medium mb-1">
@@ -1795,7 +3069,7 @@ export function PlatformTenantsPage() {
               >
                 <option value="Active">Active</option>
                 <option value="Trial">Trial</option>
-                {editingTenantId && <option value="Suspended">Suspended</option>}
+                {editingTenantId && <option value="Suspended">Suspended (Freeze Tenant)</option>}
               </select>
             </div>
           )}
@@ -1812,6 +3086,390 @@ export function PlatformTenantsPage() {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Tenant Feature Matrix Modal */}
+      <Modal
+        isOpen={Boolean(featureTenant)}
+        onClose={() => setFeatureTenant(null)}
+        title={`Feature Matrix — ${featureTenant?.name ?? ''}`}
+      >
+        <form onSubmit={saveFeatureMatrix} className="space-y-4">
+          <div className="flex items-center justify-between text-xs text-slate-500">
+            <span>Toggle which modules are accessible inside this tenant workspace.</span>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setFeatureDraft({ ...DEFAULT_TENANT_FEATURES })}
+                className="text-accent hover:underline"
+              >
+                Enable All
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-80 overflow-y-auto pr-1">
+            {TENANT_FEATURE_DEFINITIONS.map(def => (
+              <label
+                key={def.key}
+                className="flex items-start gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 text-xs cursor-pointer"
+              >
+                <input
+                  type="checkbox"
+                  checked={featureDraft[def.key] !== false}
+                  onChange={e =>
+                    setFeatureDraft({ ...featureDraft, [def.key]: e.target.checked })
+                  }
+                  className="mt-0.5 rounded"
+                />
+                <div>
+                  <div className="font-medium">{def.label}</div>
+                  <div className="text-[11px] text-slate-500">{def.description}</div>
+                </div>
+              </label>
+            ))}
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setFeatureTenant(null)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={featureSaving}
+              className="btn-accent px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-50"
+            >
+              {featureSaving ? 'Saving...' : 'Save Feature Matrix'}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Support Ticket Triage Modal */}
+      <Modal
+        isOpen={Boolean(ticketModal)}
+        onClose={() => setTicketModal(null)}
+        title={ticketModal ? `${ticketModal.ticketNumber} · ${ticketModal.tenantName}` : 'Ticket'}
+      >
+        {ticketModal && (
+          <form onSubmit={saveTicketTriage} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+            <div className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+              <div className="text-xs font-semibold">{ticketModal.subject}</div>
+              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 whitespace-pre-wrap">
+                {ticketModal.description}
+              </p>
+              <div className="text-[11px] text-slate-500 mt-2">
+                Submitted by {ticketModal.createdByName} ({ticketModal.createdByEmail}) ·{' '}
+                {ticketModal.category}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Status</label>
+                <select
+                  value={triageStatus}
+                  onChange={e => setTriageStatus(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="Open">Open</option>
+                  <option value="In Progress">In Progress</option>
+                  <option value="Waiting on Tenant">Waiting on Tenant</option>
+                  <option value="Resolved">Resolved</option>
+                  <option value="Closed">Closed</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Priority</label>
+                <select
+                  value={triagePriority}
+                  onChange={e => setTriagePriority(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
+                  <option value="Low">Low</option>
+                  <option value="Medium">Medium</option>
+                  <option value="High">High</option>
+                  <option value="Urgent">Urgent</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium mb-1">Assignee</label>
+                <input
+                  type="text"
+                  value={triageAssignee}
+                  onChange={e => setTriageAssignee(e.target.value)}
+                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-medium mb-1">Resolution Summary</label>
+              <input
+                type="text"
+                value={triageResolution}
+                onChange={e => setTriageResolution(e.target.value)}
+                placeholder="Summary of fix or action taken..."
+                className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+
+            {ticketModal.comments?.length > 0 && (
+              <div className="space-y-2 max-h-40 overflow-y-auto p-2 rounded-lg border border-slate-200 dark:border-slate-800">
+                {ticketModal.comments.map((c, idx) => (
+                  <div
+                    key={idx}
+                    className={`p-2 rounded text-xs ${
+                      c.isPlatformStaff
+                        ? 'bg-emerald-50/70 dark:bg-emerald-950/30'
+                        : 'bg-slate-50 dark:bg-slate-950'
+                    }`}
+                  >
+                    <div className="text-[11px] font-semibold">
+                      {c.authorName} · {c.authorRole}
+                    </div>
+                    <div className="mt-0.5">{c.message}</div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div>
+              <label className="block text-[11px] font-medium mb-1">
+                Post Super Admin Reply (optional)
+              </label>
+              <textarea
+                rows={2}
+                value={triageComment}
+                onChange={e => setTriageComment(e.target.value)}
+                placeholder="Write a visible update to the tenant..."
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTicketModal(null)}
+                className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+              >
+                Close
+              </button>
+              <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+                Save Triage Update
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Publish Broadcast Modal */}
+      <Modal
+        isOpen={broadcastModal}
+        onClose={() => setBroadcastModal(false)}
+        title="Publish Platform Broadcast"
+      >
+        <form onSubmit={saveBroadcast} className="space-y-4">
+          <div>
+            <label htmlFor="bcTitle" className="block text-xs font-medium mb-1">
+              Headline
+            </label>
+            <input
+              id="bcTitle"
+              type="text"
+              required
+              value={bcTitle}
+              onChange={e => setBcTitle(e.target.value)}
+              placeholder="Scheduled POS Gateway Maintenance Window"
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
+          </div>
+          <div>
+            <label htmlFor="bcMessage" className="block text-xs font-medium mb-1">
+              Announcement Message
+            </label>
+            <textarea
+              id="bcMessage"
+              rows={3}
+              required
+              value={bcMessage}
+              onChange={e => setBcMessage(e.target.value)}
+              placeholder="Details shown across target tenant workspaces..."
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="bcSeverity" className="block text-xs font-medium mb-1">
+                Severity
+              </label>
+              <select
+                id="bcSeverity"
+                value={bcSeverity}
+                onChange={e =>
+                  setBcSeverity(e.target.value as 'info' | 'warning' | 'critical' | 'success')
+                }
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                <option value="info">Info</option>
+                <option value="success">Success / Release</option>
+                <option value="warning">Warning</option>
+                <option value="critical">Critical Alert</option>
+              </select>
+            </div>
+            <div>
+              <label htmlFor="bcExpiresAt" className="block text-xs font-medium mb-1">
+                Expires At (optional)
+              </label>
+              <input
+                id="bcExpiresAt"
+                type="date"
+                value={bcExpiresAt}
+                onChange={e => setBcExpiresAt(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="bcScope" className="block text-xs font-medium mb-1">
+              Target Audience
+            </label>
+            <select
+              id="bcScope"
+              value={bcScope}
+              onChange={e => setBcScope(e.target.value as 'ALL_TENANTS' | 'SPECIFIC_TENANTS')}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            >
+              <option value="ALL_TENANTS">All Tenants Platform-Wide</option>
+              <option value="SPECIFIC_TENANTS">Specific Tenants Only</option>
+            </select>
+          </div>
+          {bcScope === 'SPECIFIC_TENANTS' && (
+            <div className="max-h-36 overflow-y-auto p-2.5 rounded-lg border border-slate-200 dark:border-slate-800 space-y-1.5">
+              {allTenantsForPicker.map(t => (
+                <label key={t._id} className="flex items-center gap-2 text-xs">
+                  <input
+                    type="checkbox"
+                    checked={bcTargetTenantIds.includes(t._id)}
+                    onChange={e =>
+                      setBcTargetTenantIds(prev =>
+                        e.target.checked ? [...prev, t._id] : prev.filter(id => id !== t._id)
+                      )
+                    }
+                    className="rounded"
+                  />
+                  <span>{t.name}</span>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setBroadcastModal(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Publish Broadcast
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Platform Role Permission Editor Modal */}
+      <Modal
+        isOpen={Boolean(editingRole)}
+        onClose={() => setEditingRole(null)}
+        title={
+          editingRole
+            ? `${editingRole.name} (${editingRole.key}) · ${editingRole.tenantName}`
+            : 'Edit Role'
+        }
+      >
+        {editingRole && (
+          <form onSubmit={saveRolePermissions} className="space-y-4 max-h-[75vh] overflow-y-auto pr-1">
+            {editingRole.key === RoleKey.SUPER_ADMIN && (
+              <div className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900 text-xs text-amber-800 dark:text-amber-300">
+                SUPER_ADMIN automatically holds all platform permissions and cannot be downgraded.
+              </div>
+            )}
+            {!editingRole.isSystem && (
+              <div className="p-2.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900 text-xs text-indigo-800 dark:text-indigo-300">
+                Custom roles cannot be granted Super Admin, Tenant Admin, or Tenant Owner privileged
+                permissions.
+              </div>
+            )}
+            <div>
+              <label className="block text-xs font-medium mb-1">Role Description</label>
+              <input
+                type="text"
+                value={roleDescDraft}
+                onChange={e => setRoleDescDraft(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+
+            <div className="space-y-3">
+              {groupedCatalog.map(([moduleName, perms]) => (
+                <div
+                  key={moduleName}
+                  className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 space-y-2"
+                >
+                  <div className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                    {moduleName}
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {perms.map(p => {
+                      const isSuperLock = editingRole.key === RoleKey.SUPER_ADMIN;
+                      const isBlockedCustom = !editingRole.isSystem && PRIVILEGED_SET.has(p.key);
+                      const isPlatformOnlyBlocked =
+                        editingRole.key !== RoleKey.SUPER_ADMIN && p.key === 'platform:manage';
+                      const disabled = isSuperLock || isBlockedCustom || isPlatformOnlyBlocked;
+                      return (
+                        <label
+                          key={p.key}
+                          className={`flex items-center gap-2 text-xs ${disabled ? 'opacity-50' : 'cursor-pointer'}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={disabled}
+                            checked={rolePermsDraft.includes(p.key)}
+                            onChange={e =>
+                              setRolePermsDraft(prev =>
+                                e.target.checked
+                                  ? [...prev, p.key]
+                                  : prev.filter(k => k !== p.key)
+                              )
+                            }
+                            className="rounded"
+                          />
+                          <span>{p.label}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditingRole(null)}
+                className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+                Save Role Permissions
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
 
       {/* Branch Modal */}

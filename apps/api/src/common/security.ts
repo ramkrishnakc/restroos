@@ -58,12 +58,29 @@ export function verifyAuthToken(token: string): TokenPayload | null {
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as TokenPayload;
-    if (!parsed.sub || !parsed.tenantId || !parsed.exp) return null;
+    if (!parsed.sub || typeof parsed.tenantId !== 'string' || !parsed.exp) return null;
+    if (!parsed.tenantId && parsed.roleKey !== 'SUPER_ADMIN') return null;
     if (parsed.exp < Math.floor(Date.now() / 1000)) return null;
     return parsed;
   } catch {
     return null;
   }
+}
+
+export function validatePasswordAgainstPolicy(
+  password: string,
+  policy?: { minPasswordLength?: number; requireUppercaseAndNumber?: boolean }
+): string | null {
+  const minLen = Math.max(6, Number(policy?.minPasswordLength) || 6);
+  if (typeof password !== 'string' || password.length < minLen) {
+    return `Password must be at least ${minLen} characters.`;
+  }
+  if (policy?.requireUppercaseAndNumber) {
+    if (!/[A-Z]/.test(password) || !/[0-9]/.test(password)) {
+      return 'Password must include at least one uppercase letter and one number.';
+    }
+  }
+  return null;
 }
 
 export function escapeRegExp(value: string): string {

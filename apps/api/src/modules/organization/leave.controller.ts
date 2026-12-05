@@ -3,6 +3,7 @@ import {
   Body,
   Controller,
   Delete,
+  ForbiddenException,
   Get,
   Inject,
   NotFoundException,
@@ -130,16 +131,33 @@ export class LeaveController {
     await this.recalcBalance(bal);
   }
 
+  private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
+    const bId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(queryBranchId, 64);
+    return bId && Types.ObjectId.isValid(bId) ? { branchId: new Types.ObjectId(bId) } : {};
+  }
+
   @Get('dashboard')
   @RequirePermissions('hr:read')
-  async getDashboard(@CurrentUser() auth: AuthenticatedContext) {
+  async getDashboard(@CurrentUser() auth: AuthenticatedContext, @Query('branchId') branchId?: string) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
+    const branchMatch = this.branchScope(auth, branchId);
     const todayStr = new Date().toISOString().slice(0, 10);
+    const branchEmployees = Object.keys(branchMatch).length > 0
+      ? await this.empModel.find({ tenantId, ...branchMatch }).select({ _id: 1 }).lean().exec()
+      : null;
+    const empIds = branchEmployees ? branchEmployees.map(e => String(e._id)) : null;
+
     const [requests, types, policies, balances, holidays] = await Promise.all([
-      this.leaveModel.find({ tenantId }).sort({ createdAt: -1 }).lean().exec(),
+      this.leaveModel.find({ tenantId, ...branchMatch }).sort({ createdAt: -1 }).lean().exec(),
       this.leaveTypeModel.find({ tenantId }).sort({ name: 1 }).lean().exec(),
       this.leavePolicyModel.find({ tenantId }).lean().exec(),
-      this.leaveBalanceModel.find({ tenantId }).lean().exec(),
+      this.leaveBalanceModel
+        .find({ tenantId, ...(empIds ? { employeeId: { $in: empIds } } : {}) })
+        .lean()
+        .exec(),
       this.leaveHolidayModel.find({ tenantId, isActive: true }).sort({ date: 1 }).lean().exec(),
     ]);
 
@@ -586,9 +604,23 @@ export class LeaveController {
       'employeeName',
       'asc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
-    const empId = asCleanString(query.employeeId, 64);
-    if (empId) filter.employeeId = empId;
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const filter: Record<string, unknown> = { tenantId: tenantObj };
+    const branchMatch = this.branchScope(auth, query.branchId);
+    if (Object.keys(branchMatch).length > 0) {
+      const branchEmps = await this.empModel.find({ tenantId: tenantObj, ...branchMatch }).select({ _id: 1 }).lean().exec();
+      const allowedIds = new Set(branchEmps.map(e => String(e._id)));
+      const requestedEmpId = asCleanString(query.employeeId, 64);
+      if (requestedEmpId) {
+        if (!allowedIds.has(requestedEmpId)) throw new ForbiddenException('Employee belongs to another branch.');
+        filter.employeeId = requestedEmpId;
+      } else {
+        filter.employeeId = { $in: Array.from(allowedIds) };
+      }
+    } else {
+      const empId = asCleanString(query.employeeId, 64);
+      if (empId) filter.employeeId = empId;
+    }
     const leaveTypeId = asCleanString(query.leaveTypeId, 64);
     if (leaveTypeId && leaveTypeId !== 'All') filter.leaveTypeId = leaveTypeId;
     if (search) {
@@ -612,9 +644,10 @@ export class LeaveController {
   async syncBalances(@CurrentUser() auth: AuthenticatedContext, @Body() body: { year?: number }) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
     const year = Number(body?.year) || new Date().getFullYear();
+    const branchMatch = this.branchScope(auth);
     const [employees, leaveTypes, existing] = await Promise.all([
       this.empModel
-        .find({ tenantId, status: { $ne: 'Terminated' } })
+        .find({ tenantId, status: { $ne: 'Terminated' }, ...branchMatch })
         .lean()
         .exec(),
       this.leaveTypeModel.find({ tenantId, isActive: true }).lean().exec(),
@@ -691,7 +724,10 @@ export class LeaveController {
       'status',
       'reviewedAt',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = {
+      tenantId: new Types.ObjectId(auth.activeTenantId),
+      ...this.branchScope(auth, query.branchId),
+    };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     const leaveType = asCleanString(query.leaveType, 60);
@@ -744,6 +780,15 @@ export class LeaveController {
             .lean()
             .exec();
 
+    if (
+      !auth.hasAllBranchAccess &&
+      auth.enforcedBranchId &&
+      emp?.branchId &&
+      String(emp.branchId) !== auth.enforcedBranchId
+    ) {
+      throw new ForbiddenException('Cannot submit leave requests for employees in another branch.');
+    }
+
     const employeeName = emp?.fullName || asCleanString(body?.employeeName, 100) || auth.name;
     const leaveTypeIdStr = asCleanString(body?.leaveTypeId, 64);
     const lt =
@@ -766,9 +811,14 @@ export class LeaveController {
         ? Math.max(0.5, asPositiveNumber(body.daysCount, 1))
         : computeInclusiveDays(startDate, endDate, isHalfDay);
 
+    const resolvedBranchId =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? new Types.ObjectId(auth.enforcedBranchId)
+        : emp?.branchId;
+
     const created = await this.leaveModel.create({
       tenantId,
-      branchId: emp?.branchId,
+      branchId: resolvedBranchId,
       employeeId: emp ? String(emp._id) : '',
       employeeCode: emp?.employeeCode ?? '',
       departmentName: emp?.departmentName ?? '',
@@ -819,7 +869,7 @@ export class LeaveController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave request id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
     const existing = await this.leaveModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId })
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
       .exec();
     if (!existing) throw new NotFoundException('Leave request not found.');
 
@@ -889,7 +939,7 @@ export class LeaveController {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave request id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
     const existing = await this.leaveModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId })
+      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
       .exec();
     if (!existing) throw new NotFoundException('Leave request not found.');
     if (existing.status === 'Cancelled') return existing;

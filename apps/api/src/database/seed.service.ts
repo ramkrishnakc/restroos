@@ -1,6 +1,12 @@
 import { Inject, Injectable, OnModuleInit } from '@nestjs/common';
 import { getModelToken } from '@nestjs/mongoose';
-import { ALL_PERMISSIONS, RoleKey, VenueType } from '@restro/shared';
+import {
+  ALL_PERMISSIONS,
+  DEFAULT_TENANT_FEATURES,
+  ROLE_DEFAULT_PERMISSIONS,
+  RoleKey,
+  VenueType,
+} from '@restro/shared';
 import { Model, Types } from 'mongoose';
 import { hashPassword } from '../common/security.ts';
 import {
@@ -48,6 +54,8 @@ import {
   PayrollPayment,
   PayrollPeriod,
   PayrollRun,
+  PlatformBroadcast,
+  PlatformGlobalSettings,
   PosOrder,
   PriceList,
   ProcurementSettings,
@@ -83,6 +91,7 @@ import {
   TableSettings,
   TaxCategory,
   Tenant,
+  TenantSupportTicket,
   UnitOfMeasurement,
   User,
   Warehouse,
@@ -219,7 +228,13 @@ export class SeedService implements OnModuleInit {
     @Inject(getModelToken(SupplierInvoice.name))
     private readonly supInvoiceModel: Model<SupplierInvoice>,
     @Inject(getModelToken(PurchaseReturn.name))
-    private readonly purchaseReturnModel: Model<PurchaseReturn>
+    private readonly purchaseReturnModel: Model<PurchaseReturn>,
+    @Inject(getModelToken(TenantSupportTicket.name))
+    private readonly supportTicketModel: Model<TenantSupportTicket>,
+    @Inject(getModelToken(PlatformBroadcast.name))
+    private readonly broadcastModel: Model<PlatformBroadcast>,
+    @Inject(getModelToken(PlatformGlobalSettings.name))
+    private readonly globalSettingsModel: Model<PlatformGlobalSettings>
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -228,6 +243,7 @@ export class SeedService implements OnModuleInit {
       await this.seedCoreData();
     }
     await this.seedExtendedModulesIfEmpty();
+    await this.ensurePlatformBootstrapAndMigration();
   }
 
   private async seedCoreData(): Promise<void> {
@@ -339,19 +355,18 @@ export class SeedService implements OnModuleInit {
     const roleSeeds = [
       {
         tenantId: tenant1._id,
-        key: RoleKey.SUPER_ADMIN,
-        name: 'Platform Super Admin',
-        description:
-          'Full multi-tenant platform control, billing, security, and cross-branch governance.',
-        permissions: [...ALL_PERMISSIONS],
+        key: RoleKey.TENANT_OWNER,
+        name: 'Hospitality Owner',
+        description: 'Complete tenant operations, finance, theme, payroll, and branch management.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.TENANT_OWNER]],
         isSystem: true,
       },
       {
         tenantId: tenant1._id,
-        key: RoleKey.TENANT_OWNER,
-        name: 'Hospitality Owner',
-        description: 'Complete tenant operations, finance, theme, payroll, and branch management.',
-        permissions: ALL_PERMISSIONS.filter(p => p !== 'platform:manage'),
+        key: RoleKey.TENANT_ADMIN,
+        name: 'Tenant Administrator',
+        description: 'Manages tenant settings, branches, users, roles, and operational configurations.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.TENANT_ADMIN]],
         isSystem: true,
       },
       {
@@ -360,88 +375,31 @@ export class SeedService implements OnModuleInit {
         name: 'General Manager',
         description:
           'Branch operations, staff scheduling, inventory, reservations, and reconciliation.',
-        permissions: [
-          'pos:read',
-          'pos:write',
-          'kitchen:read',
-          'kitchen:write',
-          'tables:read',
-          'tables:write',
-          'reservations:read',
-          'reservations:write',
-          'catering:read',
-          'catering:write',
-          'production:read',
-          'production:write',
-          'online_orders:read',
-          'online_orders:write',
-          'delivery:read',
-          'delivery:write',
-          'inventory:read',
-          'inventory:write',
-          'procurement:read',
-          'procurement:write',
-          'hr:read',
-          'attendance:read',
-          'finance:read',
-          'reconciliation:manage',
-          'customers:read',
-          'customers:write',
-          'marketing:read',
-          'files:read',
-          'files:write',
-          'reports:read',
-        ],
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.GENERAL_MANAGER]],
         isSystem: true,
       },
       {
         tenantId: tenant1._id,
         key: RoleKey.CHEF_KITCHEN,
         name: 'Executive Chef / KDS Lead',
-        description: 'Kitchen display queue, bakery production batches, and ingredient inventory.',
-        permissions: [
-          'kitchen:read',
-          'kitchen:write',
-          'production:read',
-          'production:write',
-          'inventory:read',
-          'inventory:write',
-          'procurement:read',
-        ],
+        description: 'Kitchen display queue, bakery production batches, catering, procurement, and inventory.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.CHEF_KITCHEN]],
         isSystem: true,
       },
       {
         tenantId: tenant1._id,
         key: RoleKey.CASHIER_POS,
         name: 'Cashier & POS Specialist',
-        description: 'Front-of-house POS terminal, tables, payments, and customer loyalty.',
-        permissions: [
-          'pos:read',
-          'pos:write',
-          'tables:read',
-          'tables:write',
-          'reservations:read',
-          'customers:read',
-          'customers:write',
-          'finance:read',
-        ],
+        description: 'Front-of-house POS terminal, retail, tables, payments, and customer loyalty.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.CASHIER_POS]],
         isSystem: true,
       },
       {
         tenantId: tenant1._id,
         key: RoleKey.HR_PAYROLL,
         name: 'HR & Payroll Director',
-        description: 'Employees, departments, designations, leave approvals, and payroll runs.',
-        permissions: [
-          'hr:read',
-          'hr:write',
-          'attendance:read',
-          'attendance:write',
-          'payroll:read',
-          'payroll:write',
-          'users:read',
-          'reports:read',
-        ],
+        description: 'Employees, departments, leave approvals, finance, and payroll runs.',
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.HR_PAYROLL]],
         isSystem: true,
       },
       {
@@ -449,13 +407,7 @@ export class SeedService implements OnModuleInit {
         key: RoleKey.DELIVERY_LEAD,
         name: 'Online & Delivery Dispatcher',
         description: 'Online aggregator orders, rider dispatch, and delivery tracking.',
-        permissions: [
-          'online_orders:read',
-          'online_orders:write',
-          'delivery:read',
-          'delivery:write',
-          'pos:read',
-        ],
+        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.DELIVERY_LEAD]],
         isSystem: true,
       },
     ];
@@ -473,11 +425,22 @@ export class SeedService implements OnModuleInit {
         name: 'Elena Vance',
         email: 'owner@saffronhearth.com',
         passwordHash: placeholderHash,
-        roleKey: RoleKey.SUPER_ADMIN,
+        roleKey: RoleKey.TENANT_OWNER,
         phone: '+1 (415) 555-0101',
         avatarUrl: '/src/assets/images/avatar.jpg',
         isActive: true,
         isOwner: true,
+      },
+      {
+        tenantId: tenant1._id,
+        branchId: t1b1._id,
+        name: 'Aria Sterling',
+        email: 'admin@saffronhearth.com',
+        passwordHash: placeholderHash,
+        roleKey: RoleKey.TENANT_ADMIN,
+        phone: '+1 (415) 555-0105',
+        isActive: true,
+        isOwner: false,
       },
       {
         tenantId: tenant1._id,
@@ -498,6 +461,18 @@ export class SeedService implements OnModuleInit {
         roleKey: RoleKey.TENANT_OWNER,
         phone: '+1 (212) 555-0188',
         isActive: true,
+        isOwner: true,
+      },
+      {
+        tenantId: tenant2._id,
+        branchId: t2b1._id,
+        name: 'Nadia Patel',
+        email: 'admin@noirbean.com',
+        passwordHash: placeholderHash,
+        roleKey: RoleKey.TENANT_ADMIN,
+        phone: '+1 (212) 555-0190',
+        isActive: true,
+        isOwner: false,
       },
     ]);
 
@@ -5608,6 +5583,374 @@ export class SeedService implements OnModuleInit {
           deductedFromStock: true,
           status: 'Credited',
           notes: 'Credit applied directly against AP ledger.',
+        },
+      ]);
+    }
+  }
+
+  private async ensurePlatformBootstrapAndMigration(): Promise<void> {
+    const envPasscode = process.env.ADMIN_PASSCODE?.trim();
+    const fallbackHash = envPasscode
+      ? hashPassword(envPasscode)
+      : hashPassword('restro-unclaimed-initial-placeholder');
+
+    const saffronTenant = await this.tenantModel.findOne({ slug: 'saffron-hearth' }).lean().exec();
+    const isAlreadyBootstrapped = Boolean(envPasscode || saffronTenant?.isClaimed);
+
+    // 1. Global settings singleton
+    let globalSettings = await this.globalSettingsModel.findOne({ key: 'GLOBAL' }).exec();
+    if (!globalSettings) {
+      globalSettings = await this.globalSettingsModel.create({
+        key: 'GLOBAL',
+        appName: 'RestroOS',
+        supportEmail: 'support@restroos.com',
+        maintenanceMode: false,
+        maintenanceMessage:
+          'Platform is undergoing scheduled maintenance. Please check back shortly.',
+        defaultCurrency: 'NPR',
+        defaultTimezone: 'Asia/Kathmandu',
+        defaultTaxRate: 13,
+        isBootstrapped: isAlreadyBootstrapped,
+        securityPolicy: {
+          minPasswordLength: 8,
+          requireUppercaseAndNumber: false,
+          enforceTwoFactorForAdmins: false,
+          sessionTimeoutMinutes: 480,
+          maxFailedLogins: 5,
+          allowCustomRoles: true,
+        },
+        defaultFeatureMatrix: { ...DEFAULT_TENANT_FEATURES },
+      });
+    } else if (isAlreadyBootstrapped && !globalSettings.isBootstrapped) {
+      globalSettings.isBootstrapped = true;
+      await globalSettings.save();
+    }
+
+    // 2. Global SUPER_ADMIN Role (tenantId unset/null)
+    let globalSuperAdminRole = await this.roleModel
+      .findOne({
+        key: RoleKey.SUPER_ADMIN,
+        $or: [{ tenantId: null }, { tenantId: { $exists: false } }],
+      })
+      .exec();
+    if (!globalSuperAdminRole) {
+      globalSuperAdminRole = await this.roleModel.create({
+        key: RoleKey.SUPER_ADMIN,
+        name: 'Platform Super Admin',
+        description:
+          'Global platform governance, tenant lifecycle, support help desk, broadcasts, security, and cross-tenant administration.',
+        permissions: [...ALL_PERMISSIONS],
+        isSystem: true,
+      });
+    } else {
+      globalSuperAdminRole.permissions = [...ALL_PERMISSIONS];
+      globalSuperAdminRole.isSystem = true;
+      await globalSuperAdminRole.save();
+    }
+
+    // Remove any legacy tenant-scoped SUPER_ADMIN role records
+    await this.roleModel
+      .deleteMany({ key: RoleKey.SUPER_ADMIN, tenantId: { $ne: null, $exists: true } })
+      .exec();
+
+    // 3. Migrate legacy SUPER_ADMIN bound to a tenant -> demote to TENANT_OWNER, create standalone SUPER_ADMIN
+    const legacyTenantSuperAdmin = await this.userModel
+      .findOne({ roleKey: RoleKey.SUPER_ADMIN, tenantId: { $ne: null, $exists: true } })
+      .lean()
+      .exec();
+    let carriedHash = fallbackHash;
+    if (legacyTenantSuperAdmin) {
+      carriedHash = legacyTenantSuperAdmin.passwordHash || fallbackHash;
+      await this.userModel.collection.updateOne(
+        { _id: legacyTenantSuperAdmin._id },
+        { $set: { roleKey: RoleKey.TENANT_OWNER, isOwner: true } }
+      );
+    }
+
+    const standaloneSuperAdmin = await this.userModel
+      .findOne({ roleKey: RoleKey.SUPER_ADMIN })
+      .lean()
+      .exec();
+    if (!standaloneSuperAdmin) {
+      await this.userModel.create({
+        name: 'Platform Super Admin',
+        email: 'superadmin@restroos.com',
+        passwordHash: envPasscode ? hashPassword(envPasscode) : carriedHash,
+        roleKey: RoleKey.SUPER_ADMIN,
+        phone: '+1 (800) 555-0199',
+        avatarUrl: '/src/assets/images/avatar.jpg',
+        isActive: true,
+        isOwner: false,
+        isEmailVerified: true,
+      });
+    }
+
+    // 4. Sync all tenants: featureMatrix, all 7 tenant system roles, single TENANT_OWNER & TENANT_ADMIN + sample staff
+    const roleMeta: Record<Exclude<RoleKey, RoleKey.SUPER_ADMIN>, { name: string; description: string }> = {
+      [RoleKey.TENANT_OWNER]: {
+        name: 'Hospitality Owner',
+        description: 'Complete tenant operations, finance, theme, payroll, and all-branch management.',
+      },
+      [RoleKey.TENANT_ADMIN]: {
+        name: 'Tenant Administrator',
+        description: 'Manages tenant settings, branches, users, roles, and operational configurations.',
+      },
+      [RoleKey.GENERAL_MANAGER]: {
+        name: 'General Manager',
+        description: 'Branch operations, staff scheduling, inventory, reservations, and reconciliation.',
+      },
+      [RoleKey.CHEF_KITCHEN]: {
+        name: 'Executive Chef / KDS Lead',
+        description: 'Kitchen display queue, production batches, catering, procurement, and inventory.',
+      },
+      [RoleKey.CASHIER_POS]: {
+        name: 'Cashier & POS Specialist',
+        description: 'Front-of-house POS terminal, retail, tables, payments, and customer loyalty.',
+      },
+      [RoleKey.HR_PAYROLL]: {
+        name: 'HR & Payroll Director',
+        description: 'Employees, departments, leave approvals, finance, and payroll runs.',
+      },
+      [RoleKey.DELIVERY_LEAD]: {
+        name: 'Online & Delivery Dispatcher',
+        description: 'Online aggregator orders, rider dispatch, and delivery tracking.',
+      },
+    };
+
+    const allTenants = await this.tenantModel.find().exec();
+    for (const tenant of allTenants) {
+      if (!tenant.featureMatrix || Object.keys(tenant.featureMatrix).length === 0) {
+        tenant.featureMatrix = { ...DEFAULT_TENANT_FEATURES };
+        await tenant.save();
+      }
+
+      const branches = await this.branchModel
+        .find({ tenantId: tenant._id })
+        .sort({ isFlagship: -1, createdAt: 1 })
+        .lean()
+        .exec();
+      const flagshipBranch = branches[0];
+
+      // Ensure all 7 tenant system roles exist
+      for (const rk of Object.keys(roleMeta) as Array<Exclude<RoleKey, RoleKey.SUPER_ADMIN>>) {
+        const existingRole = await this.roleModel.findOne({ tenantId: tenant._id, key: rk }).exec();
+        const desiredPerms = ROLE_DEFAULT_PERMISSIONS[rk];
+        if (!existingRole) {
+          await this.roleModel.create({
+            tenantId: tenant._id,
+            key: rk,
+            name: roleMeta[rk].name,
+            description: roleMeta[rk].description,
+            permissions: [...desiredPerms],
+            isSystem: true,
+          });
+        } else {
+          const merged = Array.from(
+            new Set([
+              ...existingRole.permissions.filter((p) => p !== 'platform:manage'),
+              ...desiredPerms,
+            ])
+          );
+          if (merged.length !== existingRole.permissions.length || !existingRole.isSystem) {
+            existingRole.permissions = merged;
+            existingRole.isSystem = true;
+            await existingRole.save();
+          }
+        }
+      }
+
+      // Ensure TENANT_OWNER exists (at least 1)
+      const ownerUser = await this.userModel
+        .findOne({ tenantId: tenant._id, roleKey: RoleKey.TENANT_OWNER })
+        .exec();
+      if (!ownerUser) {
+        const ownerEmail =
+          tenant.slug === 'saffron-hearth'
+            ? 'owner@saffronhearth.com'
+            : tenant.slug === 'noir-bean-kitchens'
+              ? 'liam@noirbean.com'
+              : `owner@${tenant.slug}.restroos.com`;
+        const emailExists = await this.userModel.findOne({ email: ownerEmail }).lean().exec();
+        await this.userModel.create({
+          tenantId: tenant._id,
+          branchId: flagshipBranch?._id,
+          name: `${tenant.name} Owner`,
+          email: emailExists ? `owner.${String(tenant._id).slice(-5)}@restroos.com` : ownerEmail,
+          passwordHash: carriedHash,
+          roleKey: RoleKey.TENANT_OWNER,
+          isActive: true,
+          isOwner: true,
+          isEmailVerified: true,
+        });
+      } else if (!ownerUser.isOwner) {
+        ownerUser.isOwner = true;
+        await ownerUser.save();
+      }
+
+      // Ensure TENANT_ADMIN exists (at least 1)
+      const adminUser = await this.userModel
+        .findOne({ tenantId: tenant._id, roleKey: RoleKey.TENANT_ADMIN })
+        .exec();
+      if (!adminUser) {
+        const adminEmail =
+          tenant.slug === 'saffron-hearth'
+            ? 'admin@saffronhearth.com'
+            : tenant.slug === 'noir-bean-kitchens'
+              ? 'admin@noirbean.com'
+              : `admin@${tenant.slug}.restroos.com`;
+        const emailExists = await this.userModel.findOne({ email: adminEmail }).lean().exec();
+        await this.userModel.create({
+          tenantId: tenant._id,
+          branchId: flagshipBranch?._id,
+          name: tenant.slug === 'saffron-hearth' ? 'Aria Sterling' : `${tenant.name} Admin`,
+          email: emailExists ? `admin.${String(tenant._id).slice(-5)}@restroos.com` : adminEmail,
+          passwordHash: carriedHash,
+          roleKey: RoleKey.TENANT_ADMIN,
+          isActive: true,
+          isOwner: false,
+          isEmailVerified: true,
+        });
+      }
+
+      // Seed branch-scoped role accounts for saffron-hearth so all 8 roles are testable
+      if (tenant.slug === 'saffron-hearth' && branches.length > 0) {
+        const branch1 = branches[0]!;
+        const branch2 = branches[1] ?? branches[0]!;
+        const branch3 = branches[2] ?? branches[0]!;
+        const sampleStaff = [
+          {
+            email: 'gm@saffronhearth.com',
+            name: 'Sienna Brooks',
+            roleKey: RoleKey.GENERAL_MANAGER,
+            branchId: branch1._id,
+          },
+          {
+            email: 'cashier@saffronhearth.com',
+            name: 'Lucas Meyer',
+            roleKey: RoleKey.CASHIER_POS,
+            branchId: branch1._id,
+          },
+          {
+            email: 'hr@saffronhearth.com',
+            name: 'Priya Sharma',
+            roleKey: RoleKey.HR_PAYROLL,
+            branchId: branch2._id,
+          },
+          {
+            email: 'delivery@saffronhearth.com',
+            name: 'Devon Ortiz',
+            roleKey: RoleKey.DELIVERY_LEAD,
+            branchId: branch3._id,
+          },
+        ];
+        for (const staff of sampleStaff) {
+          const exists = await this.userModel.findOne({ email: staff.email }).lean().exec();
+          if (!exists) {
+            await this.userModel.create({
+              tenantId: tenant._id,
+              branchId: staff.branchId,
+              name: staff.name,
+              email: staff.email,
+              passwordHash: carriedHash,
+              roleKey: staff.roleKey,
+              isActive: true,
+              isEmailVerified: true,
+            });
+          }
+        }
+      }
+    }
+
+    // 5. Seed initial Help Desk support tickets if empty
+    if ((await this.supportTicketModel.countDocuments().exec()) === 0 && allTenants.length > 0) {
+      const t1 = allTenants.find((t) => t.slug === 'saffron-hearth') ?? allTenants[0]!;
+      const t2 = allTenants.find((t) => t.slug === 'noir-bean-kitchens') ?? allTenants[0]!;
+      await this.supportTicketModel.create([
+        {
+          tenantId: t1._id,
+          tenantName: t1.name,
+          ticketNumber: 'SUP-2026-101',
+          subject: 'IRD CBMS VAT webhook latency spike during dinner rush',
+          description:
+            'Two IRD invoice sync callbacks took over 4 seconds between 19:30 and 20:15 at Downtown Flagship Bistro.',
+          category: 'Technical',
+          priority: 'High',
+          status: 'In Progress',
+          createdByName: 'Aria Sterling',
+          createdByEmail: 'admin@saffronhearth.com',
+          assignedToName: 'Platform Super Admin',
+          comments: [
+            {
+              authorName: 'Aria Sterling',
+              authorRole: 'Tenant Administrator',
+              isPlatformStaff: false,
+              message: 'Attached invoice prefix batch timestamps for review.',
+              createdAt: new Date(Date.now() - 3600 * 1000 * 4),
+            },
+            {
+              authorName: 'Platform Super Admin',
+              authorRole: 'Platform Super Admin',
+              isPlatformStaff: true,
+              message: 'Inspecting CBMS retry queue metrics and increasing connection pool timeout.',
+              createdAt: new Date(Date.now() - 3600 * 1000 * 2),
+            },
+          ],
+        },
+        {
+          tenantId: t2._id,
+          tenantName: t2.name,
+          ticketNumber: 'SUP-2026-102',
+          subject: 'Requesting branch quota increase for Midtown expansion',
+          description:
+            'We are opening 2 new ghost kitchen hubs next month and need guidance on upgrading from Growth Multi-Branch.',
+          category: 'Billing',
+          priority: 'Medium',
+          status: 'Open',
+          createdByName: 'Liam Gallagher',
+          createdByEmail: 'liam@noirbean.com',
+          assignedToName: 'Platform Support',
+        },
+      ]);
+    }
+
+    // 6. Seed initial platform broadcast if empty
+    if ((await this.broadcastModel.countDocuments().exec()) === 0) {
+      await this.broadcastModel.create({
+        title: 'Scheduled IRD Compliance Sync Window',
+        message:
+          'Automated fiscal-year VAT reconciliation checks run nightly at 02:00 UTC with zero POS downtime.',
+        severity: 'info',
+        targetScope: 'ALL_TENANTS',
+        targetTenantIds: [],
+        isActive: true,
+        createdByName: 'Platform Super Admin',
+      });
+    }
+
+    // 7. Seed platform-level 3rd-party integration if none exist
+    if ((await this.intModel.countDocuments({ scope: 'platform' }).exec()) === 0) {
+      await this.intModel.create([
+        {
+          scope: 'platform',
+          providerKey: 'stripe_connect_platform',
+          displayName: 'Stripe Connect Billing Gateway',
+          category: 'Platform Billing',
+          webhookUrl: 'https://api.stripe.com/v1/webhooks',
+          accountIdentifier: 'acct_restroos_global',
+          isEnabled: true,
+          syncStatus: 'Connected',
+          lastSyncedAt: new Date(),
+        },
+        {
+          scope: 'platform',
+          providerKey: 'smtp_relay_global',
+          displayName: 'Transactional Email & 2FA Relay',
+          category: 'Platform Communications',
+          webhookUrl: 'https://mail.restroos.com/hooks/delivery',
+          accountIdentifier: 'noreply@restroos.com',
+          isEnabled: true,
+          syncStatus: 'Connected',
+          lastSyncedAt: new Date(),
         },
       ]);
     }
