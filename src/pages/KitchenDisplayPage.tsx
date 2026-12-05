@@ -26,6 +26,7 @@ import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import { selectActiveBranchId, selectActiveTenant } from '../store/selectors';
+import { printReactDocument } from '../utils/print';
 
 interface TicketItem {
   name: string;
@@ -359,6 +360,47 @@ export function KitchenDisplayPage() {
     fetchDisplayTickets();
   };
 
+  const printKdsTicket = (ticket: TicketRow) => {
+    printReactDocument({
+      title: `KOT ${ticket.orderNumber} - ${ticket.station}`,
+      format: 'kot-ticket',
+      element: (
+        <div className="doc">
+          <div className="center">
+            <div className="bold upper" style={{ fontSize: 14 }}>{ticket.station} STATION</div>
+            <div className="bold" style={{ fontSize: 15, marginTop: 2 }}>{ticket.orderNumber}</div>
+            <div>
+              {ticket.serviceType}
+              {ticket.tableNumber ? ` · TABLE ${ticket.tableNumber}` : ''}
+              {ticket.course ? ` · ${ticket.course}` : ''}
+            </div>
+            {ticket.priority === 'Rush' && <div className="rush">RUSH PRIORITY</div>}
+            <div style={{ fontSize: 10, marginTop: 3 }}>
+              {new Date(ticket.createdAt).toLocaleTimeString()}
+            </div>
+          </div>
+          <div className="divider" />
+          {ticket.items.map((it, idx) => (
+            <div key={idx} className="item">
+              <div>
+                <span className="qty">{it.qty}×</span>
+                <span className="bold">{it.name}</span>
+              </div>
+              {it.modifiers && it.modifiers.length > 0 && (
+                <div className="note">+ {it.modifiers.join(', ')}</div>
+              )}
+              {it.notes && <div className="note">NOTE: {it.notes}</div>}
+            </div>
+          ))}
+          <div className="divider" />
+          <div className="center" style={{ fontSize: 10 }}>
+            SLA Target: {ticket.targetPrepMinutes ?? 12} min
+          </div>
+        </div>
+      ),
+    });
+  };
+
   const openStationModal = (st?: KitchenStationRow) => {
     if (st) {
       setEditingStation(st);
@@ -662,21 +704,31 @@ export function KitchenDisplayPage() {
                             : `${elapsedMin}m / ${slaMin}m SLA`}
                         </span>
                       </div>
-                      {ticket.status !== 'Served' ? (
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() => advanceTicket(ticket)}
-                          className="btn-accent px-3.5 py-1.5 text-xs font-medium rounded-lg"
+                          onClick={() => printKdsTicket(ticket)}
+                          title="Print KOT"
+                          className="p-1.5 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800"
                         >
-                          {ticket.status === 'Queued'
-                            ? 'Start Prep'
-                            : ticket.status === 'Preparing'
-                              ? 'Mark Ready'
-                              : 'Mark Served'}
+                          <Printer className="w-3.5 h-3.5" />
                         </button>
-                      ) : (
-                        <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">Completed</span>
-                      )}
+                        {ticket.status !== 'Served' ? (
+                          <button
+                            type="button"
+                            onClick={() => advanceTicket(ticket)}
+                            className="btn-accent px-3.5 py-1.5 text-xs font-medium rounded-lg"
+                          >
+                            {ticket.status === 'Queued'
+                              ? 'Start Prep'
+                              : ticket.status === 'Preparing'
+                                ? 'Mark Ready'
+                                : 'Mark Served'}
+                          </button>
+                        ) : (
+                          <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">Completed</span>
+                        )}
+                      </div>
                     </div>
                   </div>
                 );

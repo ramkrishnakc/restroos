@@ -29,6 +29,7 @@ import { PosTerminalPage } from './pages/PosTerminalPage';
 import { ProcurementPage } from './pages/ProcurementPage';
 import { ProductionPage } from './pages/ProductionPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { QrPayPage } from './pages/QrPayPage';
 import { ReconciliationPage } from './pages/ReconciliationPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { ReservationsPage } from './pages/ReservationsPage';
@@ -137,6 +138,7 @@ export default function App() {
       <Route path="/login" element={isAuthenticated ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route path="/reset-password" element={isAuthenticated ? <Navigate to="/" replace /> : <ResetPasswordPage />} />
       <Route path="/verify-email" element={<VerifyEmailPage />} />
+      <Route path="/pay-qr/:token" element={<QrPayPage />} />
       <Route path="/" element={<ProtectedShell allowInPlatformMode><DashboardPage /></ProtectedShell>} />
       <Route path="/support" element={<ProtectedShell allowInPlatformMode requiredAnyPermissions={['support:read', 'platform:manage']}><SupportHelpDeskPage /></ProtectedShell>} />
       <Route path="/pos" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="pos"><PosTerminalPage /></ProtectedShell>} />

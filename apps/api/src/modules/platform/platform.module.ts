@@ -978,6 +978,12 @@ export class PlatformController {
       irdCbmsEnabled?: boolean;
       currency?: string;
       currencySymbol?: string;
+      bankName?: string;
+      bankAccountNumber?: string;
+      bankAccountTitle?: string;
+      qrMerchantCode?: string;
+      mobileBankingProvider?: string;
+      mobileBankingNumber?: string;
     }
   ) {
     if (!auth.activeTenantId || !Types.ObjectId.isValid(auth.activeTenantId)) {
@@ -1010,6 +1016,17 @@ export class PlatformController {
       const customSym = asCleanString(body.currencySymbol, 10);
       if (customSym) update.currencySymbol = customSym;
     }
+    if (body.bankName !== undefined) update.bankName = asCleanString(body.bankName, 100);
+    if (body.bankAccountNumber !== undefined)
+      update.bankAccountNumber = asCleanString(body.bankAccountNumber, 60);
+    if (body.bankAccountTitle !== undefined)
+      update.bankAccountTitle = asCleanString(body.bankAccountTitle, 120);
+    if (body.qrMerchantCode !== undefined)
+      update.qrMerchantCode = asCleanString(body.qrMerchantCode, 80);
+    if (body.mobileBankingProvider !== undefined)
+      update.mobileBankingProvider = asCleanString(body.mobileBankingProvider, 80);
+    if (body.mobileBankingNumber !== undefined)
+      update.mobileBankingNumber = asCleanString(body.mobileBankingNumber, 60);
 
     const updated = await this.tenantModel
       .findByIdAndUpdate(auth.activeTenantId, { $set: update }, { returnDocument: 'after' })
@@ -1025,7 +1042,7 @@ export class PlatformController {
       action: 'UPDATE',
       resource: 'IrdTaxConfig',
       resourceId: auth.activeTenantId,
-      summary: `Updated IRD PAN/VAT & Currency config (PAN: ${updated?.panNumber ?? ''}, VAT: ${updated?.vatRate ?? 13}%)`,
+      summary: `Updated IRD PAN/VAT, Currency & Settlement config (PAN: ${updated?.panNumber ?? ''}, VAT: ${updated?.vatRate ?? 13}%)`,
     });
 
     return updated;

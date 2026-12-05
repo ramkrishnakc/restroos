@@ -1,7 +1,8 @@
-import type { SelectedModifierDTO } from '@restro/shared';
-import { Minus, Plus, Printer, Receipt, Search, SlidersHorizontal, Trash2, Utensils, WifiOff } from 'lucide-react';
+import { SUPPORTED_PAYMENT_METHODS, type PaymentQrSessionDTO, type SelectedModifierDTO } from '@restro/shared';
+import { Link2, Lock, Minus, Plus, Printer, QrCode, Receipt, Search, SlidersHorizontal, Split, Trash2, Utensils, WifiOff } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { IrdBillModal, type IrdOrderData } from '../components/billing/IrdBillModal';
+import { PaymentSettlementModal } from '../components/billing/PaymentSettlementModal';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
@@ -82,6 +83,16 @@ interface PastOrderRow {
   createdAt: string;
 }
 
+interface FloorTablePick {
+  _id: string;
+  tableNumber: string;
+  zone: string;
+  seats: number;
+  status: string;
+  isCombinable?: boolean;
+  combinedWith?: string;
+}
+
 export function PosTerminalPage() {
   const dispatch = useAppDispatch();
   const tenant = useAppSelector(selectActiveTenant);
@@ -99,6 +110,7 @@ export function PosTerminalPage() {
   const [categoriesList, setCategoriesList] = useState<CategoryRow[]>([]);
   const [modifierGroups, setModifierGroups] = useState<ModifierGroupRow[]>([]);
   const [priceLists, setPriceLists] = useState<PriceListRow[]>([]);
+  const [tablesList, setTablesList] = useState<FloorTablePick[]>([]);
   const [selectedPriceListId, setSelectedPriceListId] = useState('');
 
   const [loading, setLoading] = useState(true);
@@ -110,7 +122,15 @@ export function PosTerminalPage() {
   const [catalogSort, setCatalogSort] = useState<'name:asc' | 'price:asc' | 'price:desc' | 'category:asc'>('name:asc');
   const [promoCode, setPromoCode] = useState('');
   const [tipPercent, setTipPercent] = useState(0);
-  const [paymentMethod, setPaymentMethod] = useState('Card');
+  const [paymentMethod, setPaymentMethod] = useState<string>('Card');
+  const [cashTendered, setCashTendered] = useState('');
+  const [paymentReference, setPaymentReference] = useState('');
+  const [joinedTableNumbers, setJoinedTableNumbers] = useState<string[]>(() =>
+    pos.tableNumber ? [pos.tableNumber] : [],
+  );
+  const [splitEnabled, setSplitEnabled] = useState(false);
+  const [splitWays, setSplitWays] = useState(2);
+  const [splitWayMethod, setSplitWayMethod] = useState('Pay Later');
   const [deliveryAddress, setDeliveryAddress] = useState('');
   const [buyerPan, setBuyerPan] = useState('');
   const [buyerAddress, setBuyerAddress] = useState('');
@@ -120,6 +140,15 @@ export function PosTerminalPage() {
   const [billModalOpen, setBillModalOpen] = useState(false);
   const [activeBillOrderId, setActiveBillOrderId] = useState<string | null>(null);
   const [offlineReceipt, setOfflineReceipt] = useState<IrdOrderData | null>(null);
+  const [settlementTarget, setSettlementTarget] = useState<{
+    orderId: string;
+    orderNumber: string;
+    balanceDue: number;
+    splitId?: string;
+    splitLabel?: string;
+    initialMethod?: string;
+    initialQrSession?: PaymentQrSessionDTO | null;
+  } | null>(null);
   const [feedback, setFeedback] = useState('');
 
   const [modPickerItem, setModPickerItem] = useState<MenuItemRow | null>(null);
@@ -155,6 +184,13 @@ export function PosTerminalPage() {
     loadMenu();
   }, [catalogPage, search, category, catalogSort, tenant?._id]);
 
+  const loadTables = () => {
+    apiClient
+      .get('/operations/tables', { params: { limit: 100, branchId: effectiveBranchId || undefined } })
+      .then((res) => setTablesList(res.data.items ?? []))
+      .catch(() => {});
+  };
+
   useEffect(() => {
     Promise.all([
       apiClient.get('/operations/menu-categories', { params: { limit: 100 } }),
@@ -165,7 +201,8 @@ export function PosTerminalPage() {
       setModifierGroups(modRes.data.items ?? []);
       setPriceLists((plRes.data.items ?? []).filter((p: PriceListRow) => p.isActive));
     });
-  }, [tenant?._id]);
+    loadTables();
+  }, [tenant?._id, effectiveBranchId]);
 
   const activePriceList = useMemo(
     () => priceLists.find((p) => p._id === selectedPriceListId) ?? null,
@@ -285,21 +322,60 @@ export function PosTerminalPage() {
     });
   };
 
+  const effectiveTableList = useMemo(() => {
+    if (pos.serviceType !== 'Dine-In') return [];
+    const base = pos.tableNumber.trim() ? [pos.tableNumber.trim()] : [];
+    return Array.from(new Set([...base, ...joinedTableNumbers]));
+  }, [pos.serviceType, pos.tableNumber, joinedTableNumbers]);
+
+  const toggleJoinTable = (tblNumber: string) => {
+    setJoinedTableNumbers((prev) => {
+      const exists = prev.includes(tblNumber);
+      const next = exists ? prev.filter((t) => t !== tblNumber) : [...prev, tblNumber];
+      if (!pos.tableNumber.trim() && next.length > 0) {
+        dispatch(posSetMetaAction({ tableNumber: next[0]! }));
+      } else if (exists && pos.tableNumber === tblNumber) {
+        dispatch(posSetMetaAction({ tableNumber: next[0] || '' }));
+      }
+      return next;
+    });
+  };
+
+  const numericCashTendered = cashTendered.trim() ? Number(cashTendered) : estimatedTotal;
+  const cashChangeDue = Math.max(0, Number((numericCashTendered - estimatedTotal).toFixed(2)));
+
   const handleCheckout = async () => {
     if (cartItems.length === 0) return;
     if (!effectiveBranchId) {
       setFeedback('Select a branch from the header first.');
       return;
     }
+    if (!splitEnabled && paymentMethod === 'Cash' && numericCashTendered < estimatedTotal - 0.01) {
+      setFeedback(`Cash tendered (${formatMoney(numericCashTendered)}) cannot be less than ${formatMoney(estimatedTotal)}.`);
+      return;
+    }
 
     setSubmitting(true);
     setFeedback('');
+
+    const splitConfig = splitEnabled
+      ? {
+          splitMode: 'equal' as const,
+          count: splitWays,
+          splits: Array.from({ length: splitWays }, (_, idx) => ({
+            label: `Guest ${idx + 1}`,
+            customerName: `Guest ${idx + 1}`,
+            paymentMethod: splitWayMethod,
+          })),
+        }
+      : undefined;
 
     const orderPayload = {
       branchId: effectiveBranchId,
       channel: 'POS',
       serviceType: pos.serviceType,
-      tableNumber: pos.serviceType === 'Dine-In' ? pos.tableNumber : '',
+      tableNumber: pos.serviceType === 'Dine-In' ? (effectiveTableList[0] || pos.tableNumber) : '',
+      joinedTableNumbers: pos.serviceType === 'Dine-In' ? effectiveTableList : [],
       customerName: pos.customerName || 'Walk-In Guest',
       deliveryAddress,
       buyerPan: buyerPan.trim() || undefined,
@@ -310,6 +386,9 @@ export function PosTerminalPage() {
       serviceChargeRate,
       tipAmount,
       paymentMethod,
+      cashTendered: !splitEnabled && paymentMethod === 'Cash' ? numericCashTendered : undefined,
+      paymentReference: paymentReference.trim() || undefined,
+      splitConfig,
       items: cartItems,
     };
 
@@ -331,7 +410,8 @@ export function PosTerminalPage() {
         invoiceType,
         createdAt: new Date().toISOString(),
         serviceType: pos.serviceType,
-        tableNumber: pos.tableNumber,
+        tableNumber: effectiveTableList.join(' + ') || pos.tableNumber,
+        joinedTableNumbers: effectiveTableList,
         customerName: pos.customerName,
         buyerPan,
         buyerAddress,
@@ -360,12 +440,32 @@ export function PosTerminalPage() {
       const created = res.data;
       setOfflineReceipt(null);
       setActiveBillOrderId(created._id);
-      setBillModalOpen(true);
+
+      if (created.initialQrSession) {
+        const qrSess = created.initialQrSession as PaymentQrSessionDTO;
+        setSettlementTarget({
+          orderId: created._id,
+          orderNumber: created.orderNumber,
+          balanceDue: qrSess.fixedAmount,
+          splitId: qrSess.splitId || undefined,
+          splitLabel: qrSess.splitLabel || undefined,
+          initialMethod: 'QR Payment',
+          initialQrSession: qrSess,
+        });
+      } else {
+        setBillModalOpen(true);
+      }
+
       dispatch(posClearCartAction());
       setPromoCode('');
       setBuyerPan('');
       setBuyerAddress('');
+      setCashTendered('');
+      setPaymentReference('');
+      setJoinedTableNumbers([]);
+      setSplitEnabled(false);
       loadMenu();
+      loadTables();
     } catch (err: unknown) {
       const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
       setFeedback(msg || 'Failed to place order.');
@@ -584,14 +684,30 @@ export function PosTerminalPage() {
             </div>
             {pos.serviceType === 'Dine-In' ? (
               <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Table</label>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Primary Table</label>
                 <input
                   type="text"
+                  list="pos-table-options"
                   value={pos.tableNumber}
-                  onChange={(e) => dispatch(posSetMetaAction({ tableNumber: e.target.value }))}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    dispatch(posSetMetaAction({ tableNumber: val }));
+                    if (val.trim()) {
+                      setJoinedTableNumbers((prev) =>
+                        prev.includes(val.trim()) ? prev : [val.trim(), ...prev.filter((x) => x !== pos.tableNumber)],
+                      );
+                    }
+                  }}
                   placeholder="T-02"
                   className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
+                <datalist id="pos-table-options">
+                  {tablesList.map((t) => (
+                    <option key={t._id} value={t.tableNumber}>
+                      {t.tableNumber} · {t.seats} seats ({t.status})
+                    </option>
+                  ))}
+                </datalist>
               </div>
             ) : (
               <div>
@@ -627,6 +743,44 @@ export function PosTerminalPage() {
               </select>
             </div>
           </div>
+
+          {pos.serviceType === 'Dine-In' && tablesList.length > 0 && (
+            <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-1.5">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300">
+                  <Link2 className="w-3 h-3" />
+                  <span>Join Tables (Optional)</span>
+                </span>
+                {effectiveTableList.length > 1 && (
+                  <span className="font-mono font-semibold text-accent">
+                    {effectiveTableList.join(' + ')}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                {tablesList
+                  .filter((t) => t.isCombinable !== false)
+                  .slice(0, 18)
+                  .map((t) => {
+                    const active = effectiveTableList.includes(t.tableNumber);
+                    return (
+                      <button
+                        key={t._id}
+                        type="button"
+                        onClick={() => toggleJoinTable(t.tableNumber)}
+                        className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
+                          active
+                            ? 'border-accent bg-accent-soft text-slate-900 dark:text-slate-100 font-semibold'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                        }`}
+                      >
+                        {t.tableNumber} ({t.seats})
+                      </button>
+                    );
+                  })}
+              </div>
+            </div>
+          )}
 
           {pos.serviceType === 'Delivery' && (
             <div>
@@ -723,11 +877,117 @@ export function PosTerminalPage() {
                 onChange={(e) => setPaymentMethod(e.target.value)}
                 className="px-2 py-1 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded"
               >
-                <option value="Card">Card</option>
-                <option value="Cash">Cash</option>
-                <option value="Digital Wallet">Digital Wallet</option>
-                <option value="Room Charge">Room Charge</option>
+                {SUPPORTED_PAYMENT_METHODS.map((pm) => (
+                  <option key={pm} value={pm}>
+                    {pm}
+                  </option>
+                ))}
               </select>
+            </div>
+
+            {!splitEnabled && paymentMethod === 'Cash' && (
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <label className="block text-[10px] text-slate-500 mb-0.5">Cash Tendered</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={cashTendered}
+                    onChange={(e) => setCashTendered(e.target.value)}
+                    placeholder={estimatedTotal.toFixed(2)}
+                    className="w-full px-2 py-1 font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-slate-500 mb-0.5">Change Due</label>
+                  <div className="px-2 py-1 font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                    {formatMoney(cashChangeDue)}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!splitEnabled && (paymentMethod === 'Bank Transfer' || paymentMethod === 'Mobile Banking') && (
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-1.5 text-[11px]">
+                <div className="flex items-center justify-between text-slate-500">
+                  <span className="inline-flex items-center gap-1">
+                    <Lock className="w-3 h-3 text-emerald-600" />
+                    <span>
+                      {paymentMethod === 'Bank Transfer'
+                        ? tenant?.bankName || 'Restro Commercial Bank'
+                        : tenant?.mobileBankingProvider || 'Mobile Banking'}
+                    </span>
+                  </span>
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    {paymentMethod === 'Bank Transfer'
+                      ? tenant?.bankAccountNumber || '0019482710042'
+                      : tenant?.mobileBankingNumber || tenant?.bankAccountNumber || '9800000001'}
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  value={paymentReference}
+                  onChange={(e) => setPaymentReference(e.target.value)}
+                  placeholder="Optional transfer / mobile txn ref"
+                  className="w-full px-2 py-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                />
+              </div>
+            )}
+
+            {!splitEnabled && paymentMethod === 'QR Payment' && (
+              <div className="px-2.5 py-2 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg text-[11px] text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+                <QrCode className="w-3.5 h-3.5 shrink-0" />
+                <span>Opens scan-to-pay QR with locked amount &amp; account after placing order.</span>
+              </div>
+            )}
+
+            {/* Equal Bill Split Toggle at Checkout */}
+            <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-2 text-xs">
+              <label className="flex items-center justify-between cursor-pointer">
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                  <Split className="w-3.5 h-3.5 text-accent" />
+                  <span>Split Bill at Checkout</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={splitEnabled}
+                  onChange={(e) => setSplitEnabled(e.target.checked)}
+                />
+              </label>
+              {splitEnabled && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Equal Ways</label>
+                    <select
+                      value={splitWays}
+                      onChange={(e) => setSplitWays(Number(e.target.value))}
+                      className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                    >
+                      {[2, 3, 4, 5, 6, 8].map((n) => (
+                        <option key={n} value={n}>
+                          {n} Ways ({formatMoney(estimatedTotal / n)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Initial Status</label>
+                    <select
+                      value={splitWayMethod}
+                      onChange={(e) => setSplitWayMethod(e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                    >
+                      <option value="Pay Later">Settle Individually</option>
+                      {SUPPORTED_PAYMENT_METHODS.filter((m) => m !== 'Pay Later').map((m) => (
+                        <option key={m} value={m}>
+                          All {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="space-y-1 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
@@ -914,7 +1174,30 @@ export function PosTerminalPage() {
         initialOrder={offlineReceipt}
         sellerFallback={tenant}
         branchFallback={activeBranch}
+        onPrinted={() => loadTables()}
       />
+
+      {settlementTarget && (
+        <PaymentSettlementModal
+          isOpen={Boolean(settlementTarget)}
+          onClose={() => {
+            setSettlementTarget(null);
+            setBillModalOpen(true);
+          }}
+          orderId={settlementTarget.orderId}
+          orderNumber={settlementTarget.orderNumber}
+          splitId={settlementTarget.splitId}
+          splitLabel={settlementTarget.splitLabel}
+          balanceDue={settlementTarget.balanceDue}
+          initialMethod={settlementTarget.initialMethod}
+          initialQrSession={settlementTarget.initialQrSession}
+          tenant={tenant}
+          isDineIn={pos.serviceType === 'Dine-In'}
+          onSettled={() => {
+            loadTables();
+          }}
+        />
+      )}
     </div>
   );
 }

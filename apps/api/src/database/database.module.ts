@@ -1,6 +1,6 @@
 import { Global, Module, OnModuleDestroy } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -84,6 +84,8 @@ import {
   ModifierGroupSchema,
   PaymentRecord,
   PaymentRecordSchema,
+  PaymentQrSession,
+  PaymentQrSessionSchema,
   PayrollBatchRun,
   PayrollBatchRunSchema,
   PayrollPayment,
@@ -180,7 +182,7 @@ import {
   WarehouseSchema,
 } from './schemas.ts';
 
-let memoryServerInstance: MongoMemoryServer | null = null;
+let memoryServerInstance: MongoMemoryReplSet | null = null;
 let resolvedUriCache: string | null = null;
 
 export async function resolveMongoUri(): Promise<string> {
@@ -191,17 +193,17 @@ export async function resolveMongoUri(): Promise<string> {
     return envUri;
   }
 
-  const dbPath = path.resolve(process.cwd(), '.mongo-data');
+  const dbPath = path.resolve(process.cwd(), '.mongo-data-rs');
   try {
     fs.mkdirSync(dbPath, { recursive: true });
-    memoryServerInstance = await MongoMemoryServer.create({
-      instance: {
-        dbPath,
-        storageEngine: 'wiredTiger',
-      },
+    memoryServerInstance = await MongoMemoryReplSet.create({
+      replSet: { count: 1, storageEngine: 'wiredTiger' },
+      instanceOpts: [{ dbPath, storageEngine: 'wiredTiger' }],
     });
   } catch {
-    memoryServerInstance = await MongoMemoryServer.create();
+    memoryServerInstance = await MongoMemoryReplSet.create({
+      replSet: { count: 1, storageEngine: 'wiredTiger' },
+    });
   }
 
   resolvedUriCache = memoryServerInstance.getUri('restroos');
@@ -240,6 +242,7 @@ const FEATURE_MODELS = MongooseModule.forFeature([
   { name: Customer.name, schema: CustomerSchema },
   { name: MarketingCampaign.name, schema: MarketingCampaignSchema },
   { name: PaymentRecord.name, schema: PaymentRecordSchema },
+  { name: PaymentQrSession.name, schema: PaymentQrSessionSchema },
   { name: FinancialAccount.name, schema: FinancialAccountSchema },
   { name: ReconciliationRecord.name, schema: ReconciliationRecordSchema },
   { name: SubscriptionRecord.name, schema: SubscriptionRecordSchema },

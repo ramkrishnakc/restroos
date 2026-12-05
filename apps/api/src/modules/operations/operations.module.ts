@@ -11,13 +11,16 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Model, Types } from 'mongoose';
+import type { BillSplitDTO, BillSplitMode } from '@restro/shared';
+import type { Request } from 'express';
+import { Connection, Model, Types } from 'mongoose';
 import path from 'node:path';
 import fs from 'node:fs';
 import {
@@ -35,6 +38,7 @@ import {
   escapeRegExp,
   parsePaginationAndSort,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   Branch,
   CateringEvent,
@@ -49,6 +53,7 @@ import {
   MenuDefinition,
   MenuItem,
   ModifierGroup,
+  PaymentQrSession,
   PaymentRecord,
   PosOrder,
   PriceList,
@@ -61,7 +66,19 @@ import {
   UnitOfMeasurement,
 } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
+import {
+  computeBillSplits,
+  generateQrCodeDataUrl,
+  generateQrSessionToken,
+  normalizeJoinedTables,
+  normalizePaymentMethod,
+  resolveAppBaseUrl,
+  resolveGatewayName,
+  resolveSettlementAccount,
+  type RawSplitInput,
+} from './billing.helpers.ts';
 import { ProductionController } from './production.controller.ts';
+import { PublicQrPayController } from './public-qr-pay.controller.ts';
 import { RetailController } from './retail.controller.ts';
 import { ImageCompressionPipe } from '../../common/sharp.pipe.ts';
 
@@ -69,6 +86,7 @@ import { ImageCompressionPipe } from '../../common/sharp.pipe.ts';
 @UseGuards(AuthGuard)
 export class OperationsController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(Tenant.name)) private readonly tenantModel: Model<Tenant>,
     @Inject(getModelToken(Branch.name)) private readonly branchModel: Model<Branch>,
     @Inject(getModelToken(MenuItem.name)) private readonly menuModel: Model<MenuItem>,
@@ -96,6 +114,8 @@ export class OperationsController {
     private readonly batchModel: Model<ProductionBatch>,
     @Inject(getModelToken(DeliveryJob.name)) private readonly deliveryModel: Model<DeliveryJob>,
     @Inject(getModelToken(PaymentRecord.name)) private readonly paymentModel: Model<PaymentRecord>,
+    @Inject(getModelToken(PaymentQrSession.name))
+    private readonly qrSessionModel: Model<PaymentQrSession>,
     @Inject(getModelToken(FinancialAccount.name))
     private readonly accountModel: Model<FinancialAccount>,
     @Inject(getModelToken(MarketingCampaign.name))
@@ -1047,18 +1067,25 @@ export class OperationsController {
       .lean()
       .exec();
     if (!order) throw new NotFoundException('Order not found');
-    const [tickets, payments] = await Promise.all([
+    const [tickets, payments, qrSessions] = await Promise.all([
       this.ticketModel.find({ tenantId: tenantObj, orderNumber: order.orderNumber }).lean().exec(),
-      this.paymentModel.find({ tenantId: tenantObj, orderNumber: order.orderNumber }).lean().exec(),
+      this.paymentModel.find({ tenantId: tenantObj, orderNumber: order.orderNumber }).sort({ createdAt: -1 }).lean().exec(),
+      this.qrSessionModel
+        .find({ tenantId: tenantObj, orderId: order._id })
+        .sort({ createdAt: -1 })
+        .limit(12)
+        .lean()
+        .exec(),
     ]);
-    return { order, tickets, payments };
+    return { order, tickets, payments, qrSessions };
   }
 
   @Post('orders')
   @RequirePermissions('pos:write')
   async createPosOrder(
     @CurrentUser() auth: AuthenticatedContext,
-    @Body() body: Record<string, unknown>
+    @Body() body: Record<string, unknown>,
+    @Req() req: Request
   ) {
     const branchIdStr =
       !auth.hasAllBranchAccess && auth.enforcedBranchId
@@ -1070,10 +1097,9 @@ export class OperationsController {
     const branchObj = new Types.ObjectId(branchIdStr);
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const rawItems = Array.isArray(body?.items) ? body.items : [];
-    if (rawItems.length === 0)
+    if (rawItems.length === 0) {
       throw new BadRequestException('Order must include at least one item.');
-
-    const tenantDoc = await this.tenantModel.findById(tenantObj).lean().exec();
+    }
 
     const parsedItems = rawItems.map(raw => {
       const r = raw as Record<string, unknown>;
@@ -1095,10 +1121,7 @@ export class OperationsController {
         unitPrice: asPositiveNumber(r.unitPrice, 0),
         kitchenStation: asCleanString(r.kitchenStation, 40) || 'Hot Line',
         notes: asCleanString(r.notes, 120),
-        taxRate:
-          r.taxRate !== undefined
-            ? asPositiveNumber(r.taxRate, tenantDoc?.vatRate ?? 13)
-            : (tenantDoc?.vatRate ?? 13),
+        taxRate: r.taxRate !== undefined ? asPositiveNumber(r.taxRate, 13) : undefined,
         isTaxExempt: Boolean(r.isTaxExempt),
         modifiers,
       };
@@ -1107,287 +1130,569 @@ export class OperationsController {
     const subtotal = Number(
       parsedItems.reduce((acc, i) => acc + i.qty * i.unitPrice, 0).toFixed(2)
     );
-    let discountAmount = asPositiveNumber(body?.discountAmount, 0);
-    const promoCode = asCleanString(body?.promoCode, 40).toUpperCase();
-    if (promoCode) {
-      const campaign = await this.campaignModel
-        .findOne({
-          tenantId: tenantObj,
-          promoCode,
-          status: 'Active',
-        })
-        .exec();
-      if (campaign) {
-        discountAmount =
-          campaign.discountType === 'Percentage'
-            ? Number(((subtotal * campaign.discountValue) / 100).toFixed(2))
-            : Math.min(subtotal, campaign.discountValue);
-        campaign.redemptions += 1;
-        campaign.revenueAttributed = Number((campaign.revenueAttributed + subtotal).toFixed(2));
-        await campaign.save();
-      }
-    }
-
-    const vatRate =
-      body?.vatRate !== undefined
-        ? asPositiveNumber(body.vatRate, tenantDoc?.vatRate ?? 13)
-        : body?.taxRate !== undefined
-          ? asPositiveNumber(body.taxRate, tenantDoc?.vatRate ?? 13)
-          : (tenantDoc?.vatRate ?? 13);
-
-    const serviceChargeRate =
-      body?.serviceChargeRate !== undefined
-        ? asPositiveNumber(body.serviceChargeRate, tenantDoc?.serviceChargeRate ?? 0)
-        : (tenantDoc?.serviceChargeRate ?? 0);
-
-    const netBeforeCharges = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
-    const serviceChargeAmount = Number(((netBeforeCharges * serviceChargeRate) / 100).toFixed(2));
-
-    // Separate taxable vs exempt amounts
-    const exemptLineGross = parsedItems
-      .filter(i => i.isTaxExempt)
-      .reduce((s, i) => s + i.qty * i.unitPrice, 0);
-    const discountRatio = subtotal > 0 ? netBeforeCharges / subtotal : 1;
-    const nonTaxableAmount = Number((exemptLineGross * discountRatio).toFixed(2));
-    const taxableAmount = Math.max(
-      0,
-      Number((netBeforeCharges + serviceChargeAmount - nonTaxableAmount).toFixed(2))
-    );
-    const taxAmount = Number(((taxableAmount * vatRate) / 100).toFixed(2));
-    const tipAmount = asPositiveNumber(body?.tipAmount, 0);
-    const totalAmount = Number(
-      (taxableAmount + nonTaxableAmount + taxAmount + tipAmount).toFixed(2)
-    );
-
-    const orderNumber = `ORD-${Math.floor(10000 + Math.random() * 89999)}`;
-    const existingOrdersCount = await this.orderModel
-      .countDocuments({ tenantId: tenantObj })
-      .exec();
-    const prefix = tenantDoc?.irdInvoicePrefix || 'IRD-INV';
-    const fiscalYear = tenantDoc?.fiscalYear || '2083/84';
-    const irdInvoiceNumber = `${prefix}-${fiscalYear.split('/')[0]}-${String(101 + existingOrdersCount).padStart(5, '0')}`;
-    const invoiceType =
-      body?.invoiceType === 'ABBREVIATED TAX INVOICE' ? 'ABBREVIATED TAX INVOICE' : 'TAX INVOICE';
-
     const serviceType = asCleanString(body?.serviceType, 40) || 'Dine-In';
-    const tableNumber = asCleanString(body?.tableNumber, 24);
+    const { primaryTableNumber, joinedTableNumbers } = normalizeJoinedTables(
+      body?.tableNumber,
+      body?.joinedTableNumbers ?? body?.tableNumbers
+    );
+    const effectiveTableList =
+      joinedTableNumbers.length > 0
+        ? joinedTableNumbers
+        : primaryTableNumber
+          ? [primaryTableNumber]
+          : [];
+    const displayTableLabel =
+      effectiveTableList.length > 1 ? effectiveTableList.join(' + ') : primaryTableNumber;
     const channel = asCleanString(body?.channel, 40) || 'POS';
-    const paymentMethod = asCleanString(body?.paymentMethod, 40) || 'Card';
-    const initialOrderStatus =
-      body?.orderStatus === 'Pending' || body?.orderStatus === 'Confirmed'
-        ? body.orderStatus
-        : 'Completed';
-    const initialPaymentStatus = paymentMethod === 'Pay Later' ? 'Pending' : 'Paid';
+    const paymentMethod = normalizePaymentMethod(body?.paymentMethod, 'Card');
+    const baseUrl = resolveAppBaseUrl(req);
 
-    const order = await this.orderModel.create({
-      tenantId: tenantObj,
-      branchId: branchObj,
-      orderNumber,
-      channel,
-      serviceType,
-      tableNumber,
-      customerName: asCleanString(body?.customerName, 80) || 'Walk-In Guest',
-      items: parsedItems,
-      subtotal,
-      discountAmount,
-      serviceChargeAmount,
-      taxableAmount,
-      nonTaxableAmount,
-      vatRate,
-      taxAmount,
-      tipAmount,
-      totalAmount,
-      paymentMethod,
-      status: initialOrderStatus,
-      orderStatus: initialOrderStatus,
-      paymentStatus: initialPaymentStatus,
-      orderNotes: asCleanString(body?.orderNotes, 240),
-      kitchenStatus: 'Queued',
-      cashierName: auth.name,
-      irdInvoiceNumber,
-      fiscalYear,
-      buyerPan: asCleanString(body?.buyerPan, 30),
-      buyerAddress: asCleanString(body?.buyerAddress, 140),
-      invoiceType,
-      irdSyncStatus: tenantDoc?.irdCbmsEnabled !== false ? 'Synced' : 'Pending',
-      irdVerificationCode: `CBMS-${orderNumber.replace('ORD-', '')}-${Date.now().toString(36).slice(-4).toUpperCase()}`,
-      printCount: 0,
-    });
+    const txResult = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const tenantDoc = await this.tenantModel.findById(tenantObj, undefined, opts).lean().exec();
+      const defaultVat = tenantDoc?.vatRate ?? 13;
+      const itemsWithTax = parsedItems.map(it => ({
+        ...it,
+        taxRate: it.taxRate ?? defaultVat,
+      }));
 
-    if (Array.isArray(body?.serialNumbers) && body.serialNumbers.length > 0) {
-      const todayStr = new Date().toISOString().slice(0, 10);
-      for (const rawSn of body.serialNumbers) {
-        const sn = asCleanString(rawSn, 60);
-        if (!sn) continue;
-        await this.serialModel
-          .updateOne(
-            { tenantId: tenantObj, serialNumber: sn },
-            {
-              $set: {
-                status: 'Sold',
-                orderNumber,
-                customerName: order.customerName,
-                soldAt: todayStr,
-              },
+      let discountAmount = asPositiveNumber(body?.discountAmount, 0);
+      const promoCode = asCleanString(body?.promoCode, 40).toUpperCase();
+      if (promoCode) {
+        const campaign = await this.campaignModel
+          .findOne({ tenantId: tenantObj, promoCode, status: 'Active' }, undefined, opts)
+          .exec();
+        if (campaign) {
+          discountAmount =
+            campaign.discountType === 'Percentage'
+              ? Number(((subtotal * campaign.discountValue) / 100).toFixed(2))
+              : Math.min(subtotal, campaign.discountValue);
+          campaign.redemptions += 1;
+          campaign.revenueAttributed = Number((campaign.revenueAttributed + subtotal).toFixed(2));
+          await campaign.save(opts);
+        }
+      }
+
+      const vatRate =
+        body?.vatRate !== undefined
+          ? asPositiveNumber(body.vatRate, defaultVat)
+          : body?.taxRate !== undefined
+            ? asPositiveNumber(body.taxRate, defaultVat)
+            : defaultVat;
+
+      const serviceChargeRate =
+        body?.serviceChargeRate !== undefined
+          ? asPositiveNumber(body.serviceChargeRate, tenantDoc?.serviceChargeRate ?? 0)
+          : (tenantDoc?.serviceChargeRate ?? 0);
+
+      const netBeforeCharges = Math.max(0, Number((subtotal - discountAmount).toFixed(2)));
+      const serviceChargeAmount = Number(((netBeforeCharges * serviceChargeRate) / 100).toFixed(2));
+
+      const exemptLineGross = itemsWithTax
+        .filter(i => i.isTaxExempt)
+        .reduce((s, i) => s + i.qty * i.unitPrice, 0);
+      const discountRatio = subtotal > 0 ? netBeforeCharges / subtotal : 1;
+      const nonTaxableAmount = Number((exemptLineGross * discountRatio).toFixed(2));
+      const taxableAmount = Math.max(
+        0,
+        Number((netBeforeCharges + serviceChargeAmount - nonTaxableAmount).toFixed(2))
+      );
+      const taxAmount = Number(((taxableAmount * vatRate) / 100).toFixed(2));
+      const tipAmount = asPositiveNumber(body?.tipAmount, 0);
+      const totalAmount = Number(
+        (taxableAmount + nonTaxableAmount + taxAmount + tipAmount).toFixed(2)
+      );
+
+      const orderNumber = `ORD-${Math.floor(10000 + Math.random() * 89999)}`;
+      const existingOrdersCount = await this.orderModel
+        .countDocuments({ tenantId: tenantObj }, opts)
+        .exec();
+      const prefix = tenantDoc?.irdInvoicePrefix || 'IRD-INV';
+      const fiscalYear = tenantDoc?.fiscalYear || '2083/84';
+      const irdInvoiceNumber = `${prefix}-${fiscalYear.split('/')[0]}-${String(101 + existingOrdersCount).padStart(5, '0')}`;
+      const invoiceType =
+        body?.invoiceType === 'ABBREVIATED TAX INVOICE' ? 'ABBREVIATED TAX INVOICE' : 'TAX INVOICE';
+      const initialOrderStatus =
+        body?.orderStatus === 'Pending' || body?.orderStatus === 'Confirmed'
+          ? body.orderStatus
+          : 'Completed';
+
+      // Build optional creation-time bill splits
+      const splitConfig = (body?.splitConfig ?? null) as {
+        splitMode?: BillSplitMode;
+        count?: number;
+        splits?: RawSplitInput[];
+      } | null;
+      const rawSplitsInput = Array.isArray(body?.billSplits)
+        ? (body.billSplits as RawSplitInput[])
+        : Array.isArray(splitConfig?.splits)
+          ? splitConfig.splits
+          : undefined;
+      const requestedSplitMode = (splitConfig?.splitMode ||
+        asCleanString(body?.splitMode, 30)) as BillSplitMode | '';
+
+      let computedSplits: BillSplitDTO[] = [];
+      if (
+        requestedSplitMode === 'equal' ||
+        requestedSplitMode === 'by_items' ||
+        requestedSplitMode === 'custom_amount' ||
+        (rawSplitsInput && rawSplitsInput.length >= 2)
+      ) {
+        const mode: BillSplitMode =
+          requestedSplitMode === 'by_items' || requestedSplitMode === 'custom_amount'
+            ? requestedSplitMode
+            : 'equal';
+        computedSplits = computeBillSplits({
+          pricing: {
+            subtotal,
+            discountAmount,
+            serviceChargeAmount,
+            taxableAmount,
+            nonTaxableAmount,
+            vatRate,
+            taxAmount,
+            tipAmount,
+            totalAmount,
+            items: itemsWithTax.map(it => ({
+              menuItemId: it.menuItemId,
+              name: it.name,
+              qty: it.qty,
+              unitPrice: it.unitPrice,
+              isTaxExempt: it.isTaxExempt,
+            })),
+          },
+          splitMode: mode,
+          count: splitConfig?.count ?? Number(body?.splitCount),
+          rawSplits: rawSplitsInput,
+        });
+      }
+
+      const now = new Date();
+      let paidAmount = 0;
+      let cashTendered = 0;
+      let changeDue = 0;
+      let orderPaymentReference = asCleanString(body?.paymentReference, 80);
+      let effectivePaymentMethod: string = paymentMethod;
+      let initialPaymentStatus: 'Paid' | 'Pending' | 'Refunded' | 'Partial' = 'Pending';
+
+      const pendingPaymentDocs: Array<Record<string, unknown>> = [];
+      const pendingQrDrafts: Array<{
+        splitId: string;
+        splitLabel: string;
+        fixedAmount: number;
+      }> = [];
+
+      if (computedSplits.length >= 2) {
+        effectivePaymentMethod = 'Split Bill';
+        for (let idx = 0; idx < computedSplits.length; idx++) {
+          const split = computedSplits[idx]!;
+          const rawIn = rawSplitsInput?.[idx];
+          const sMethod = normalizePaymentMethod(split.paymentMethod, paymentMethod);
+          split.paymentMethod = sMethod;
+          if (sMethod === 'QR Payment') {
+            split.paymentStatus = 'Pending';
+            pendingQrDrafts.push({
+              splitId: split.splitId,
+              splitLabel: split.label,
+              fixedAmount: split.amountDue,
+            });
+          } else if (sMethod === 'Pay Later') {
+            split.paymentStatus = 'Pending';
+          } else {
+            let splitCashTendered = 0;
+            let splitChange = 0;
+            if (sMethod === 'Cash') {
+              splitCashTendered =
+                rawIn?.cashTendered !== undefined
+                  ? asPositiveNumber(rawIn.cashTendered, split.amountDue)
+                  : split.amountDue;
+              if (splitCashTendered < split.amountDue - 0.01) {
+                throw new BadRequestException(
+                  `Cash tendered for ${split.label} must be at least ${split.amountDue.toFixed(2)}.`
+                );
+              }
+              splitChange = Number((splitCashTendered - split.amountDue).toFixed(2));
+              cashTendered += splitCashTendered;
+              changeDue += splitChange;
             }
-          )
-          .exec();
+            const ref =
+              asCleanString(rawIn?.paymentReference, 80) ||
+              `PAY-${Date.now().toString().slice(-6)}-${idx + 1}`;
+            split.paymentStatus = 'Paid';
+            split.paidAmount = split.amountDue;
+            split.paymentReference = ref;
+            split.paidAt = now.toISOString();
+            paidAmount = Number((paidAmount + split.amountDue).toFixed(2));
+            pendingPaymentDocs.push({
+              tenantId: tenantObj,
+              branchId: branchObj,
+              referenceNumber: ref,
+              orderNumber,
+              amount: split.amountDue,
+              tipAmount: idx === 0 ? tipAmount : 0,
+              method: sMethod,
+              gateway: resolveGatewayName(sMethod, tenantDoc),
+              status: 'Captured',
+              splitId: split.splitId,
+              splitLabel: split.label,
+              settlementAccount: resolveSettlementAccount(sMethod, tenantDoc),
+              cashTendered: splitCashTendered,
+              changeDue: splitChange,
+            });
+          }
+        }
+        initialPaymentStatus =
+          paidAmount >= totalAmount - 0.01 ? 'Paid' : paidAmount > 0 ? 'Partial' : 'Pending';
+      } else if (paymentMethod === 'QR Payment') {
+        initialPaymentStatus = 'Pending';
+        paidAmount = 0;
+        pendingQrDrafts.push({ splitId: '', splitLabel: '', fixedAmount: totalAmount });
+      } else if (paymentMethod === 'Pay Later') {
+        initialPaymentStatus = 'Pending';
+        paidAmount = 0;
+      } else {
+        if (paymentMethod === 'Cash') {
+          cashTendered =
+            body?.cashTendered !== undefined
+              ? asPositiveNumber(body.cashTendered, totalAmount)
+              : totalAmount;
+          if (cashTendered < totalAmount - 0.01) {
+            throw new BadRequestException(
+              `Cash tendered (${cashTendered.toFixed(2)}) cannot be less than bill total (${totalAmount.toFixed(2)}).`
+            );
+          }
+          changeDue = Number((cashTendered - totalAmount).toFixed(2));
+        }
+        const ref = orderPaymentReference || `PAY-${Date.now().toString().slice(-6)}`;
+        orderPaymentReference = ref;
+        paidAmount = totalAmount;
+        initialPaymentStatus = 'Paid';
+        pendingPaymentDocs.push({
+          tenantId: tenantObj,
+          branchId: branchObj,
+          referenceNumber: ref,
+          orderNumber,
+          amount: totalAmount,
+          tipAmount,
+          method: paymentMethod,
+          gateway: resolveGatewayName(paymentMethod, tenantDoc),
+          status: 'Captured',
+          settlementAccount: resolveSettlementAccount(paymentMethod, tenantDoc),
+          cashTendered,
+          changeDue,
+        });
       }
-    }
 
-    // Deduct stock on menu/retail items
-    const itemCategoryMap = new Map<string, string>();
-    for (const item of parsedItems) {
-      if (Types.ObjectId.isValid(item.menuItemId)) {
-        const updatedMenu = await this.menuModel
-          .findByIdAndUpdate(
-            item.menuItemId,
-            { $inc: { stockQty: -item.qty } },
-            { returnDocument: 'after' }
-          )
+      const [order] = await this.orderModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            branchId: branchObj,
+            orderNumber,
+            channel,
+            serviceType,
+            tableNumber: primaryTableNumber,
+            joinedTableNumbers,
+            customerName: asCleanString(body?.customerName, 80) || 'Walk-In Guest',
+            items: itemsWithTax,
+            subtotal,
+            discountAmount,
+            serviceChargeAmount,
+            taxableAmount,
+            nonTaxableAmount,
+            vatRate,
+            taxAmount,
+            tipAmount,
+            totalAmount,
+            paidAmount,
+            cashTendered: Number(cashTendered.toFixed(2)),
+            changeDue: Number(changeDue.toFixed(2)),
+            paymentReference: orderPaymentReference,
+            paymentMethod: effectivePaymentMethod,
+            status: initialOrderStatus,
+            orderStatus: initialOrderStatus,
+            paymentStatus: initialPaymentStatus,
+            orderNotes: asCleanString(body?.orderNotes, 240),
+            kitchenStatus: 'Queued',
+            cashierName: auth.name,
+            irdInvoiceNumber,
+            fiscalYear,
+            buyerPan: asCleanString(body?.buyerPan, 30),
+            buyerAddress: asCleanString(body?.buyerAddress, 140),
+            invoiceType,
+            irdSyncStatus: tenantDoc?.irdCbmsEnabled !== false ? 'Synced' : 'Pending',
+            irdVerificationCode: `CBMS-${orderNumber.replace('ORD-', '')}-${Date.now().toString(36).slice(-4).toUpperCase()}`,
+            printCount: 0,
+            isSplitBill: computedSplits.length >= 2,
+            billSplits: computedSplits.map(s => ({
+              ...s,
+              paidAt: s.paidAt ? new Date(s.paidAt) : undefined,
+            })),
+          },
+        ],
+        opts
+      );
+
+      if (Array.isArray(body?.serialNumbers) && body.serialNumbers.length > 0) {
+        const todayStr = new Date().toISOString().slice(0, 10);
+        for (const rawSn of body.serialNumbers) {
+          const sn = asCleanString(rawSn, 60);
+          if (!sn) continue;
+          await this.serialModel
+            .updateOne(
+              { tenantId: tenantObj, serialNumber: sn },
+              {
+                $set: {
+                  status: 'Sold',
+                  orderNumber,
+                  customerName: order!.customerName,
+                  soldAt: todayStr,
+                },
+              },
+              opts
+            )
+            .exec();
+        }
+      }
+
+      // Deduct stock on menu/retail items inside transaction
+      const itemCategoryMap = new Map<string, string>();
+      for (const item of itemsWithTax) {
+        if (Types.ObjectId.isValid(item.menuItemId)) {
+          const updatedMenu = await this.menuModel
+            .findByIdAndUpdate(
+              item.menuItemId,
+              { $inc: { stockQty: -item.qty } },
+              { ...opts, returnDocument: 'after' }
+            )
+            .lean()
+            .exec();
+          if (updatedMenu) {
+            itemCategoryMap.set(item.menuItemId, updatedMenu.category);
+          }
+        }
+      }
+
+      // Route kitchen tickets
+      const [routingRules, stations] = await Promise.all([
+        this.routingRuleModel
+          .find({ tenantId: tenantObj, isActive: true }, undefined, opts)
+          .sort({ priority: 1 })
           .lean()
-          .exec();
-        if (updatedMenu) {
-          itemCategoryMap.set(item.menuItemId, updatedMenu.category);
-        }
-      }
-    }
+          .exec(),
+        this.stationModel.find({ tenantId: tenantObj, isActive: true }, undefined, opts).lean().exec(),
+      ]);
+      const stationSlaMap = new Map(stations.map(s => [s.name, s.slaMinutes]));
 
-    // Apply Kitchen Routing Rules & Stations to split multi-station tickets
-    const [routingRules, stations] = await Promise.all([
-      this.routingRuleModel
-        .find({ tenantId: tenantObj, isActive: true })
-        .sort({ priority: 1 })
-        .lean()
-        .exec(),
-      this.stationModel.find({ tenantId: tenantObj, isActive: true }).lean().exec(),
-    ]);
-    const stationSlaMap = new Map(stations.map(s => [s.name, s.slaMinutes]));
-
-    type RoutedTicketGroup = {
-      station: string;
-      course: string;
-      autoRush: boolean;
-      ruleName: string;
-      items: Array<{
-        name: string;
-        qty: number;
-        notes?: string;
-        modifiers?: string[];
-        completed?: boolean;
-      }>;
-    };
-    const groupedByStation = new Map<string, RoutedTicketGroup>();
-
-    for (const item of parsedItems) {
-      const itemCategory = itemCategoryMap.get(item.menuItemId) || '';
-      let targetStation = item.kitchenStation || 'Hot Line';
-      let course = 'Main';
-      let autoRush = body?.priority === 'Rush';
-      let ruleName = 'Default Station';
-
-      for (const rule of routingRules) {
-        const matched =
-          (rule.matchType === 'category' &&
-            itemCategory.toLowerCase() === rule.matchValue.toLowerCase()) ||
-          (rule.matchType === 'channel' &&
-            channel.toLowerCase() === rule.matchValue.toLowerCase()) ||
-          (rule.matchType === 'serviceType' &&
-            serviceType.toLowerCase() === rule.matchValue.toLowerCase()) ||
-          (rule.matchType === 'item_sku' &&
-            item.sku.toLowerCase() === rule.matchValue.toLowerCase());
-        if (matched) {
-          targetStation = rule.targetStation;
-          course = rule.course;
-          if (rule.autoRush) autoRush = true;
-          ruleName = rule.name;
-          break;
-        }
-      }
-
-      const key = `${targetStation}::${course}`;
-      const modLabels = item.modifiers?.map(m => m.optionName) ?? [];
-      const existingGroup = groupedByStation.get(key) ?? {
-        station: targetStation,
-        course,
-        autoRush,
-        ruleName,
-        items: [],
+      type RoutedTicketGroup = {
+        station: string;
+        course: string;
+        autoRush: boolean;
+        ruleName: string;
+        items: Array<{
+          name: string;
+          qty: number;
+          notes?: string;
+          modifiers?: string[];
+          completed?: boolean;
+        }>;
       };
-      if (autoRush) existingGroup.autoRush = true;
-      existingGroup.items.push({
-        name: item.name,
-        qty: item.qty,
-        notes: item.notes,
-        modifiers: modLabels,
-        completed: false,
-      });
-      groupedByStation.set(key, existingGroup);
-    }
+      const groupedByStation = new Map<string, RoutedTicketGroup>();
 
-    for (const grp of groupedByStation.values()) {
-      await this.ticketModel.create({
+      for (const item of itemsWithTax) {
+        const itemCategory = itemCategoryMap.get(item.menuItemId) || '';
+        let targetStation = item.kitchenStation || 'Hot Line';
+        let course = 'Main';
+        let autoRush = body?.priority === 'Rush';
+        let ruleName = 'Default Station';
+
+        for (const rule of routingRules) {
+          const matched =
+            (rule.matchType === 'category' &&
+              itemCategory.toLowerCase() === rule.matchValue.toLowerCase()) ||
+            (rule.matchType === 'channel' &&
+              channel.toLowerCase() === rule.matchValue.toLowerCase()) ||
+            (rule.matchType === 'serviceType' &&
+              serviceType.toLowerCase() === rule.matchValue.toLowerCase()) ||
+            (rule.matchType === 'item_sku' &&
+              item.sku.toLowerCase() === rule.matchValue.toLowerCase());
+          if (matched) {
+            targetStation = rule.targetStation;
+            course = rule.course;
+            if (rule.autoRush) autoRush = true;
+            ruleName = rule.name;
+            break;
+          }
+        }
+
+        const key = `${targetStation}::${course}`;
+        const modLabels = item.modifiers?.map(m => m.optionName) ?? [];
+        const existingGroup = groupedByStation.get(key) ?? {
+          station: targetStation,
+          course,
+          autoRush,
+          ruleName,
+          items: [],
+        };
+        if (autoRush) existingGroup.autoRush = true;
+        existingGroup.items.push({
+          name: item.name,
+          qty: item.qty,
+          notes: item.notes,
+          modifiers: modLabels,
+          completed: false,
+        });
+        groupedByStation.set(key, existingGroup);
+      }
+
+      const ticketPayloads = Array.from(groupedByStation.values()).map(grp => ({
         tenantId: tenantObj,
         branchId: branchObj,
         orderNumber,
         station: grp.station,
         serviceType,
-        tableNumber,
+        tableNumber: displayTableLabel,
         items: grp.items,
-        priority: grp.autoRush ? 'Rush' : 'Normal',
-        status: 'Queued',
+        priority: (grp.autoRush ? 'Rush' : 'Normal') as 'Rush' | 'Normal',
+        status: 'Queued' as const,
         course: grp.course,
         targetPrepMinutes: stationSlaMap.get(grp.station) ?? 12,
         routingRuleName: grp.ruleName,
-      });
-    }
+      }));
+      if (ticketPayloads.length > 0) {
+        await this.ticketModel.create(ticketPayloads, opts ?? {});
+      }
 
-    // Record Payment & Accounting Entry
-    await this.paymentModel.create({
-      tenantId: tenantObj,
-      branchId: branchObj,
-      referenceNumber: `PAY-${Date.now().toString().slice(-6)}`,
-      orderNumber,
-      amount: totalAmount,
-      tipAmount,
-      method: paymentMethod,
-      gateway: paymentMethod === 'Cash' ? 'Branch Cash Drawer' : 'Stripe Terminal',
-      status: 'Captured',
+      if (pendingPaymentDocs.length > 0) {
+        await this.paymentModel.create(pendingPaymentDocs, opts);
+      }
+      if (paidAmount > 0) {
+        await this.accountModel
+          .findOneAndUpdate(
+            { tenantId: tenantObj, code: '4000' },
+            { $inc: { balance: paidAmount } },
+            opts
+          )
+          .exec();
+      }
+
+      const createdQrSessions = [];
+      for (const draft of pendingQrDrafts) {
+        if (draft.fixedAmount <= 0) continue;
+        const qrToken = generateQrSessionToken();
+        const payloadUri = baseUrl ? `${baseUrl}/pay-qr/${qrToken}` : `/pay-qr/${qrToken}`;
+        const bankName = tenantDoc?.bankName || 'Restro Commercial Bank';
+        const accountNumber = tenantDoc?.bankAccountNumber || '0019482710042';
+        const accountTitle = tenantDoc?.bankAccountTitle || tenantDoc?.legalName || tenantDoc?.name || 'RestroOS Venue';
+        const qrMerchantCode = tenantDoc?.qrMerchantCode || 'RST-QR-PAY';
+        const mobileBankingProvider = tenantDoc?.mobileBankingProvider || 'Fonepay / Mobile Banking';
+        const mobileBankingNumber = tenantDoc?.mobileBankingNumber || accountNumber;
+        const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+        const [qrDoc] = await this.qrSessionModel.create(
+          [
+            {
+              token: qrToken,
+              tenantId: tenantObj,
+              branchId: branchObj,
+              orderId: order!._id,
+              orderNumber,
+              irdInvoiceNumber,
+              splitId: draft.splitId,
+              splitLabel: draft.splitLabel,
+              merchantName: tenantDoc?.legalName || tenantDoc?.name || 'RestroOS Venue',
+              bankName,
+              accountNumber,
+              accountTitle,
+              qrMerchantCode,
+              mobileBankingProvider,
+              mobileBankingNumber,
+              currency: tenantDoc?.currency || 'NPR',
+              currencySymbol: tenantDoc?.currencySymbol || 'Rs.',
+              fixedAmount: draft.fixedAmount,
+              payloadUri,
+              status: 'Active',
+              expiresAt,
+            },
+          ],
+          opts
+        );
+        if (draft.splitId) {
+          const sp = order!.billSplits.find(s => s.splitId === draft.splitId);
+          if (sp) sp.qrSessionToken = qrToken;
+        }
+        createdQrSessions.push(qrDoc!.toObject());
+      }
+      if (createdQrSessions.length > 0 && computedSplits.length > 0) {
+        order!.markModified('billSplits');
+        await order!.save(opts);
+      }
+
+      if (serviceType === 'Dine-In' && effectiveTableList.length > 0) {
+        const matchingTables = await this.tableModel
+          .find(
+            {
+              tenantId: tenantObj,
+              branchId: branchObj,
+              tableNumber: { $in: effectiveTableList },
+            },
+            undefined,
+            opts
+          )
+          .exec();
+
+        if (effectiveTableList.length > 1) {
+          const nonCombinable = matchingTables.find(t => t.isCombinable === false);
+          if (nonCombinable) {
+            throw new BadRequestException(
+              `Table "${nonCombinable.tableNumber}" is not marked combinable and cannot be joined.`
+            );
+          }
+        }
+
+        for (const tbl of matchingTables) {
+          tbl.status = 'Occupied';
+          tbl.currentOrderNumber = orderNumber;
+          tbl.currentBillTotal = totalAmount;
+          tbl.occupiedSince = now;
+          tbl.combinedWith =
+            effectiveTableList.length > 1
+              ? effectiveTableList.filter(n => n !== tbl.tableNumber).join(', ')
+              : tbl.combinedWith;
+          await tbl.save(opts);
+        }
+      }
+
+      if (serviceType === 'Delivery') {
+        await this.deliveryModel.create(
+          [
+            {
+              tenantId: tenantObj,
+              branchId: branchObj,
+              orderNumber,
+              customerName: order!.customerName,
+              deliveryAddress:
+                asCleanString(body?.deliveryAddress, 200) || 'Local Delivery Dispatch',
+              provider: channel === 'UberEats' ? 'UberDirect' : 'RestroOS Fleet',
+              riderName: 'Pending Assignment',
+              etaMinutes: 25,
+              deliveryFee: 4.5,
+              status: 'Pending Pickup',
+            },
+          ],
+          opts
+        );
+      }
+
+      return { order: order!.toObject(), createdQrSessions };
     });
 
-    await this.accountModel
-      .findOneAndUpdate({ tenantId: tenantObj, code: '4000' }, { $inc: { balance: totalAmount } })
-      .exec();
-
-    if (serviceType === 'Dine-In' && tableNumber) {
-      await this.tableModel
-        .findOneAndUpdate(
-          { tenantId: tenantObj, branchId: branchObj, tableNumber },
-          {
-            $set: {
-              status: 'Occupied',
-              currentOrderNumber: orderNumber,
-              currentBillTotal: totalAmount,
-            },
-          }
-        )
-        .exec();
-    }
-
-    if (serviceType === 'Delivery') {
-      await this.deliveryModel.create({
-        tenantId: tenantObj,
-        branchId: branchObj,
-        orderNumber,
-        customerName: order.customerName,
-        deliveryAddress: asCleanString(body?.deliveryAddress, 200) || 'Local Delivery Dispatch',
-        provider: channel === 'UberEats' ? 'UberDirect' : 'RestroOS Fleet',
-        riderName: 'Pending Assignment',
-        etaMinutes: 25,
-        deliveryFee: 4.5,
-        status: 'Pending Pickup',
-      });
-    }
+    const initialQrSessionsWithDataUrl = await Promise.all(
+      txResult.createdQrSessions.map(async sess => ({
+        ...sess,
+        qrDataUrl: await generateQrCodeDataUrl(sess.payloadUri).catch(() => ''),
+      }))
+    );
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1395,11 +1700,582 @@ export class OperationsController {
       actorRole: auth.roleName,
       action: 'CREATE',
       resource: 'PosOrder',
-      resourceId: orderNumber,
-      summary: `Placed ${channel} ${serviceType} order ${orderNumber} · IRD ${irdInvoiceNumber} ($${totalAmount.toFixed(2)})`,
+      resourceId: txResult.order.orderNumber,
+      summary: `Placed ${channel} ${serviceType} order ${txResult.order.orderNumber}${displayTableLabel ? ` (Table ${displayTableLabel})` : ''} · IRD ${txResult.order.irdInvoiceNumber} (${txResult.order.totalAmount.toFixed(2)})`,
     });
 
-    return order;
+    return {
+      ...txResult.order,
+      initialQrSession: initialQrSessionsWithDataUrl[0] ?? null,
+      initialQrSessions: initialQrSessionsWithDataUrl,
+    };
+  }
+
+  @Post('orders/:id/split-bill')
+  @RequirePermissions('pos:write')
+  async splitOrderBill(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      splitMode?: BillSplitMode;
+      count?: number;
+      splits?: RawSplitInput[];
+    }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const splitMode: BillSplitMode =
+      body?.splitMode === 'by_items' || body?.splitMode === 'custom_amount'
+        ? body.splitMode
+        : 'equal';
+
+    const updated = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const order = await this.orderModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
+        )
+        .exec();
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.orderStatus === 'Cancelled' || order.orderStatus === 'Refunded') {
+        throw new BadRequestException(`Cannot split a ${order.orderStatus.toLowerCase()} order.`);
+      }
+      if ((order.paidAmount || 0) > 0 || order.billSplits?.some(s => s.paymentStatus === 'Paid')) {
+        throw new BadRequestException(
+          'Cannot re-split an order that already has captured payments.'
+        );
+      }
+
+      const splits = computeBillSplits({
+        pricing: {
+          subtotal: order.subtotal,
+          discountAmount: order.discountAmount,
+          serviceChargeAmount: order.serviceChargeAmount,
+          taxableAmount: order.taxableAmount,
+          nonTaxableAmount: order.nonTaxableAmount,
+          vatRate: order.vatRate,
+          taxAmount: order.taxAmount,
+          tipAmount: order.tipAmount,
+          totalAmount: order.totalAmount,
+          items: order.items.map(it => ({
+            menuItemId: it.menuItemId,
+            name: it.name,
+            qty: it.qty,
+            unitPrice: it.unitPrice,
+            isTaxExempt: Boolean(it.isTaxExempt),
+          })),
+        },
+        splitMode,
+        count: body?.count,
+        rawSplits: body?.splits,
+      });
+
+      await this.qrSessionModel
+        .updateMany(
+          { tenantId: tenantObj, orderId: order._id, status: 'Active' },
+          { $set: { status: 'Cancelled' } },
+          opts
+        )
+        .exec();
+
+      order.isSplitBill = true;
+      order.billSplits = splits.map(s => ({
+        ...s,
+        paidAt: s.paidAt ? new Date(s.paidAt) : undefined,
+      }));
+      order.paymentMethod = 'Split Bill';
+      order.paymentStatus = 'Pending';
+      await order.save(opts);
+      return order.toObject();
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'SPLIT_BILL',
+      resource: 'PosOrder',
+      resourceId: updated.orderNumber,
+      summary: `Split order ${updated.orderNumber} into ${updated.billSplits.length} bills (${splitMode})`,
+    });
+
+    return updated;
+  }
+
+  @Post('orders/:id/unsplit-bill')
+  @RequirePermissions('pos:write')
+  async unsplitOrderBill(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+
+    const updated = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const order = await this.orderModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
+        )
+        .exec();
+      if (!order) throw new NotFoundException('Order not found');
+      if ((order.paidAmount || 0) > 0 || order.billSplits?.some(s => s.paymentStatus === 'Paid')) {
+        throw new BadRequestException('Cannot remove bill splits after a split has been paid.');
+      }
+      await this.qrSessionModel
+        .updateMany(
+          { tenantId: tenantObj, orderId: order._id, status: 'Active' },
+          { $set: { status: 'Cancelled' } },
+          opts
+        )
+        .exec();
+      order.isSplitBill = false;
+      order.billSplits = [];
+      order.paymentMethod = 'Pay Later';
+      order.paymentStatus = 'Pending';
+      await order.save(opts);
+      return order.toObject();
+    });
+
+    return updated;
+  }
+
+  @Post('orders/:id/settle')
+  @RequirePermissions('pos:write')
+  async settleOrderPayment(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body()
+    body: {
+      splitId?: string;
+      paymentMethod?: string;
+      cashTendered?: number;
+      paymentReference?: string;
+      customerNote?: string;
+      releaseTables?: boolean;
+    }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const method = normalizePaymentMethod(body?.paymentMethod, 'Cash');
+    if (method === 'Pay Later') {
+      throw new BadRequestException('Choose Cash, Card, QR Payment, Bank Transfer, or Mobile Banking to settle.');
+    }
+
+    const splitId = asCleanString(body?.splitId, 40);
+    const refNote = asCleanString(body?.paymentReference, 80);
+    const customerNote = asCleanString(body?.customerNote, 120);
+    const now = new Date();
+
+    const settled = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const [order, tenant] = await Promise.all([
+        this.orderModel
+          .findOne(
+            { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+            undefined,
+            opts
+          )
+          .exec(),
+        this.tenantModel.findById(tenantObj, undefined, opts).lean().exec(),
+      ]);
+
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.orderStatus === 'Cancelled' || order.orderStatus === 'Refunded') {
+        throw new BadRequestException(`Cannot settle a ${order.orderStatus.toLowerCase()} order.`);
+      }
+
+      let amountDue = 0;
+      let splitLabel = '';
+
+      if (splitId) {
+        const targetSplit = order.billSplits?.find(s => s.splitId === splitId);
+        if (!targetSplit) throw new NotFoundException(`Bill split "${splitId}" not found.`);
+        if (targetSplit.paymentStatus === 'Paid') {
+          throw new BadRequestException(`${targetSplit.label} is already paid.`);
+        }
+        amountDue = Number((targetSplit.amountDue - (targetSplit.paidAmount || 0)).toFixed(2));
+        splitLabel = targetSplit.label;
+      } else {
+        amountDue = Number((order.totalAmount - (order.paidAmount || 0)).toFixed(2));
+      }
+
+      if (amountDue <= 0.009) {
+        throw new BadRequestException('No remaining balance due on this bill.');
+      }
+
+      let cashTendered = 0;
+      let changeDue = 0;
+      if (method === 'Cash') {
+        cashTendered =
+          body?.cashTendered !== undefined
+            ? asPositiveNumber(body.cashTendered, amountDue)
+            : amountDue;
+        if (cashTendered < amountDue - 0.01) {
+          throw new BadRequestException(
+            `Cash tendered (${cashTendered.toFixed(2)}) must be at least ${amountDue.toFixed(2)}.`
+          );
+        }
+        changeDue = Number((cashTendered - amountDue).toFixed(2));
+      }
+
+      const refNumber = refNote || `PAY-${Date.now().toString().slice(-6)}-${Math.floor(10 + Math.random() * 89)}`;
+      const settlementAccount = resolveSettlementAccount(method, tenant);
+
+      const [paymentDoc] = await this.paymentModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            branchId: order.branchId,
+            referenceNumber: refNumber,
+            orderNumber: order.orderNumber,
+            amount: amountDue,
+            tipAmount: 0,
+            method,
+            gateway: resolveGatewayName(method, tenant),
+            status: 'Captured',
+            splitId: splitId || '',
+            splitLabel,
+            settlementAccount,
+            cashTendered,
+            changeDue,
+            customerNote,
+          },
+        ],
+        opts
+      );
+
+      await this.accountModel
+        .findOneAndUpdate(
+          { tenantId: tenantObj, code: '4000' },
+          { $inc: { balance: amountDue } },
+          opts
+        )
+        .exec();
+
+      // Supersede/close matching active QR sessions so they cannot be paid twice
+      const qrFilter: Record<string, unknown> = {
+        tenantId: tenantObj,
+        orderId: order._id,
+        status: 'Active',
+      };
+      if (splitId) qrFilter.splitId = splitId;
+      await this.qrSessionModel
+        .updateMany(
+          qrFilter,
+          {
+            $set: {
+              status: 'Paid',
+              paidMethod: method,
+              paidReference: refNumber,
+              paidAt: now,
+            },
+          },
+          opts
+        )
+        .exec();
+
+      if (splitId) {
+        const targetSplit = order.billSplits.find(s => s.splitId === splitId)!;
+        targetSplit.paidAmount = targetSplit.amountDue;
+        targetSplit.paymentStatus = 'Paid';
+        targetSplit.paymentMethod = method;
+        targetSplit.paymentReference = refNumber;
+        targetSplit.paidAt = now;
+        order.markModified('billSplits');
+      } else if (Array.isArray(order.billSplits) && order.billSplits.length > 0) {
+        for (const sp of order.billSplits) {
+          if (sp.paymentStatus !== 'Paid') {
+            sp.paidAmount = sp.amountDue;
+            sp.paymentStatus = 'Paid';
+            sp.paymentMethod = method;
+            sp.paymentReference = refNumber;
+            sp.paidAt = now;
+          }
+        }
+        order.markModified('billSplits');
+      }
+
+      const nextPaid = Math.min(order.totalAmount, Number(((order.paidAmount || 0) + amountDue).toFixed(2)));
+      order.paidAmount = nextPaid;
+      order.paymentReference = refNumber;
+      if (method === 'Cash') {
+        order.cashTendered = Number(((order.cashTendered || 0) + cashTendered).toFixed(2));
+        order.changeDue = Number(((order.changeDue || 0) + changeDue).toFixed(2));
+      }
+      if (nextPaid >= order.totalAmount - 0.01) {
+        order.paidAmount = order.totalAmount;
+        order.paymentStatus = 'Paid';
+        if (!order.isSplitBill) order.paymentMethod = method;
+      } else {
+        order.paymentStatus = 'Partial';
+      }
+
+      await order.save(opts);
+
+      if (body?.releaseTables && order.paymentStatus === 'Paid') {
+        await this.tableModel
+          .updateMany(
+            {
+              tenantId: tenantObj,
+              branchId: order.branchId,
+              currentOrderNumber: order.orderNumber,
+            },
+            {
+              $set: {
+                status: 'Available',
+                currentOrderNumber: '',
+                currentBillTotal: 0,
+                combinedWith: '',
+                occupiedSince: null,
+              },
+            },
+            opts
+          )
+          .exec();
+      }
+
+      return { order: order.toObject(), payment: paymentDoc!.toObject(), settlementAccount, cashTendered, changeDue };
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'SETTLE_PAYMENT',
+      resource: 'PosOrder',
+      resourceId: settled.order.orderNumber,
+      summary: `Settled ${settled.payment.amount.toFixed(2)} via ${method} for ${settled.order.orderNumber}${splitId ? ` (${splitId})` : ''} · Ref ${settled.payment.referenceNumber}`,
+    });
+
+    return settled;
+  }
+
+  @Post('orders/:id/qr-session')
+  @RequirePermissions('pos:write')
+  async createOrderQrSession(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { splitId?: string },
+    @Req() req: Request
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const splitId = asCleanString(body?.splitId, 40);
+    const baseUrl = resolveAppBaseUrl(req);
+
+    const sessionDoc = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const [order, tenant] = await Promise.all([
+        this.orderModel
+          .findOne(
+            { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+            undefined,
+            opts
+          )
+          .exec(),
+        this.tenantModel.findById(tenantObj, undefined, opts).lean().exec(),
+      ]);
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.orderStatus === 'Cancelled' || order.orderStatus === 'Refunded') {
+        throw new BadRequestException(`Cannot generate QR for a ${order.orderStatus.toLowerCase()} order.`);
+      }
+
+      let fixedAmount = 0;
+      let splitLabel = '';
+      if (splitId) {
+        const sp = order.billSplits?.find(s => s.splitId === splitId);
+        if (!sp) throw new NotFoundException(`Bill split "${splitId}" not found.`);
+        if (sp.paymentStatus === 'Paid') {
+          throw new BadRequestException(`${sp.label} is already paid.`);
+        }
+        fixedAmount = Number((sp.amountDue - (sp.paidAmount || 0)).toFixed(2));
+        splitLabel = sp.label;
+      } else {
+        if (order.paymentStatus === 'Paid') {
+          throw new BadRequestException('This order is already fully paid.');
+        }
+        fixedAmount = Number((order.totalAmount - (order.paidAmount || 0)).toFixed(2));
+      }
+
+      if (fixedAmount <= 0.009) {
+        throw new BadRequestException('Remaining balance due is zero.');
+      }
+
+      await this.qrSessionModel
+        .updateMany(
+          { tenantId: tenantObj, orderId: order._id, splitId: splitId || '', status: 'Active' },
+          { $set: { status: 'Cancelled' } },
+          opts
+        )
+        .exec();
+
+      const qrToken = generateQrSessionToken();
+      const payloadUri = baseUrl ? `${baseUrl}/pay-qr/${qrToken}` : `/pay-qr/${qrToken}`;
+      const bankName = tenant?.bankName || 'Restro Commercial Bank';
+      const accountNumber = tenant?.bankAccountNumber || '0019482710042';
+      const accountTitle = tenant?.bankAccountTitle || tenant?.legalName || tenant?.name || 'RestroOS Venue';
+      const qrMerchantCode = tenant?.qrMerchantCode || 'RST-QR-PAY';
+      const mobileBankingProvider = tenant?.mobileBankingProvider || 'Fonepay / Mobile Banking';
+      const mobileBankingNumber = tenant?.mobileBankingNumber || accountNumber;
+      const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+
+      const [created] = await this.qrSessionModel.create(
+        [
+          {
+            token: qrToken,
+            tenantId: tenantObj,
+            branchId: order.branchId,
+            orderId: order._id,
+            orderNumber: order.orderNumber,
+            irdInvoiceNumber: order.irdInvoiceNumber || '',
+            splitId: splitId || '',
+            splitLabel,
+            merchantName: tenant?.legalName || tenant?.name || 'RestroOS Venue',
+            bankName,
+            accountNumber,
+            accountTitle,
+            qrMerchantCode,
+            mobileBankingProvider,
+            mobileBankingNumber,
+            currency: tenant?.currency || 'NPR',
+            currencySymbol: tenant?.currencySymbol || 'Rs.',
+            fixedAmount,
+            payloadUri,
+            status: 'Active',
+            expiresAt,
+          },
+        ],
+        opts
+      );
+
+      if (splitId) {
+        const sp = order.billSplits.find(s => s.splitId === splitId);
+        if (sp) {
+          sp.qrSessionToken = qrToken;
+          order.markModified('billSplits');
+          await order.save(opts);
+        }
+      }
+
+      return created!.toObject();
+    });
+
+    const qrDataUrl = await generateQrCodeDataUrl(sessionDoc.payloadUri).catch(() => '');
+    return { ...sessionDoc, qrDataUrl };
+  }
+
+  @Post('orders/:id/join-tables')
+  @RequirePermissions('pos:write')
+  async joinOrderTables(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Param('id') id: string,
+    @Body() body: { tableNumbers?: string[] }
+  ) {
+    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const requested = Array.isArray(body?.tableNumbers)
+      ? Array.from(new Set(body.tableNumbers.map(t => asCleanString(t, 24)).filter(Boolean)))
+      : [];
+    if (requested.length === 0) {
+      throw new BadRequestException('Select at least one table to join.');
+    }
+
+    const updated = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const order = await this.orderModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
+        )
+        .exec();
+      if (!order) throw new NotFoundException('Order not found');
+      if (order.orderStatus === 'Cancelled' || order.orderStatus === 'Refunded') {
+        throw new BadRequestException('Cannot join tables on a cancelled or refunded order.');
+      }
+
+      const combinedSet = Array.from(
+        new Set([
+          ...(order.tableNumber ? [order.tableNumber] : []),
+          ...(order.joinedTableNumbers ?? []),
+          ...requested,
+        ])
+      );
+      if (combinedSet.length === 0) {
+        throw new BadRequestException('No valid tables specified.');
+      }
+
+      const tables = await this.tableModel
+        .find(
+          {
+            tenantId: tenantObj,
+            branchId: order.branchId,
+            tableNumber: { $in: combinedSet },
+          },
+          undefined,
+          opts
+        )
+        .exec();
+
+      for (const tbl of tables) {
+        if (combinedSet.length > 1 && tbl.isCombinable === false) {
+          throw new BadRequestException(`Table "${tbl.tableNumber}" is marked non-combinable.`);
+        }
+        if (
+          tbl.status === 'Occupied' &&
+          tbl.currentOrderNumber &&
+          tbl.currentOrderNumber !== order.orderNumber
+        ) {
+          throw new BadRequestException(
+            `Table "${tbl.tableNumber}" currently belongs to active order ${tbl.currentOrderNumber}.`
+          );
+        }
+      }
+
+      const now = new Date();
+      for (const tbl of tables) {
+        tbl.status = 'Occupied';
+        tbl.currentOrderNumber = order.orderNumber;
+        tbl.currentBillTotal = order.totalAmount;
+        tbl.occupiedSince = tbl.occupiedSince || now;
+        tbl.combinedWith =
+          combinedSet.length > 1
+            ? combinedSet.filter(n => n !== tbl.tableNumber).join(', ')
+            : '';
+        await tbl.save(opts);
+      }
+
+      order.serviceType = 'Dine-In';
+      order.tableNumber = combinedSet[0]!;
+      order.joinedTableNumbers = combinedSet.length > 1 ? combinedSet : [];
+      await order.save(opts);
+
+      const displayLabel = combinedSet.length > 1 ? combinedSet.join(' + ') : combinedSet[0]!;
+      await this.ticketModel
+        .updateMany(
+          { tenantId: tenantObj, orderNumber: order.orderNumber },
+          { $set: { tableNumber: displayLabel } },
+          opts
+        )
+        .exec();
+
+      return order.toObject();
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'JOIN_TABLES',
+      resource: 'PosOrder',
+      resourceId: updated.orderNumber,
+      summary: `Joined tables (${updated.joinedTableNumbers?.join(' + ') || updated.tableNumber}) on order ${updated.orderNumber}`,
+    });
+
+    return updated;
   }
 
   @Get('orders/:id/bill')
@@ -1412,11 +2288,21 @@ export class OperationsController {
       .lean()
       .exec();
     if (!order) throw new NotFoundException('Order not found');
-    const [tenant, branch] = await Promise.all([
+    const [tenant, branch, payments, qrSessions] = await Promise.all([
       this.tenantModel.findById(tenantObj).lean().exec(),
       this.branchModel.findById(order.branchId).lean().exec(),
+      this.paymentModel
+        .find({ tenantId: tenantObj, orderNumber: order.orderNumber })
+        .sort({ createdAt: -1 })
+        .lean()
+        .exec(),
+      this.qrSessionModel
+        .find({ tenantId: tenantObj, orderId: order._id, status: 'Active' })
+        .sort({ createdAt: -1 })
+        .lean()
+        .exec(),
     ]);
-    return { order, seller: tenant, branch };
+    return { order, seller: tenant, branch, payments, qrSessions };
   }
 
   @Post('orders/:id/print')
@@ -1430,35 +2316,55 @@ export class OperationsController {
       buyerAddress?: string;
       customerName?: string;
       invoiceType?: 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE';
+      splitId?: string;
     }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const update: Record<string, unknown> = {
-      lastPrintedAt: new Date(),
-    };
-    if (body?.buyerPan !== undefined) update.buyerPan = asCleanString(body.buyerPan, 30);
-    if (body?.buyerAddress !== undefined)
-      update.buyerAddress = asCleanString(body.buyerAddress, 140);
-    if (body?.customerName !== undefined)
-      update.customerName = asCleanString(body.customerName, 80);
-    if (body?.invoiceType === 'TAX INVOICE' || body?.invoiceType === 'ABBREVIATED TAX INVOICE') {
-      update.invoiceType = body.invoiceType;
-    }
+    const splitId = asCleanString(body?.splitId, 40);
 
-    const order = await this.orderModel
-      .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
-        { $inc: { printCount: 1 }, $set: update },
-        { returnDocument: 'after' }
-      )
-      .lean()
-      .exec();
+    const order = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const doc = await this.orderModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
+        )
+        .exec();
+      if (!doc) throw new NotFoundException('Order not found');
 
-    if (!order) throw new NotFoundException('Order not found');
-    const [tenant, branch] = await Promise.all([
+      doc.printCount = (doc.printCount || 0) + 1;
+      doc.lastPrintedAt = new Date();
+      if (body?.buyerPan !== undefined) doc.buyerPan = asCleanString(body.buyerPan, 30);
+      if (body?.buyerAddress !== undefined)
+        doc.buyerAddress = asCleanString(body.buyerAddress, 140);
+      if (body?.customerName !== undefined && !splitId)
+        doc.customerName = asCleanString(body.customerName, 80);
+      if (body?.invoiceType === 'TAX INVOICE' || body?.invoiceType === 'ABBREVIATED TAX INVOICE') {
+        doc.invoiceType = body.invoiceType;
+      }
+      if (splitId && Array.isArray(doc.billSplits)) {
+        const sp = doc.billSplits.find(s => s.splitId === splitId);
+        if (sp) {
+          sp.printCount = (sp.printCount || 0) + 1;
+          if (body?.customerName !== undefined) sp.customerName = asCleanString(body.customerName, 80);
+          if (body?.buyerPan !== undefined) sp.buyerPan = asCleanString(body.buyerPan, 30);
+          doc.markModified('billSplits');
+        }
+      }
+      await doc.save(opts);
+      return doc.toObject();
+    });
+
+    const [tenant, branch, payments] = await Promise.all([
       this.tenantModel.findById(tenantObj).lean().exec(),
       this.branchModel.findById(order.branchId).lean().exec(),
+      this.paymentModel
+        .find({ tenantId: tenantObj, orderNumber: order.orderNumber })
+        .sort({ createdAt: -1 })
+        .lean()
+        .exec(),
     ]);
 
     await this.governanceService.recordAudit({
@@ -1468,10 +2374,10 @@ export class OperationsController {
       action: order.printCount > 1 ? 'REPRINT' : 'PRINT',
       resource: 'IrdBill',
       resourceId: order.irdInvoiceNumber || order.orderNumber,
-      summary: `${order.printCount > 1 ? `Reprinted (#${order.printCount})` : 'Printed original'} ${order.invoiceType} for ${order.orderNumber}`,
+      summary: `${order.printCount > 1 ? `Reprinted (#${order.printCount})` : 'Printed original'} ${order.invoiceType} for ${order.orderNumber}${splitId ? ` (${splitId})` : ''}`,
     });
 
-    return { order, seller: tenant, branch };
+    return { order, seller: tenant, branch, payments };
   }
 
   @Patch('orders/:id')
@@ -1501,73 +2407,137 @@ export class OperationsController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const order = await this.orderModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
-      .exec();
-    if (!order) throw new NotFoundException('Order not found');
 
-    const prevStatus = order.orderStatus || order.status;
-    if (body.customerName !== undefined)
-      order.customerName = asCleanString(body.customerName, 80) || order.customerName;
-    if (body.tableNumber !== undefined) order.tableNumber = asCleanString(body.tableNumber, 24);
-    if (body.orderNotes !== undefined) order.orderNotes = asCleanString(body.orderNotes, 240);
-    if (body.paymentMethod !== undefined)
-      order.paymentMethod = asCleanString(body.paymentMethod, 40) || order.paymentMethod;
-    if (body.paymentStatus) order.paymentStatus = body.paymentStatus;
+    const updatedOrder = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const order = await this.orderModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
+        )
+        .exec();
+      if (!order) throw new NotFoundException('Order not found');
 
-    if (body.orderStatus) {
-      order.orderStatus = body.orderStatus;
-      order.status = body.orderStatus;
-      if (body.orderStatus === 'Cancelled') {
-        order.cancelledReason = asCleanString(body.cancelledReason, 160) || 'Cancelled by operator';
-        if (body.restockOnCancel && prevStatus !== 'Cancelled') {
-          for (const item of order.items) {
-            if (item.menuItemId && Types.ObjectId.isValid(item.menuItemId)) {
-              await this.menuModel
-                .updateOne(
-                  { _id: new Types.ObjectId(item.menuItemId) },
-                  { $inc: { stockQty: item.qty } }
-                )
-                .exec();
+      const prevStatus = order.orderStatus || order.status;
+      if (body.customerName !== undefined)
+        order.customerName = asCleanString(body.customerName, 80) || order.customerName;
+      if (body.tableNumber !== undefined) order.tableNumber = asCleanString(body.tableNumber, 24);
+      if (body.orderNotes !== undefined) order.orderNotes = asCleanString(body.orderNotes, 240);
+      if (body.paymentMethod !== undefined)
+        order.paymentMethod = asCleanString(body.paymentMethod, 40) || order.paymentMethod;
+      if (body.paymentStatus) order.paymentStatus = body.paymentStatus;
+
+      if (body.orderStatus) {
+        order.orderStatus = body.orderStatus;
+        order.status = body.orderStatus;
+        if (body.orderStatus === 'Cancelled') {
+          order.cancelledReason =
+            asCleanString(body.cancelledReason, 160) || 'Cancelled by operator';
+          await this.qrSessionModel
+            .updateMany(
+              { tenantId: tenantObj, orderId: order._id, status: 'Active' },
+              { $set: { status: 'Cancelled' } },
+              opts
+            )
+            .exec();
+          if (body.restockOnCancel && prevStatus !== 'Cancelled') {
+            for (const item of order.items) {
+              if (item.menuItemId && Types.ObjectId.isValid(item.menuItemId)) {
+                await this.menuModel
+                  .updateOne(
+                    { _id: new Types.ObjectId(item.menuItemId) },
+                    { $inc: { stockQty: item.qty } },
+                    opts
+                  )
+                  .exec();
+              }
             }
           }
+          await this.tableModel
+            .updateMany(
+              {
+                tenantId: tenantObj,
+                branchId: order.branchId,
+                currentOrderNumber: order.orderNumber,
+              },
+              {
+                $set: {
+                  status: 'Available',
+                  currentOrderNumber: '',
+                  currentBillTotal: 0,
+                  combinedWith: '',
+                  occupiedSince: null,
+                },
+              },
+              opts
+            )
+            .exec();
+        }
+        if (body.orderStatus === 'Refunded') {
+          order.paymentStatus = 'Refunded';
+          const refundTotal = order.paidAmount || 0;
+          order.paidAmount = 0;
+          if (Array.isArray(order.billSplits)) {
+            for (const sp of order.billSplits) {
+              if (sp.paymentStatus === 'Paid') sp.paymentStatus = 'Refunded';
+            }
+            order.markModified('billSplits');
+          }
+          await this.paymentModel
+            .updateMany(
+              { tenantId: tenantObj, orderNumber: order.orderNumber, status: 'Captured' },
+              { $set: { status: 'Refunded' } },
+              opts
+            )
+            .exec();
+          if (refundTotal > 0) {
+            await this.accountModel
+              .findOneAndUpdate(
+                { tenantId: tenantObj, code: '4000' },
+                { $inc: { balance: -refundTotal } },
+                opts
+              )
+              .exec();
+          }
+          await this.qrSessionModel
+            .updateMany(
+              { tenantId: tenantObj, orderId: order._id, status: 'Active' },
+              { $set: { status: 'Cancelled' } },
+              opts
+            )
+            .exec();
+        }
+        if (
+          body.orderStatus === 'Preparing' ||
+          body.orderStatus === 'Ready' ||
+          body.orderStatus === 'Served'
+        ) {
+          order.kitchenStatus = body.orderStatus;
+          await this.ticketModel
+            .updateMany(
+              { tenantId: tenantObj, orderNumber: order.orderNumber },
+              { $set: { status: body.orderStatus } },
+              opts
+            )
+            .exec();
         }
       }
-      if (body.orderStatus === 'Refunded') {
-        order.paymentStatus = 'Refunded';
-        await this.paymentModel
-          .updateMany(
-            { tenantId: tenantObj, orderNumber: order.orderNumber },
-            { $set: { status: 'Refunded' } }
-          )
-          .exec();
-      }
-      if (
-        body.orderStatus === 'Preparing' ||
-        body.orderStatus === 'Ready' ||
-        body.orderStatus === 'Served'
-      ) {
-        order.kitchenStatus = body.orderStatus;
-        await this.ticketModel
-          .updateMany(
-            { tenantId: tenantObj, orderNumber: order.orderNumber },
-            { $set: { status: body.orderStatus } }
-          )
-          .exec();
-      }
-    }
 
-    await order.save();
+      await order.save(opts);
+      return order.toObject();
+    });
+
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
       actorName: auth.name,
       actorRole: auth.roleName,
       action: 'UPDATE',
       resource: 'PosOrder',
-      resourceId: order.orderNumber,
-      summary: `Updated order ${order.orderNumber} (${order.orderStatus} / ${order.paymentStatus})`,
+      resourceId: updatedOrder.orderNumber,
+      summary: `Updated order ${updatedOrder.orderNumber} (${updatedOrder.orderStatus} / ${updatedOrder.paymentStatus})`,
     });
-    return order.toObject();
+    return updatedOrder;
   }
 
   @Patch('orders/:id/kitchen-status')
@@ -2556,6 +3526,208 @@ export class OperationsController {
     return { ok: true };
   }
 
+  @Post('tables/join')
+  @RequirePermissions('tables:write')
+  async joinTables(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body()
+    body: {
+      tableIds?: string[];
+      tableNumbers?: string[];
+      branchId?: string;
+    }
+  ) {
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchIdStr =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64) || auth.branchId;
+
+    const cleanIds = Array.isArray(body?.tableIds)
+      ? body.tableIds.filter(id => Types.ObjectId.isValid(id)).map(id => new Types.ObjectId(id))
+      : [];
+    const cleanNums = Array.isArray(body?.tableNumbers)
+      ? Array.from(new Set(body.tableNumbers.map(n => asCleanString(n, 24)).filter(Boolean)))
+      : [];
+
+    if (cleanIds.length < 2 && cleanNums.length < 2) {
+      throw new BadRequestException('Select at least 2 tables to join.');
+    }
+
+    const result = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const query: Record<string, unknown> = { tenantId: tenantObj, ...this.branchScope(auth, branchIdStr) };
+      if (cleanIds.length >= 2) {
+        query._id = { $in: cleanIds };
+      } else {
+        query.tableNumber = { $in: cleanNums };
+      }
+
+      const tables = await this.tableModel.find(query, undefined, opts).sort({ tableNumber: 1 }).exec();
+      if (tables.length < 2) {
+        throw new BadRequestException('Could not locate at least 2 matching tables in this branch.');
+      }
+      const uniqueBranchIds = new Set(tables.map(t => String(t.branchId)));
+      if (uniqueBranchIds.size > 1) {
+        throw new BadRequestException('Tables must belong to the same branch to join.');
+      }
+      const nonCombinable = tables.find(t => t.isCombinable === false);
+      if (nonCombinable) {
+        throw new BadRequestException(`Table "${nonCombinable.tableNumber}" is not marked combinable.`);
+      }
+
+      const activeOrders = Array.from(
+        new Set(tables.map(t => t.currentOrderNumber).filter(Boolean))
+      );
+      if (activeOrders.length > 1) {
+        throw new BadRequestException(
+          `Cannot join tables with separate active orders (${activeOrders.join(', ')}).`
+        );
+      }
+
+      const joinedNums = tables.map(t => t.tableNumber);
+      const sharedOrderNumber = activeOrders[0] || '';
+      let sharedOrderTotal = 0;
+
+      if (sharedOrderNumber) {
+        const order = await this.orderModel
+          .findOne({ tenantId: tenantObj, orderNumber: sharedOrderNumber }, undefined, opts)
+          .exec();
+        if (order) {
+          sharedOrderTotal = order.totalAmount;
+          order.tableNumber = joinedNums[0]!;
+          order.joinedTableNumbers = joinedNums;
+          await order.save(opts);
+          await this.ticketModel
+            .updateMany(
+              { tenantId: tenantObj, orderNumber: sharedOrderNumber },
+              { $set: { tableNumber: joinedNums.join(' + ') } },
+              opts
+            )
+            .exec();
+        }
+      }
+
+      const now = new Date();
+      for (const tbl of tables) {
+        tbl.combinedWith = joinedNums.filter(n => n !== tbl.tableNumber).join(', ');
+        if (sharedOrderNumber) {
+          tbl.status = 'Occupied';
+          tbl.currentOrderNumber = sharedOrderNumber;
+          tbl.currentBillTotal = sharedOrderTotal;
+          tbl.occupiedSince = tbl.occupiedSince || now;
+        }
+        await tbl.save(opts);
+      }
+
+      return { joinedTableNumbers: joinedNums, tables: tables.map(t => t.toObject()), orderNumber: sharedOrderNumber };
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'JOIN_TABLES',
+      resource: 'DiningTable',
+      resourceId: result.joinedTableNumbers.join('+'),
+      summary: `Joined floor tables ${result.joinedTableNumbers.join(' + ')}`,
+    });
+
+    return result;
+  }
+
+  @Post('tables/unjoin')
+  @RequirePermissions('tables:write')
+  async unjoinTables(
+    @CurrentUser() auth: AuthenticatedContext,
+    @Body() body: { tableId?: string; tableNumber?: string; branchId?: string }
+  ) {
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchIdStr =
+      !auth.hasAllBranchAccess && auth.enforcedBranchId
+        ? auth.enforcedBranchId
+        : asCleanString(body?.branchId, 64) || auth.branchId;
+
+    const result = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const scope = this.branchScope(auth, branchIdStr);
+      const anchor =
+        body?.tableId && Types.ObjectId.isValid(body.tableId)
+          ? await this.tableModel
+              .findOne({ _id: new Types.ObjectId(body.tableId), tenantId: tenantObj, ...scope }, undefined, opts)
+              .exec()
+          : await this.tableModel
+              .findOne(
+                { tenantId: tenantObj, ...scope, tableNumber: asCleanString(body?.tableNumber, 24) },
+                undefined,
+                opts
+              )
+              .exec();
+      if (!anchor) throw new NotFoundException('Table not found.');
+
+      const linkedNumbers = anchor.combinedWith
+        ? anchor.combinedWith.split(',').map(s => s.trim()).filter(Boolean)
+        : [];
+      const groupNumbers = Array.from(new Set([anchor.tableNumber, ...linkedNumbers]));
+
+      const rxAnchor = new RegExp(`(^|,\\s*)${escapeRegExp(anchor.tableNumber)}(\\s*,|$)`);
+      const groupTables = await this.tableModel
+        .find(
+          {
+            tenantId: tenantObj,
+            branchId: anchor.branchId,
+            $or: [{ tableNumber: { $in: groupNumbers } }, { combinedWith: rxAnchor }],
+          },
+          undefined,
+          opts
+        )
+        .exec();
+
+      const activeOrderNumber = anchor.currentOrderNumber;
+      for (const tbl of groupTables) {
+        tbl.combinedWith = '';
+        if (activeOrderNumber && tbl.currentOrderNumber === activeOrderNumber && tbl.tableNumber !== anchor.tableNumber) {
+          tbl.status = 'Available';
+          tbl.currentOrderNumber = '';
+          tbl.currentBillTotal = 0;
+          tbl.occupiedSince = undefined;
+        }
+        await tbl.save(opts);
+      }
+
+      if (activeOrderNumber) {
+        await this.orderModel
+          .updateOne(
+            { tenantId: tenantObj, orderNumber: activeOrderNumber },
+            { $set: { tableNumber: anchor.tableNumber, joinedTableNumbers: [] } },
+            opts
+          )
+          .exec();
+        await this.ticketModel
+          .updateMany(
+            { tenantId: tenantObj, orderNumber: activeOrderNumber },
+            { $set: { tableNumber: anchor.tableNumber } },
+            opts
+          )
+          .exec();
+      }
+
+      return { ok: true, unjoinedTables: groupTables.map(t => t.tableNumber) };
+    });
+
+    await this.governanceService.recordAudit({
+      tenantId: auth.activeTenantId,
+      actorName: auth.name,
+      actorRole: auth.roleName,
+      action: 'UNJOIN_TABLES',
+      resource: 'DiningTable',
+      resourceId: result.unjoinedTables.join(','),
+      summary: `Unjoined floor tables (${result.unjoinedTables.join(', ')})`,
+    });
+
+    return result;
+  }
+
   @Get('reservations/overview')
   @RequirePermissions('reservations:read')
   async getReservationsOverview(
@@ -2837,51 +4009,61 @@ export class OperationsController {
       ? (body.status as (typeof allowedInitStatuses)[number])
       : 'Confirmed';
 
-    const created = await this.resModel.create({
-      tenantId: tenantObj,
-      branchId: branchObj,
-      reservationCode:
-        asCleanString(body?.reservationCode, 30) ||
-        `RES-${Math.floor(10000 + Math.random() * 89999)}`,
-      guestName,
-      guestPhone: asCleanString(body?.guestPhone, 40),
-      guestEmail: asCleanString(body?.guestEmail, 100),
-      partySize: Math.max(1, asPositiveNumber(body?.partySize, 2)),
-      reservationDate,
-      reservationTime,
-      durationMinutes: Math.max(30, asPositiveNumber(body?.durationMinutes, 90)),
-      channel,
-      occasion: asCleanString(body?.occasion, 80),
-      dietaryNotes: asCleanString(body?.dietaryNotes, 200),
-      depositAmount,
-      depositStatus,
-      tableId,
-      tableNumber,
-      zone,
-      assignedServer: asCleanString(body?.assignedServer, 80),
-      notes: asCleanString(body?.notes, 250),
-      status,
-      ...(status === 'Seated' ? { checkedInAt: new Date() } : {}),
-    });
-
-    if (tableNumber) {
-      await this.tableModel
-        .updateOne(
+    const created = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const [resDoc] = await this.resModel.create(
+        [
           {
             tenantId: tenantObj,
             branchId: branchObj,
+            reservationCode:
+              asCleanString(body?.reservationCode, 30) ||
+              `RES-${Math.floor(10000 + Math.random() * 89999)}`,
+            guestName,
+            guestPhone: asCleanString(body?.guestPhone, 40),
+            guestEmail: asCleanString(body?.guestEmail, 100),
+            partySize: Math.max(1, asPositiveNumber(body?.partySize, 2)),
+            reservationDate,
+            reservationTime,
+            durationMinutes: Math.max(30, asPositiveNumber(body?.durationMinutes, 90)),
+            channel,
+            occasion: asCleanString(body?.occasion, 80),
+            dietaryNotes: asCleanString(body?.dietaryNotes, 200),
+            depositAmount,
+            depositStatus,
+            tableId,
             tableNumber,
-            status: { $in: ['Available', 'Reserved'] },
+            zone,
+            assignedServer: asCleanString(body?.assignedServer, 80),
+            notes: asCleanString(body?.notes, 250),
+            status,
+            ...(status === 'Seated' ? { checkedInAt: new Date() } : {}),
           },
-          {
-            $set: {
-              status: status === 'Seated' ? 'Occupied' : 'Reserved',
-              ...(status === 'Seated' ? { occupiedSince: new Date() } : {}),
+        ],
+        opts
+      );
+
+      if (tableNumber) {
+        await this.tableModel
+          .updateOne(
+            {
+              tenantId: tenantObj,
+              branchId: branchObj,
+              tableNumber,
+              status: { $in: ['Available', 'Reserved'] },
             },
-          }
-        )
-        .exec();
-    }
+            {
+              $set: {
+                status: status === 'Seated' ? 'Occupied' : 'Reserved',
+                ...(status === 'Seated' ? { occupiedSince: new Date() } : {}),
+              },
+            },
+            opts
+          )
+          .exec();
+      }
+      return resDoc!;
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -2904,157 +4086,175 @@ export class OperationsController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const existing = await this.resModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
-      .exec();
-    if (!existing) throw new NotFoundException('Reservation not found.');
 
-    const prevTable = existing.tableNumber;
-
-    if (body.guestName !== undefined)
-      existing.guestName = asCleanString(body.guestName, 100) || existing.guestName;
-    if (body.guestPhone !== undefined) existing.guestPhone = asCleanString(body.guestPhone, 40);
-    if (body.guestEmail !== undefined) existing.guestEmail = asCleanString(body.guestEmail, 100);
-    if (body.partySize !== undefined)
-      existing.partySize = Math.max(1, asPositiveNumber(body.partySize, existing.partySize));
-    if (body.reservationDate !== undefined)
-      existing.reservationDate = asCleanString(body.reservationDate, 20);
-    if (body.reservationTime !== undefined) {
-      const nextTime = asCleanString(body.reservationTime, 40);
-      if (nextTime) {
-        existing.reservationTime = nextTime;
-        if (!body.reservationDate) existing.reservationDate = nextTime.slice(0, 10);
-      }
-    }
-    if (body.durationMinutes !== undefined)
-      existing.durationMinutes = Math.max(30, asPositiveNumber(body.durationMinutes, 90));
-    if (body.occasion !== undefined) existing.occasion = asCleanString(body.occasion, 80);
-    if (body.dietaryNotes !== undefined)
-      existing.dietaryNotes = asCleanString(body.dietaryNotes, 200);
-    if (body.assignedServer !== undefined)
-      existing.assignedServer = asCleanString(body.assignedServer, 80);
-    if (body.notes !== undefined) existing.notes = asCleanString(body.notes, 250);
-    if (body.cancelledReason !== undefined)
-      existing.cancelledReason = asCleanString(body.cancelledReason, 200);
-
-    const allowedChannels = [
-      'Walk-in',
-      'Phone',
-      'Website',
-      'Google Reserve',
-      'VIP Concierge',
-    ] as const;
-    if (
-      body.channel &&
-      allowedChannels.includes(body.channel as (typeof allowedChannels)[number])
-    ) {
-      existing.channel = body.channel as (typeof allowedChannels)[number];
-    }
-    if (body.depositAmount !== undefined)
-      existing.depositAmount = asPositiveNumber(body.depositAmount, 0);
-    const allowedDepositStatuses = ['None', 'Pending', 'Paid', 'Refunded'] as const;
-    if (
-      body.depositStatus &&
-      allowedDepositStatuses.includes(body.depositStatus as (typeof allowedDepositStatuses)[number])
-    ) {
-      existing.depositStatus = body.depositStatus as (typeof allowedDepositStatuses)[number];
-    }
-
-    if (body.tableNumber !== undefined) {
-      const nextTable = asCleanString(body.tableNumber, 20);
-      existing.tableNumber = nextTable;
-      if (nextTable) {
-        const tbl = await this.tableModel
-          .findOne({ tenantId: tenantObj, branchId: existing.branchId, tableNumber: nextTable })
-          .lean()
-          .exec();
-        if (tbl) {
-          existing.tableId = String(tbl._id);
-          existing.zone = tbl.zone;
-        }
-      } else {
-        existing.tableId = '';
-        existing.zone = '';
-      }
-    }
-
-    const allowedStatuses = [
-      'Pending',
-      'Confirmed',
-      'Seated',
-      'Completed',
-      'Cancelled',
-      'No-Show',
-    ] as const;
-    if (body.status !== undefined) {
-      const nextStatus = allowedStatuses.includes(body.status as (typeof allowedStatuses)[number])
-        ? (body.status as (typeof allowedStatuses)[number])
-        : existing.status;
-      existing.status = nextStatus;
-      if (nextStatus === 'Seated' && !existing.checkedInAt) existing.checkedInAt = new Date();
-      if (nextStatus === 'Completed' && !existing.completedAt) existing.completedAt = new Date();
-    }
-
-    await existing.save();
-
-    if (prevTable && prevTable !== existing.tableNumber) {
-      await this.tableModel
-        .updateOne(
-          {
-            tenantId: tenantObj,
-            branchId: existing.branchId,
-            tableNumber: prevTable,
-            status: 'Reserved',
-          },
-          { $set: { status: 'Available' } }
+    const updatedRes = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const existing = await this.resModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
         )
         .exec();
-    }
+      if (!existing) throw new NotFoundException('Reservation not found.');
 
-    if (existing.tableNumber) {
-      if (existing.status === 'Seated') {
-        await this.tableModel
-          .updateOne(
-            { tenantId: tenantObj, branchId: existing.branchId, tableNumber: existing.tableNumber },
-            { $set: { status: 'Occupied', occupiedSince: new Date() } }
-          )
-          .exec();
-      } else if (existing.status === 'Confirmed') {
-        await this.tableModel
-          .updateOne(
-            {
-              tenantId: tenantObj,
-              branchId: existing.branchId,
-              tableNumber: existing.tableNumber,
-              status: 'Available',
-            },
-            { $set: { status: 'Reserved' } }
-          )
-          .exec();
-      } else if (
-        existing.status === 'Completed' ||
-        existing.status === 'Cancelled' ||
-        existing.status === 'No-Show'
+      const prevTable = existing.tableNumber;
+
+      if (body.guestName !== undefined)
+        existing.guestName = asCleanString(body.guestName, 100) || existing.guestName;
+      if (body.guestPhone !== undefined) existing.guestPhone = asCleanString(body.guestPhone, 40);
+      if (body.guestEmail !== undefined) existing.guestEmail = asCleanString(body.guestEmail, 100);
+      if (body.partySize !== undefined)
+        existing.partySize = Math.max(1, asPositiveNumber(body.partySize, existing.partySize));
+      if (body.reservationDate !== undefined)
+        existing.reservationDate = asCleanString(body.reservationDate, 20);
+      if (body.reservationTime !== undefined) {
+        const nextTime = asCleanString(body.reservationTime, 40);
+        if (nextTime) {
+          existing.reservationTime = nextTime;
+          if (!body.reservationDate) existing.reservationDate = nextTime.slice(0, 10);
+        }
+      }
+      if (body.durationMinutes !== undefined)
+        existing.durationMinutes = Math.max(30, asPositiveNumber(body.durationMinutes, 90));
+      if (body.occasion !== undefined) existing.occasion = asCleanString(body.occasion, 80);
+      if (body.dietaryNotes !== undefined)
+        existing.dietaryNotes = asCleanString(body.dietaryNotes, 200);
+      if (body.assignedServer !== undefined)
+        existing.assignedServer = asCleanString(body.assignedServer, 80);
+      if (body.notes !== undefined) existing.notes = asCleanString(body.notes, 250);
+      if (body.cancelledReason !== undefined)
+        existing.cancelledReason = asCleanString(body.cancelledReason, 200);
+
+      const allowedChannels = [
+        'Walk-in',
+        'Phone',
+        'Website',
+        'Google Reserve',
+        'VIP Concierge',
+      ] as const;
+      if (
+        body.channel &&
+        allowedChannels.includes(body.channel as (typeof allowedChannels)[number])
       ) {
+        existing.channel = body.channel as (typeof allowedChannels)[number];
+      }
+      if (body.depositAmount !== undefined)
+        existing.depositAmount = asPositiveNumber(body.depositAmount, 0);
+      const allowedDepositStatuses = ['None', 'Pending', 'Paid', 'Refunded'] as const;
+      if (
+        body.depositStatus &&
+        allowedDepositStatuses.includes(body.depositStatus as (typeof allowedDepositStatuses)[number])
+      ) {
+        existing.depositStatus = body.depositStatus as (typeof allowedDepositStatuses)[number];
+      }
+
+      if (body.tableNumber !== undefined) {
+        const nextTable = asCleanString(body.tableNumber, 20);
+        existing.tableNumber = nextTable;
+        if (nextTable) {
+          const tbl = await this.tableModel
+            .findOne(
+              { tenantId: tenantObj, branchId: existing.branchId, tableNumber: nextTable },
+              undefined,
+              opts
+            )
+            .lean()
+            .exec();
+          if (tbl) {
+            existing.tableId = String(tbl._id);
+            existing.zone = tbl.zone;
+          }
+        } else {
+          existing.tableId = '';
+          existing.zone = '';
+        }
+      }
+
+      const allowedStatuses = [
+        'Pending',
+        'Confirmed',
+        'Seated',
+        'Completed',
+        'Cancelled',
+        'No-Show',
+      ] as const;
+      if (body.status !== undefined) {
+        const nextStatus = allowedStatuses.includes(body.status as (typeof allowedStatuses)[number])
+          ? (body.status as (typeof allowedStatuses)[number])
+          : existing.status;
+        existing.status = nextStatus;
+        if (nextStatus === 'Seated' && !existing.checkedInAt) existing.checkedInAt = new Date();
+        if (nextStatus === 'Completed' && !existing.completedAt) existing.completedAt = new Date();
+      }
+
+      await existing.save(opts);
+
+      if (prevTable && prevTable !== existing.tableNumber) {
         await this.tableModel
           .updateOne(
             {
               tenantId: tenantObj,
               branchId: existing.branchId,
-              tableNumber: existing.tableNumber,
-              status: { $in: ['Reserved', 'Occupied'] },
-              currentOrderNumber: { $in: ['', null] },
+              tableNumber: prevTable,
+              status: 'Reserved',
             },
-            {
-              $set: {
-                status: existing.status === 'Completed' ? 'Cleaning' : 'Available',
-                occupiedSince: null,
-              },
-            }
+            { $set: { status: 'Available' } },
+            opts
           )
           .exec();
       }
-    }
+
+      if (existing.tableNumber) {
+        if (existing.status === 'Seated') {
+          await this.tableModel
+            .updateOne(
+              { tenantId: tenantObj, branchId: existing.branchId, tableNumber: existing.tableNumber },
+              { $set: { status: 'Occupied', occupiedSince: new Date() } },
+              opts
+            )
+            .exec();
+        } else if (existing.status === 'Confirmed') {
+          await this.tableModel
+            .updateOne(
+              {
+                tenantId: tenantObj,
+                branchId: existing.branchId,
+                tableNumber: existing.tableNumber,
+                status: 'Available',
+              },
+              { $set: { status: 'Reserved' } },
+              opts
+            )
+            .exec();
+        } else if (
+          existing.status === 'Completed' ||
+          existing.status === 'Cancelled' ||
+          existing.status === 'No-Show'
+        ) {
+          await this.tableModel
+            .updateOne(
+              {
+                tenantId: tenantObj,
+                branchId: existing.branchId,
+                tableNumber: existing.tableNumber,
+                status: { $in: ['Reserved', 'Occupied'] },
+                currentOrderNumber: { $in: ['', null] },
+              },
+              {
+                $set: {
+                  status: existing.status === 'Completed' ? 'Cleaning' : 'Available',
+                  occupiedSince: null,
+                },
+              },
+              opts
+            )
+            .exec();
+        }
+      }
+
+      return existing.toObject();
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -3062,10 +4262,10 @@ export class OperationsController {
       actorRole: auth.roleName,
       action: 'UPDATE',
       resource: 'Reservation',
-      resourceId: existing.reservationCode || id,
-      summary: `Updated reservation for ${existing.guestName} (${existing.status})`,
+      resourceId: updatedRes.reservationCode || id,
+      summary: `Updated reservation for ${updatedRes.guestName} (${updatedRes.status})`,
     });
-    return existing.toObject();
+    return updatedRes;
   }
 
   @Delete('reservations/:id')
@@ -3073,26 +4273,36 @@ export class OperationsController {
   async deleteReservation(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const existing = await this.resModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
-      .lean()
-      .exec();
-    if (!existing) throw new NotFoundException('Reservation not found.');
-
-    await this.resModel.deleteOne({ _id: existing._id, tenantId: tenantObj }).exec();
-    if (existing.tableNumber) {
-      await this.tableModel
-        .updateOne(
-          {
-            tenantId: tenantObj,
-            branchId: existing.branchId,
-            tableNumber: existing.tableNumber,
-            status: 'Reserved',
-          },
-          { $set: { status: 'Available' } }
+    const existing = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const doc = await this.resModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
         )
+        .lean()
         .exec();
-    }
+      if (!doc) throw new NotFoundException('Reservation not found.');
+
+      await this.resModel.deleteOne({ _id: doc._id, tenantId: tenantObj }, opts).exec();
+      if (doc.tableNumber) {
+        await this.tableModel
+          .updateOne(
+            {
+              tenantId: tenantObj,
+              branchId: doc.branchId,
+              tableNumber: doc.tableNumber,
+              status: 'Reserved',
+            },
+            { $set: { status: 'Available' } },
+            opts
+          )
+          .exec();
+      }
+      return doc;
+    });
+
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
       actorName: auth.name,
@@ -3383,6 +4593,11 @@ export class OperationsController {
 }
 
 @Module({
-  controllers: [OperationsController, RetailController, ProductionController],
+  controllers: [
+    OperationsController,
+    PublicQrPayController,
+    RetailController,
+    ProductionController,
+  ],
 })
 export class OperationsModule {}

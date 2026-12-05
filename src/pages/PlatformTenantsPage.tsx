@@ -486,6 +486,12 @@ export function PlatformTenantsPage() {
   const [irdCbms, setIrdCbms] = useState(true);
   const [currencyCode, setCurrencyCode] = useState('NPR');
   const [currencySymbol, setCurrencySymbol] = useState('Rs.');
+  const [bankName, setBankName] = useState('');
+  const [bankAccountNumber, setBankAccountNumber] = useState('');
+  const [bankAccountTitle, setBankAccountTitle] = useState('');
+  const [qrMerchantCode, setQrMerchantCode] = useState('');
+  const [mobileBankingProvider, setMobileBankingProvider] = useState('');
+  const [mobileBankingNumber, setMobileBankingNumber] = useState('');
   const [irdSaving, setIrdSaving] = useState(false);
 
   useEffect(() => {
@@ -717,6 +723,12 @@ export function PlatformTenantsPage() {
       const code = activeTenant.currency || 'NPR';
       setCurrencyCode(code);
       setCurrencySymbol(resolveCurrencySymbol(code, activeTenant.currencySymbol));
+      setBankName(activeTenant.bankName || '');
+      setBankAccountNumber(activeTenant.bankAccountNumber || '');
+      setBankAccountTitle(activeTenant.bankAccountTitle || activeTenant.legalName || activeTenant.name || '');
+      setQrMerchantCode(activeTenant.qrMerchantCode || '');
+      setMobileBankingProvider(activeTenant.mobileBankingProvider || '');
+      setMobileBankingNumber(activeTenant.mobileBankingNumber || '');
       setBrandTagline(theme.brandTagline || 'Hospitality Operations Suite');
     }
   }, [activeTenant?._id]);
@@ -1019,11 +1031,17 @@ export function PlatformTenantsPage() {
         irdCbmsEnabled: irdCbms,
         currency: currencyCode,
         currencySymbol,
+        bankName,
+        bankAccountNumber,
+        bankAccountTitle,
+        qrMerchantCode,
+        mobileBankingProvider,
+        mobileBankingNumber,
       });
       await dispatch(fetchWorkspaceContext() as never);
       setBanner({
         type: 'success',
-        text: `Saved Currency (${currencyCode} / ${currencySymbol}) & IRD Tax settings.`,
+        text: `Saved Currency (${currencyCode} / ${currencySymbol}), IRD Tax & Settlement Account settings.`,
       });
     } catch (err) {
       setBanner({ type: 'error', text: getApiError(err, 'Failed to save IRD configuration.') });
@@ -3153,6 +3171,117 @@ export function PlatformTenantsPage() {
             />
             <span>Enable real-time IRD CBMS invoice verification &amp; reprint tracking</span>
           </label>
+
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
+            <div>
+              <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                Payment &amp; Settlement Accounts (QR, Bank Transfer &amp; Mobile Banking)
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                These verified settlement accounts are automatically embedded and locked into dynamic
+                payment QRs so scanned bills cannot be tampered with.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label
+                  htmlFor="bankName"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  Bank Name
+                </label>
+                <input
+                  id="bankName"
+                  type="text"
+                  placeholder="e.g. Nabil Bank Ltd."
+                  value={bankName}
+                  onChange={e => setBankName(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="bankAccountNumber"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  Bank Account Number
+                </label>
+                <input
+                  id="bankAccountNumber"
+                  type="text"
+                  placeholder="e.g. 0110017504921"
+                  value={bankAccountNumber}
+                  onChange={e => setBankAccountNumber(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="bankAccountTitle"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  Account Holder / Title
+                </label>
+                <input
+                  id="bankAccountTitle"
+                  type="text"
+                  placeholder="Registered business account title"
+                  value={bankAccountTitle}
+                  onChange={e => setBankAccountTitle(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="qrMerchantCode"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  QR / Fonepay Merchant Code
+                </label>
+                <input
+                  id="qrMerchantCode"
+                  type="text"
+                  placeholder="e.g. FONEPAY-884120"
+                  value={qrMerchantCode}
+                  onChange={e => setQrMerchantCode(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="mobileBankingProvider"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  Mobile Banking / Wallet Provider
+                </label>
+                <input
+                  id="mobileBankingProvider"
+                  type="text"
+                  placeholder="e.g. eSewa / Khalti / Fonepay"
+                  value={mobileBankingProvider}
+                  onChange={e => setMobileBankingProvider(e.target.value)}
+                  className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="mobileBankingNumber"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  Mobile Banking Account / Wallet ID
+                </label>
+                <input
+                  id="mobileBankingNumber"
+                  type="text"
+                  placeholder="e.g. 9801122334"
+                  value={mobileBankingNumber}
+                  onChange={e => setMobileBankingNumber(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
+              </div>
+            </div>
+          </div>
+
           <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
             <button
               type="submit"

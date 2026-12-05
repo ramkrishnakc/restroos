@@ -1778,17 +1778,35 @@ export class SeedService implements OnModuleInit {
         t.irdInvoicePrefix = 'IRD-INV';
         dirty = true;
       }
+      if (!t.bankAccountNumber) {
+        t.bankName = t.slug === 'saffron-hearth' ? 'Nabil Bank Ltd.' : 'JPMorgan Chase Bank';
+        t.bankAccountNumber = t.slug === 'saffron-hearth' ? '01210175004892' : '482019482710';
+        t.bankAccountTitle = t.legalName || `${t.name} Pvt. Ltd.`;
+        t.qrMerchantCode = t.slug === 'saffron-hearth' ? 'SAFFRON.HEARTH@fonepay' : 'NOIR.BEAN@merchant';
+        t.mobileBankingProvider = t.slug === 'saffron-hearth' ? 'Fonepay / eSewa / Mobile Banking' : 'Zelle / Mobile Banking';
+        t.mobileBankingNumber = t.slug === 'saffron-hearth' ? '9801122334' : '+1 (212) 555-0188';
+        dirty = true;
+      }
       if (dirty) await t.save();
     }
 
-    // Backfill orderStatus & paymentStatus on existing PosOrders
+    // Backfill orderStatus, paymentStatus & paidAmount on existing PosOrders
     const allOrders = await this.orderModel.find().exec();
     for (const ord of allOrders) {
-      if (!ord.orderStatus || !ord.paymentStatus) {
-        if (!ord.orderStatus) ord.orderStatus = 'Completed';
-        if (!ord.paymentStatus) ord.paymentStatus = 'Paid';
-        await ord.save();
+      let ordDirty = false;
+      if (!ord.orderStatus) {
+        ord.orderStatus = 'Completed';
+        ordDirty = true;
       }
+      if (!ord.paymentStatus) {
+        ord.paymentStatus = 'Paid';
+        ordDirty = true;
+      }
+      if ((ord.paymentStatus === 'Paid' || ord.status === 'Completed') && (!ord.paidAmount || ord.paidAmount === 0)) {
+        ord.paidAmount = ord.totalAmount;
+        ordDirty = true;
+      }
+      if (ordDirty) await ord.save();
     }
 
     // Backfill IRD invoice metadata on existing PosOrders

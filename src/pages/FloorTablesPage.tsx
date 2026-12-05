@@ -4,6 +4,7 @@ import {
   Edit3,
   Grid,
   LayoutGrid,
+  Link2,
   Move,
   Plus,
   RotateCw,
@@ -12,6 +13,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Trash2,
+  Unlink,
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
@@ -209,6 +211,11 @@ export function FloorTablesPage() {
   const [editForm, setEditForm] = useState<Partial<TableRow>>({});
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // Join Tables mode
+  const [joinMode, setJoinMode] = useState(false);
+  const [joinSelection, setJoinSelection] = useState<string[]>([]);
+  const [joiningTables, setJoiningTables] = useState(false);
+
   const showNotice = (type: 'ok' | 'err', text: string) => {
     setNotice({ type, text });
     window.setTimeout(() => setNotice(null), 4000);
@@ -389,6 +396,60 @@ export function FloorTablesPage() {
     }
   };
 
+  const toggleJoinPick = (table: TableRow) => {
+    if (table.isCombinable === false) {
+      showNotice('err', `Table ${table.tableNumber} is marked non-combinable.`);
+      return;
+    }
+    setJoinSelection((prev) =>
+      prev.includes(table._id) ? prev.filter((id) => id !== table._id) : [...prev, table._id],
+    );
+  };
+
+  const handleJoinSelected = async () => {
+    if (joinSelection.length < 2) {
+      showNotice('err', 'Select at least 2 tables to join.');
+      return;
+    }
+    setJoiningTables(true);
+    try {
+      const res = await apiClient.post('/operations/tables/join', {
+        tableIds: joinSelection,
+        branchId: effectiveBranchId,
+      });
+      setJoinSelection([]);
+      setJoinMode(false);
+      showNotice('ok', `Joined tables: ${(res.data?.joinedTableNumbers ?? []).join(' + ')}.`);
+      refreshAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Failed to join tables.';
+      showNotice('err', msg);
+    } finally {
+      setJoiningTables(false);
+    }
+  };
+
+  const handleUnjoinGroup = async (table: TableRow) => {
+    setJoiningTables(true);
+    try {
+      await apiClient.post('/operations/tables/unjoin', {
+        tableId: table._id,
+        branchId: effectiveBranchId,
+      });
+      if (inspectTable?._id === table._id) {
+        setInspectTable((prev) => (prev ? { ...prev, combinedWith: '' } : null));
+        setEditForm((prev) => ({ ...prev, combinedWith: '' }));
+      }
+      showNotice('ok', `Separated joined table group for ${table.tableNumber}.`);
+      refreshAll();
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message || 'Failed to separate tables.';
+      showNotice('err', msg);
+    } finally {
+      setJoiningTables(false);
+    }
+  };
+
   const handleCreateTable = async (e: FormEvent) => {
     e.preventDefault();
     if (!effectiveBranchId) return;
@@ -463,6 +524,10 @@ export function FloorTablesPage() {
   const handlePointerUpTable = (table: TableRow) => {
     const drag = dragStateRef.current;
     dragStateRef.current = null;
+    if (joinMode) {
+      toggleJoinPick(table);
+      return;
+    }
     if (!editLayout && !drag?.moved) {
       openInspector(table);
     }
@@ -575,12 +640,31 @@ export function FloorTablesPage() {
         subtitle="Visual 2D dining layout, live table occupancy, seat capacity overview, and floor rules."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {(activeTab === 'Floor Plan' || activeTab === 'Tables List') && canWrite && settings.allowTableMerge && (
+              <button
+                type="button"
+                onClick={() => {
+                  setJoinMode((v) => !v);
+                  setJoinSelection([]);
+                  setEditLayout(false);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                  joinMode
+                    ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5" />
+                <span>{joinMode ? 'Cancel Join Mode' : 'Join Tables'}</span>
+              </button>
+            )}
             {activeTab === 'Floor Plan' && canWrite && (
               <>
                 <button
                   type="button"
                   onClick={() => {
                     setEditLayout((v) => !v);
+                    setJoinMode(false);
                     setSelectedLayoutId(null);
                   }}
                   className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
@@ -628,6 +712,28 @@ export function FloorTablesPage() {
           }`}
         >
           {notice.text}
+        </div>
+      )}
+
+      {joinMode && (
+        <div className="px-4 py-2.5 text-xs bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-300 dark:border-emerald-800 rounded-xl flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Link2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              Select 2 or more combinable tables to merge seating and bills (
+              <strong>{joinSelection.length}</strong> selected).
+            </span>
+          </div>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={joiningTables || joinSelection.length < 2}
+              onClick={handleJoinSelected}
+              className="btn-accent px-3.5 py-1.5 text-xs font-medium rounded-lg disabled:opacity-50"
+            >
+              {joiningTables ? 'Joining...' : `Join Selected (${joinSelection.length})`}
+            </button>
+          </div>
         </div>
       )}
 
@@ -903,6 +1009,7 @@ export function FloorTablesPage() {
                   const height = table.height ?? (table.shape === 'rect' ? 96 : 108);
                   const shapeClass = table.shape === 'round' ? 'rounded-full' : 'rounded-xl';
                   const isSelected = editLayout && selectedLayoutId === table._id;
+                  const isJoinPicked = joinMode && joinSelection.includes(table._id);
 
                   return (
                     <div
@@ -915,7 +1022,8 @@ export function FloorTablesPage() {
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
-                          openInspector(table);
+                          if (joinMode) toggleJoinPick(table);
+                          else openInspector(table);
                         }
                       }}
                       style={{
@@ -931,7 +1039,9 @@ export function FloorTablesPage() {
                         editLayout
                           ? 'cursor-grab active:cursor-grabbing hover:shadow-md'
                           : 'cursor-pointer hover:shadow-md'
-                      } ${isSelected ? 'ring-2 ring-slate-900 dark:ring-slate-100' : ''}`}
+                      } ${isSelected ? 'ring-2 ring-slate-900 dark:ring-slate-100' : ''} ${
+                        isJoinPicked ? 'ring-2 ring-emerald-600 shadow-md' : ''
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-1">
                         <div className="inline-flex items-center gap-1.5 min-w-0">
@@ -1083,21 +1193,46 @@ export function FloorTablesPage() {
               align: 'right',
               render: (r) => (
                 <div className="inline-flex items-center gap-2 whitespace-nowrap">
-                  <button
-                    type="button"
-                    onClick={() => openInspector(r)}
-                    className="text-xs font-medium text-accent hover:underline"
-                  >
-                    Inspect
-                  </button>
-                  {canWrite && r.status !== 'Occupied' && (
+                  {joinMode ? (
                     <button
                       type="button"
-                      onClick={() => handleDeleteTable(r)}
-                      className="text-xs text-slate-500 hover:text-red-600"
+                      onClick={() => toggleJoinPick(r)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md border ${
+                        joinSelection.includes(r._id)
+                          ? 'border-emerald-600 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                          : 'border-slate-200 dark:border-slate-700'
+                      }`}
                     >
-                      Delete
+                      {joinSelection.includes(r._id) ? 'Selected' : 'Select'}
                     </button>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openInspector(r)}
+                        className="text-xs font-medium text-accent hover:underline"
+                      >
+                        Inspect
+                      </button>
+                      {canWrite && r.combinedWith && (
+                        <button
+                          type="button"
+                          onClick={() => handleUnjoinGroup(r)}
+                          className="text-xs text-amber-600 hover:underline"
+                        >
+                          Unjoin
+                        </button>
+                      )}
+                      {canWrite && r.status !== 'Occupied' && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTable(r)}
+                          className="text-xs text-slate-500 hover:text-red-600"
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               ),
@@ -1501,6 +1636,25 @@ export function FloorTablesPage() {
                   </button>
                 ))}
               </div>
+              {inspectTable.combinedWith && (
+                <div className="pt-2 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-emerald-700 dark:text-emerald-300 font-medium">
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>Joined with: {inspectTable.combinedWith}</span>
+                  </span>
+                  {canWrite && (
+                    <button
+                      type="button"
+                      disabled={joiningTables}
+                      onClick={() => handleUnjoinGroup(inspectTable)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 rounded-md hover:bg-amber-50 dark:hover:bg-amber-950/30"
+                    >
+                      <Unlink className="w-3 h-3" />
+                      <span>Separate Tables</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             <form onSubmit={handleSaveInspector} className="space-y-4">

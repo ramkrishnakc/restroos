@@ -13,9 +13,10 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
+import { type ClientSession, Connection, Model, Types } from 'mongoose';
 import { AuthGuard, type AuthenticatedContext, CurrentUser, RequirePermissions } from '../../common/auth.guard.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   asCleanString,
   asPositiveNumber,
@@ -63,6 +64,7 @@ const DEFAULT_WORKFLOW_STAGES = [
 @UseGuards(AuthGuard)
 export class ProcurementController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(Supplier.name)) private readonly supplierModel: Model<Supplier>,
     @Inject(getModelToken(SupplierCatalogItem.name)) private readonly catalogModel: Model<SupplierCatalogItem>,
     @Inject(getModelToken(PurchaseRequisition.name)) private readonly reqModel: Model<PurchaseRequisition>,
@@ -140,8 +142,9 @@ export class ProcurementController {
     unitCost: number;
     reason: string;
     performedBy: string;
+    session?: ClientSession | null;
   }) {
-    await this.ledgerModel.create({
+    await new this.ledgerModel({
       tenantId: params.tenantId,
       warehouseId: params.warehouseId,
       warehouseName: params.warehouseName || 'Main Walk-In Cooler',
@@ -157,7 +160,7 @@ export class ProcurementController {
       totalValue: Number((Math.abs(params.qtyChange) * params.unitCost).toFixed(2)),
       reason: params.reason,
       performedBy: params.performedBy,
-    });
+    }).save(sessionOpts(params.session ?? undefined));
   }
 
   // =========================================================================
@@ -542,7 +545,7 @@ export class ProcurementController {
     const rawLines = Array.isArray(body?.lines) ? body.lines : [];
     if (rawLines.length === 0) throw new BadRequestException('Add at least one requisition line item.');
 
-    const lines = [];
+    const lines: PurchaseOrder['lines'] = [];
     for (const raw of rawLines) {
       const r = raw as Record<string, unknown>;
       const invId = asCleanString(r.inventoryItemId, 64);
@@ -649,70 +652,78 @@ export class ProcurementController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid requisition id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const reqDoc = await this.reqModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
-      .exec();
-    if (!reqDoc) throw new NotFoundException('Purchase requisition not found');
-    if (reqDoc.status === 'Converted') throw new BadRequestException('Requisition already converted to a Purchase Order.');
-    if (reqDoc.status === 'Rejected') throw new BadRequestException('Rejected requisition cannot be converted.');
-
-    let supplier: Supplier | null = null;
-    const supplierId = asCleanString(body?.supplierId, 64);
-    if (supplierId && Types.ObjectId.isValid(supplierId)) {
-      supplier = await this.supplierModel.findOne({ _id: new Types.ObjectId(supplierId), tenantId }).exec();
-    }
-    const supplierName = supplier?.name || asCleanString(body?.supplierName, 100);
-    if (!supplierName) throw new BadRequestException('Select a vendor to issue the Purchase Order.');
-
     const settings = await this.ensureSettings(tenantId);
-    const lines = reqDoc.lines.map((l) => ({
-      inventoryItemId: l.inventoryItemId,
-      itemName: l.itemName,
-      sku: l.sku || '',
-      unit: l.unit || 'kg',
-      qty: l.qty,
-      receivedQty: 0,
-      unitCost: l.estimatedUnitCost,
-    }));
+    const supplierId = asCleanString(body?.supplierId, 64);
 
-    const subtotal = Number(lines.reduce((s, l) => s + l.qty * l.unitCost, 0).toFixed(2));
-    const taxRate = body?.taxRatePct !== undefined ? asPositiveNumber(body.taxRatePct, settings.defaultTaxRatePct) : settings.defaultTaxRatePct;
-    const taxAmount = Number(((subtotal * taxRate) / 100).toFixed(2));
-    const totalAmount = Number((subtotal + taxAmount).toFixed(2));
-    const poNumber = `PO-2026-${Math.floor(100 + Math.random() * 899)}`;
+    const { requisition: reqDoc, purchaseOrder: po } = await runInTransaction(
+      this.mongoConnection,
+      async (session) => {
+        const sOpts = sessionOpts(session);
+        const reqDoc = await this.reqModel
+          .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) }, null, sOpts)
+          .exec();
+        if (!reqDoc) throw new NotFoundException('Purchase requisition not found');
+        if (reqDoc.status === 'Converted') throw new BadRequestException('Requisition already converted to a Purchase Order.');
+        if (reqDoc.status === 'Rejected') throw new BadRequestException('Rejected requisition cannot be converted.');
 
-    const po = await this.poModel.create({
-      tenantId,
-      branchId: reqDoc.branchId,
-      poNumber,
-      supplierId: supplier ? String(supplier._id) : '',
-      supplierName,
-      requisitionId: String(reqDoc._id),
-      requisitionNumber: reqDoc.prNumber,
-      warehouseName: settings.defaultWarehouseName || 'Main Walk-In Cooler',
-      paymentTerms: supplier?.paymentTerms || settings.defaultPaymentTerms || 'Net 15',
-      lines,
-      subtotal,
-      taxAmount,
-      shippingFee: 0,
-      totalAmount,
-      expectedDate: asCleanString(body?.expectedDate, 20) || reqDoc.neededByDate,
-      notes: `Converted from requisition ${reqDoc.prNumber}${reqDoc.purpose ? ` — ${reqDoc.purpose}` : ''}`,
-      approvedBy: auth.name,
-      approvedAt: new Date(),
-      status: 'Ordered',
-    });
+        const supplier =
+          supplierId && Types.ObjectId.isValid(supplierId)
+            ? await this.supplierModel.findOne({ _id: new Types.ObjectId(supplierId), tenantId }, null, sOpts).exec()
+            : null;
+        const supplierName = supplier?.name || asCleanString(body?.supplierName, 100);
+        if (!supplierName) throw new BadRequestException('Select a vendor to issue the Purchase Order.');
 
-    reqDoc.status = 'Converted';
-    reqDoc.convertedPoId = String(po._id);
-    reqDoc.convertedPoNumber = po.poNumber;
-    if (!reqDoc.reviewedBy) {
-      reqDoc.reviewedBy = auth.name;
-      reqDoc.reviewedAt = new Date();
-    }
-    await reqDoc.save();
+        const lines = reqDoc.lines.map((l) => ({
+          inventoryItemId: l.inventoryItemId,
+          itemName: l.itemName,
+          sku: l.sku || '',
+          unit: l.unit || 'kg',
+          qty: l.qty,
+          receivedQty: 0,
+          unitCost: l.estimatedUnitCost,
+        }));
 
-    await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: totalAmount } }).exec();
+        const subtotal = Number(lines.reduce((s, l) => s + l.qty * l.unitCost, 0).toFixed(2));
+        const taxRate = body?.taxRatePct !== undefined ? asPositiveNumber(body.taxRatePct, settings.defaultTaxRatePct) : settings.defaultTaxRatePct;
+        const taxAmount = Number(((subtotal * taxRate) / 100).toFixed(2));
+        const totalAmount = Number((subtotal + taxAmount).toFixed(2));
+        const poNumber = `PO-2026-${Math.floor(100 + Math.random() * 899)}`;
+
+        const po = await new this.poModel({
+          tenantId,
+          branchId: reqDoc.branchId,
+          poNumber,
+          supplierId: supplier ? String(supplier._id) : '',
+          supplierName,
+          requisitionId: String(reqDoc._id),
+          requisitionNumber: reqDoc.prNumber,
+          warehouseName: settings.defaultWarehouseName || 'Main Walk-In Cooler',
+          paymentTerms: supplier?.paymentTerms || settings.defaultPaymentTerms || 'Net 15',
+          lines,
+          subtotal,
+          taxAmount,
+          shippingFee: 0,
+          totalAmount,
+          expectedDate: asCleanString(body?.expectedDate, 20) || reqDoc.neededByDate,
+          notes: `Converted from requisition ${reqDoc.prNumber}${reqDoc.purpose ? ` — ${reqDoc.purpose}` : ''}`,
+          approvedBy: auth.name,
+          approvedAt: new Date(),
+          status: 'Ordered',
+        }).save(sOpts);
+
+        reqDoc.status = 'Converted';
+        reqDoc.convertedPoId = String(po._id);
+        reqDoc.convertedPoNumber = po.poNumber;
+        if (!reqDoc.reviewedBy) {
+          reqDoc.reviewedBy = auth.name;
+          reqDoc.reviewedAt = new Date();
+        }
+        await reqDoc.save(sOpts);
+
+        await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: totalAmount } }, sOpts).exec();
+        return { requisition: reqDoc.toObject(), purchaseOrder: po.toObject() };
+      }
+    );
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -721,7 +732,7 @@ export class ProcurementController {
       action: 'CONVERT',
       resource: 'PurchaseRequisition',
       resourceId: reqDoc.prNumber,
-      summary: `Converted ${reqDoc.prNumber} into ${po.poNumber} for ${supplierName}`,
+      summary: `Converted ${reqDoc.prNumber} into ${po.poNumber} for ${po.supplierName}`,
     });
 
     return { requisition: reqDoc, purchaseOrder: po };
@@ -834,33 +845,38 @@ export class ProcurementController {
       !auth.hasAllBranchAccess && auth.enforcedBranchId
         ? auth.enforcedBranchId
         : asCleanString(body.branchId, 64);
-    const po = await this.poModel.create({
-      tenantId,
-      branchId:
-        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
-          ? new Types.ObjectId(effectiveBranchId)
-          : undefined,
-      poNumber: `PO-2026-${Math.floor(100 + Math.random() * 899)}`,
-      supplierId: supplier ? String(supplier._id) : supplierId,
-      supplierName,
-      warehouseId,
-      warehouseName,
-      paymentTerms: asCleanString(body?.paymentTerms, 40) || supplier?.paymentTerms || settings.defaultPaymentTerms,
-      lines,
-      subtotal,
-      taxAmount,
-      shippingFee,
-      totalAmount,
-      expectedDate: asCleanString(body?.expectedDate, 30) || new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10),
-      notes: asCleanString(body?.notes, 240),
-      approvedBy: status === 'Ordered' ? auth.name : '',
-      approvedAt: status === 'Ordered' ? new Date() : undefined,
-      status,
-    });
 
-    if (status === 'Ordered') {
-      await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: totalAmount } }).exec();
-    }
+    const po = await runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const created = await new this.poModel({
+        tenantId,
+        branchId:
+          effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+            ? new Types.ObjectId(effectiveBranchId)
+            : undefined,
+        poNumber: `PO-2026-${Math.floor(100 + Math.random() * 899)}`,
+        supplierId: supplier ? String(supplier._id) : supplierId,
+        supplierName,
+        warehouseId,
+        warehouseName,
+        paymentTerms: asCleanString(body?.paymentTerms, 40) || supplier?.paymentTerms || settings.defaultPaymentTerms,
+        lines,
+        subtotal,
+        taxAmount,
+        shippingFee,
+        totalAmount,
+        expectedDate: asCleanString(body?.expectedDate, 30) || new Date(Date.now() + 86400000 * 3).toISOString().slice(0, 10),
+        notes: asCleanString(body?.notes, 240),
+        approvedBy: status === 'Ordered' ? auth.name : '',
+        approvedAt: status === 'Ordered' ? new Date() : undefined,
+        status,
+      }).save(sOpts);
+
+      if (status === 'Ordered') {
+        await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: totalAmount } }, sOpts).exec();
+      }
+      return created.toObject();
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -880,26 +896,31 @@ export class ProcurementController {
   async updatePurchaseOrder(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid PO id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const po = await this.poModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
-      .exec();
-    if (!po) throw new NotFoundException('Purchase order not found');
-
-    const prevStatus = po.status;
     const nextStatus = asCleanString(body?.status, 30) as PurchaseOrder['status'];
-    if (nextStatus && ['Draft', 'Pending Approval', 'Ordered', 'Cancelled'].includes(nextStatus)) {
-      if (po.status === 'Received') throw new BadRequestException('Fully received PO cannot change lifecycle status.');
-      po.status = nextStatus;
-      if (nextStatus === 'Ordered' && prevStatus !== 'Ordered') {
-        po.approvedBy = auth.name;
-        po.approvedAt = new Date();
-        await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: po.totalAmount } }).exec();
-      }
-    }
-    if (body.expectedDate !== undefined) po.expectedDate = asCleanString(body.expectedDate, 30);
-    if (body.notes !== undefined) po.notes = asCleanString(body.notes, 240);
 
-    await po.save();
+    const { po, prevStatus } = await runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const doc = await this.poModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) }, null, sOpts)
+        .exec();
+      if (!doc) throw new NotFoundException('Purchase order not found');
+
+      const previousStatus = doc.status;
+      if (nextStatus && ['Draft', 'Pending Approval', 'Ordered', 'Cancelled'].includes(nextStatus)) {
+        if (doc.status === 'Received') throw new BadRequestException('Fully received PO cannot change lifecycle status.');
+        doc.status = nextStatus;
+        if (nextStatus === 'Ordered' && previousStatus !== 'Ordered') {
+          doc.approvedBy = auth.name;
+          doc.approvedAt = new Date();
+          await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: doc.totalAmount } }, sOpts).exec();
+        }
+      }
+      if (body.expectedDate !== undefined) doc.expectedDate = asCleanString(body.expectedDate, 30);
+      if (body.notes !== undefined) doc.notes = asCleanString(body.notes, 240);
+
+      await doc.save(sOpts);
+      return { po: doc.toObject(), prevStatus: previousStatus };
+    });
 
     if (nextStatus && nextStatus !== prevStatus) {
       await this.governanceService.recordAudit({
@@ -965,169 +986,175 @@ export class ProcurementController {
   async createGoodsReceipt(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
     const poId = asCleanString(body?.poId, 64);
-    const po = poId && Types.ObjectId.isValid(poId)
-      ? await this.poModel.findOne({ _id: new Types.ObjectId(poId), tenantId, ...this.branchScope(auth) }).exec()
-      : null;
-    if (poId && Types.ObjectId.isValid(poId) && !po && !auth.hasAllBranchAccess) {
-      throw new ForbiddenException('Purchase order belongs to another branch.');
-    }
-
-    let supplierId = asCleanString(body?.supplierId, 64) || po?.supplierId || '';
-    let supplierName = asCleanString(body?.supplierName, 100) || po?.supplierName || '';
-    if (!supplierName) throw new BadRequestException('Supplier or Purchase Order is required.');
-
-    if (!supplierId) {
-      const matchedSup = await this.supplierModel.findOne({ tenantId, name: supplierName }).lean().exec();
-      if (matchedSup) supplierId = String(matchedSup._id);
-    }
-
     const rawItems = Array.isArray(body?.items) ? body.items : [];
     if (rawItems.length === 0) throw new BadRequestException('Add at least one received line item.');
 
-    const receiptNumber = `GRN-2026-${Math.floor(100 + Math.random() * 899)}`;
-    const receivedDate = asCleanString(body?.receivedDate, 20) || new Date().toISOString().slice(0, 10);
-
-    let warehouseId: Types.ObjectId | undefined = po?.warehouseId;
-    let warehouseName = asCleanString(body?.warehouseName, 80) || po?.warehouseName || 'Main Walk-In Cooler';
-    if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
-      const wh = await this.warehouseModel.findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId }).lean().exec();
-      if (wh) {
-        warehouseId = wh._id as Types.ObjectId;
-        warehouseName = wh.name;
-      }
-    }
-
-    const lines = [];
-    let totalValue = 0;
-    let totalRejected = 0;
-
-    for (const raw of rawItems) {
-      const r = raw as Record<string, unknown>;
-      const invId = asCleanString(r.inventoryItemId, 64);
-      const qty = Math.max(0, asPositiveNumber(r.qty, 0));
-      const rejectedQty = Math.max(0, asPositiveNumber(r.rejectedQty, 0));
-      if (qty === 0 && rejectedQty === 0) continue;
-      totalRejected += rejectedQty;
-
-      const inv = Types.ObjectId.isValid(invId)
-        ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId }).exec()
+    const receipt = await runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const po = poId && Types.ObjectId.isValid(poId)
+        ? await this.poModel.findOne({ _id: new Types.ObjectId(poId), tenantId, ...this.branchScope(auth) }, null, sOpts).exec()
         : null;
+      if (poId && Types.ObjectId.isValid(poId) && !po && !auth.hasAllBranchAccess) {
+        throw new ForbiddenException('Purchase order belongs to another branch.');
+      }
 
-      const itemName = inv ? inv.name : asCleanString(r.itemName, 120) || 'Supply Goods';
-      const sku = inv ? inv.sku : asCleanString(r.sku, 40);
-      const unit = inv ? inv.unit : asCleanString(r.unit, 20) || 'kg';
-      const unitCost = r.unitCost !== undefined ? asPositiveNumber(r.unitCost, inv?.unitCost ?? 10) : (inv?.unitCost ?? 10);
+      let supplierId = asCleanString(body?.supplierId, 64) || po?.supplierId || '';
+      const supplierName = asCleanString(body?.supplierName, 100) || po?.supplierName || '';
+      if (!supplierName) throw new BadRequestException('Supplier or Purchase Order is required.');
 
-      if (inv && qty > 0) {
-        inv.currentStock = Number((inv.currentStock + qty).toFixed(2));
-        inv.unitCost = unitCost;
-        inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-        await inv.save();
+      if (!supplierId) {
+        const matchedSup = await this.supplierModel.findOne({ tenantId, name: supplierName }, null, sOpts).lean().exec();
+        if (matchedSup) supplierId = String(matchedSup._id);
+      }
 
-        const batchNumber = asCleanString(r.batchNumber, 40) || `LOT-${receiptNumber.slice(-3)}-${sku || 'ITM'}`;
-        const expiryDate = asCleanString(r.expiryDate, 20);
-        if (expiryDate) {
-          await this.batchModel.create({
+      const receiptNumber = `GRN-2026-${Math.floor(100 + Math.random() * 899)}`;
+      const receivedDate = asCleanString(body?.receivedDate, 20) || new Date().toISOString().slice(0, 10);
+
+      let warehouseId: Types.ObjectId | undefined = po?.warehouseId;
+      let warehouseName = asCleanString(body?.warehouseName, 80) || po?.warehouseName || 'Main Walk-In Cooler';
+      if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
+        const wh = await this.warehouseModel.findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId }, null, sOpts).lean().exec();
+        if (wh) {
+          warehouseId = wh._id as Types.ObjectId;
+          warehouseName = wh.name;
+        }
+      }
+
+      const lines = [];
+      let totalValue = 0;
+      let totalRejected = 0;
+
+      for (const raw of rawItems) {
+        const r = raw as Record<string, unknown>;
+        const invId = asCleanString(r.inventoryItemId, 64);
+        const qty = Math.max(0, asPositiveNumber(r.qty, 0));
+        const rejectedQty = Math.max(0, asPositiveNumber(r.rejectedQty, 0));
+        if (qty === 0 && rejectedQty === 0) continue;
+        totalRejected += rejectedQty;
+
+        const inv = Types.ObjectId.isValid(invId)
+          ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId }, null, sOpts).exec()
+          : null;
+
+        const itemName = inv ? inv.name : asCleanString(r.itemName, 120) || 'Supply Goods';
+        const sku = inv ? inv.sku : asCleanString(r.sku, 40);
+        const unit = inv ? inv.unit : asCleanString(r.unit, 20) || 'kg';
+        const unitCost = r.unitCost !== undefined ? asPositiveNumber(r.unitCost, inv?.unitCost ?? 10) : (inv?.unitCost ?? 10);
+
+        if (inv && qty > 0) {
+          inv.currentStock = Number((inv.currentStock + qty).toFixed(2));
+          inv.unitCost = unitCost;
+          inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
+          await inv.save(sOpts);
+
+          const batchNumber = asCleanString(r.batchNumber, 40) || `LOT-${receiptNumber.slice(-3)}-${sku || 'ITM'}`;
+          const expiryDate = asCleanString(r.expiryDate, 20);
+          if (expiryDate) {
+            await new this.batchModel({
+              tenantId,
+              warehouseId: warehouseId ?? inv.warehouseId,
+              warehouseName: warehouseName || inv.warehouseName,
+              inventoryItemId: String(inv._id),
+              itemName: inv.name,
+              sku: inv.sku,
+              batchNumber,
+              quantity: qty,
+              remainingQty: qty,
+              unit: inv.unit,
+              unitCost,
+              manufacturedDate: receivedDate,
+              expiryDate,
+              supplierName,
+              status: computeBatchStatus(expiryDate, qty),
+            }).save(sOpts);
+          }
+
+          await this.appendLedger({
             tenantId,
             warehouseId: warehouseId ?? inv.warehouseId,
             warehouseName: warehouseName || inv.warehouseName,
             inventoryItemId: String(inv._id),
             itemName: inv.name,
             sku: inv.sku,
-            batchNumber,
-            quantity: qty,
-            remainingQty: qty,
+            movementType: 'Receipt',
+            referenceNo: receiptNumber,
+            qtyChange: qty,
+            balanceAfter: inv.currentStock,
             unit: inv.unit,
             unitCost,
-            manufacturedDate: receivedDate,
-            expiryDate,
-            supplierName,
-            status: computeBatchStatus(expiryDate, qty),
+            reason: `GRN ${receiptNumber}${po ? ` against ${po.poNumber}` : ''} from ${supplierName}`,
+            performedBy: auth.name,
+            session,
           });
         }
 
-        await this.appendLedger({
-          tenantId,
-          warehouseId: warehouseId ?? inv.warehouseId,
-          warehouseName: warehouseName || inv.warehouseName,
-          inventoryItemId: String(inv._id),
-          itemName: inv.name,
-          sku: inv.sku,
-          movementType: 'Receipt',
-          referenceNo: receiptNumber,
-          qtyChange: qty,
-          balanceAfter: inv.currentStock,
-          unit: inv.unit,
+        if (po) {
+          const poLine = po.lines.find(
+            (pl) => (invId && pl.inventoryItemId === invId) || pl.itemName.toLowerCase() === itemName.toLowerCase(),
+          );
+          if (poLine) {
+            poLine.receivedQty = Number(((poLine.receivedQty ?? 0) + qty).toFixed(2));
+          }
+        }
+
+        totalValue += qty * unitCost;
+        lines.push({
+          inventoryItemId: inv ? String(inv._id) : invId,
+          itemName,
+          sku,
+          qty,
+          rejectedQty,
+          unit,
           unitCost,
-          reason: `GRN ${receiptNumber}${po ? ` against ${po.poNumber}` : ''} from ${supplierName}`,
-          performedBy: auth.name,
+          batchNumber: asCleanString(r.batchNumber, 40),
+          expiryDate: asCleanString(r.expiryDate, 20),
+          qcNote: asCleanString(r.qcNote, 120),
         });
       }
 
+      if (lines.length === 0) throw new BadRequestException('Enter a positive accepted or rejected quantity.');
+
+      const qcStatusRaw = asCleanString(body?.qcStatus, 30);
+      const qcStatus: StockReceipt['qcStatus'] =
+        qcStatusRaw === 'Failed' || qcStatusRaw === 'Partial Hold' || qcStatusRaw === 'Passed'
+          ? qcStatusRaw
+          : totalRejected > 0
+            ? 'Partial Hold'
+            : 'Passed';
+
+      const roundedTotal = Number(totalValue.toFixed(2));
+      const createdReceipt = await new this.receiptModel({
+        tenantId,
+        warehouseId,
+        warehouseName,
+        receiptNumber,
+        poId: po ? String(po._id) : '',
+        poNumber: po?.poNumber || asCleanString(body?.poNumber, 40),
+        supplierId,
+        supplierName,
+        receivedDate,
+        items: lines,
+        totalValue: roundedTotal,
+        receivedBy: auth.name,
+        qcStatus,
+        notes: asCleanString(body?.notes, 240),
+        status: 'Received',
+      }).save(sOpts);
+
       if (po) {
-        const poLine = po.lines.find(
-          (pl) => (invId && pl.inventoryItemId === invId) || pl.itemName.toLowerCase() === itemName.toLowerCase(),
-        );
-        if (poLine) {
-          poLine.receivedQty = Number(((poLine.receivedQty ?? 0) + qty).toFixed(2));
-        }
+        const allReceived = po.lines.every((l) => (l.receivedQty ?? 0) >= l.qty);
+        const anyReceived = po.lines.some((l) => (l.receivedQty ?? 0) > 0);
+        if (allReceived) po.status = 'Received';
+        else if (anyReceived) po.status = 'Partially Received';
+        await po.save(sOpts);
       }
 
-      totalValue += qty * unitCost;
-      lines.push({
-        inventoryItemId: inv ? String(inv._id) : invId,
-        itemName,
-        sku,
-        qty,
-        rejectedQty,
-        unit,
-        unitCost,
-        batchNumber: asCleanString(r.batchNumber, 40),
-        expiryDate: asCleanString(r.expiryDate, 20),
-        qcNote: asCleanString(r.qcNote, 120),
-      });
-    }
+      if (roundedTotal > 0) {
+        await this.accountModel.findOneAndUpdate({ tenantId, code: '5000' }, { $inc: { balance: roundedTotal } }, sOpts).exec();
+      }
 
-    if (lines.length === 0) throw new BadRequestException('Enter a positive accepted or rejected quantity.');
-
-    const qcStatusRaw = asCleanString(body?.qcStatus, 30);
-    const qcStatus: StockReceipt['qcStatus'] =
-      qcStatusRaw === 'Failed' || qcStatusRaw === 'Partial Hold' || qcStatusRaw === 'Passed'
-        ? qcStatusRaw
-        : totalRejected > 0
-          ? 'Partial Hold'
-          : 'Passed';
-
-    const roundedTotal = Number(totalValue.toFixed(2));
-    const receipt = await this.receiptModel.create({
-      tenantId,
-      warehouseId,
-      warehouseName,
-      receiptNumber,
-      poId: po ? String(po._id) : '',
-      poNumber: po?.poNumber || asCleanString(body?.poNumber, 40),
-      supplierId,
-      supplierName,
-      receivedDate,
-      items: lines,
-      totalValue: roundedTotal,
-      receivedBy: auth.name,
-      qcStatus,
-      notes: asCleanString(body?.notes, 240),
-      status: 'Received',
+      return createdReceipt.toObject();
     });
-
-    if (po) {
-      const allReceived = po.lines.every((l) => (l.receivedQty ?? 0) >= l.qty);
-      const anyReceived = po.lines.some((l) => (l.receivedQty ?? 0) > 0);
-      if (allReceived) po.status = 'Received';
-      else if (anyReceived) po.status = 'Partially Received';
-      await po.save();
-    }
-
-    if (roundedTotal > 0) {
-      await this.accountModel.findOneAndUpdate({ tenantId, code: '5000' }, { $inc: { balance: roundedTotal } }).exec();
-    }
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1136,7 +1163,7 @@ export class ProcurementController {
       action: 'RECEIVE',
       resource: 'StockReceipt',
       resourceId: receipt.receiptNumber,
-      summary: `Logged ${receipt.receiptNumber} (${qcStatus}) from ${supplierName}${po ? ` for ${po.poNumber}` : ''}`,
+      summary: `Logged ${receipt.receiptNumber} (${receipt.qcStatus}) from ${receipt.supplierName}${receipt.poNumber ? ` for ${receipt.poNumber}` : ''}`,
     });
 
     return receipt;
@@ -1176,110 +1203,115 @@ export class ProcurementController {
   @RequirePermissions('procurement:write')
   async createReturn(@CurrentUser() auth: AuthenticatedContext, @Body() body: Record<string, unknown>) {
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    let supplier: Supplier | null = null;
     const supplierId = asCleanString(body?.supplierId, 64);
-    if (supplierId && Types.ObjectId.isValid(supplierId)) {
-      supplier = await this.supplierModel.findOne({ _id: new Types.ObjectId(supplierId), tenantId }).exec();
-    }
-    const supplierName = supplier?.name || asCleanString(body?.supplierName, 100);
-    if (!supplierName) throw new BadRequestException('Supplier is required.');
-
     const rawLines = Array.isArray(body?.lines) ? body.lines : [];
     if (rawLines.length === 0) throw new BadRequestException('Add at least one item to return.');
 
     const returnNumber = `RTV-2026-${Math.floor(100 + Math.random() * 899)}`;
     const deductFromStock = body?.deductedFromStock !== false;
-    const lines = [];
-    let totalAmount = 0;
-
-    let warehouseId: Types.ObjectId | undefined;
-    let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
-    if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
-      const wh = await this.warehouseModel.findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId }).lean().exec();
-      if (wh) {
-        warehouseId = wh._id as Types.ObjectId;
-        warehouseName = wh.name;
-      }
-    }
-
-    for (const raw of rawLines) {
-      const r = raw as Record<string, unknown>;
-      const invId = asCleanString(r.inventoryItemId, 64);
-      const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
-      const inv = Types.ObjectId.isValid(invId)
-        ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId }).exec()
-        : null;
-      const unitCost = r.unitCost !== undefined ? asPositiveNumber(r.unitCost, inv?.unitCost ?? 10) : (inv?.unitCost ?? 10);
-
-      if (inv && deductFromStock) {
-        inv.currentStock = Math.max(0, Number((inv.currentStock - qty).toFixed(2)));
-        inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-        await inv.save();
-
-        await this.appendLedger({
-          tenantId,
-          warehouseId: warehouseId ?? inv.warehouseId,
-          warehouseName: warehouseName || inv.warehouseName,
-          inventoryItemId: String(inv._id),
-          itemName: inv.name,
-          sku: inv.sku,
-          movementType: 'Adjustment',
-          referenceNo: returnNumber,
-          qtyChange: -qty,
-          balanceAfter: inv.currentStock,
-          unit: inv.unit,
-          unitCost,
-          reason: `Return to vendor (${supplierName}): ${asCleanString(body?.reason, 80) || 'Damaged / Defective'}`,
-          performedBy: auth.name,
-        });
-      }
-
-      totalAmount += qty * unitCost;
-      lines.push({
-        inventoryItemId: inv ? String(inv._id) : invId,
-        itemName: inv ? inv.name : asCleanString(r.itemName, 120) || 'Returned Item',
-        sku: inv ? inv.sku : asCleanString(r.sku, 40),
-        unit: inv ? inv.unit : asCleanString(r.unit, 20) || 'kg',
-        qty,
-        unitCost,
-      });
-    }
-
     const status = (['Draft', 'Issued', 'Shipped', 'Credited'].includes(String(body?.status))
       ? body.status
       : 'Issued') as PurchaseReturn['status'];
-    const roundedTotal = Number(totalAmount.toFixed(2));
-
     const effectiveBranchId =
       !auth.hasAllBranchAccess && auth.enforcedBranchId
         ? auth.enforcedBranchId
         : asCleanString(body.branchId, 64);
-    const doc = await this.returnModel.create({
-      tenantId,
-      branchId:
-        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
-          ? new Types.ObjectId(effectiveBranchId)
-          : undefined,
-      returnNumber,
-      supplierId: supplier ? String(supplier._id) : supplierId,
-      supplierName,
-      poNumber: asCleanString(body?.poNumber, 40),
-      grnNumber: asCleanString(body?.grnNumber, 40),
-      warehouseId,
-      warehouseName,
-      returnDate: asCleanString(body?.returnDate, 20) || new Date().toISOString().slice(0, 10),
-      reason: asCleanString(body?.reason, 120) || 'Damaged / Defective',
-      lines,
-      totalAmount: roundedTotal,
-      creditNoteRef: asCleanString(body?.creditNoteRef, 60),
-      deductedFromStock: deductFromStock,
-      status,
-      notes: asCleanString(body?.notes, 240),
-    });
 
-    if (status === 'Credited') {
-      await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: -roundedTotal } }).exec();
-    }
+    const doc = await runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const supplier =
+        supplierId && Types.ObjectId.isValid(supplierId)
+          ? await this.supplierModel.findOne({ _id: new Types.ObjectId(supplierId), tenantId }, null, sOpts).exec()
+          : null;
+      const supplierName = supplier?.name || asCleanString(body?.supplierName, 100);
+      if (!supplierName) throw new BadRequestException('Supplier is required.');
+
+      const lines = [];
+      let totalAmount = 0;
+
+      let warehouseId: Types.ObjectId | undefined;
+      let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
+      if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
+        const wh = await this.warehouseModel.findOne({ _id: new Types.ObjectId(String(body.warehouseId)), tenantId }, null, sOpts).lean().exec();
+        if (wh) {
+          warehouseId = wh._id as Types.ObjectId;
+          warehouseName = wh.name;
+        }
+      }
+
+      for (const raw of rawLines) {
+        const r = raw as Record<string, unknown>;
+        const invId = asCleanString(r.inventoryItemId, 64);
+        const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
+        const inv = Types.ObjectId.isValid(invId)
+          ? await this.invModel.findOne({ _id: new Types.ObjectId(invId), tenantId }, null, sOpts).exec()
+          : null;
+        const unitCost = r.unitCost !== undefined ? asPositiveNumber(r.unitCost, inv?.unitCost ?? 10) : (inv?.unitCost ?? 10);
+
+        if (inv && deductFromStock) {
+          inv.currentStock = Math.max(0, Number((inv.currentStock - qty).toFixed(2)));
+          inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
+          await inv.save(sOpts);
+
+          await this.appendLedger({
+            tenantId,
+            warehouseId: warehouseId ?? inv.warehouseId,
+            warehouseName: warehouseName || inv.warehouseName,
+            inventoryItemId: String(inv._id),
+            itemName: inv.name,
+            sku: inv.sku,
+            movementType: 'Adjustment',
+            referenceNo: returnNumber,
+            qtyChange: -qty,
+            balanceAfter: inv.currentStock,
+            unit: inv.unit,
+            unitCost,
+            reason: `Return to vendor (${supplierName}): ${asCleanString(body?.reason, 80) || 'Damaged / Defective'}`,
+            performedBy: auth.name,
+            session,
+          });
+        }
+
+        totalAmount += qty * unitCost;
+        lines.push({
+          inventoryItemId: inv ? String(inv._id) : invId,
+          itemName: inv ? inv.name : asCleanString(r.itemName, 120) || 'Returned Item',
+          sku: inv ? inv.sku : asCleanString(r.sku, 40),
+          unit: inv ? inv.unit : asCleanString(r.unit, 20) || 'kg',
+          qty,
+          unitCost,
+        });
+      }
+
+      const roundedTotal = Number(totalAmount.toFixed(2));
+      const createdDoc = await new this.returnModel({
+        tenantId,
+        branchId:
+          effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+            ? new Types.ObjectId(effectiveBranchId)
+            : undefined,
+        returnNumber,
+        supplierId: supplier ? String(supplier._id) : supplierId,
+        supplierName,
+        poNumber: asCleanString(body?.poNumber, 40),
+        grnNumber: asCleanString(body?.grnNumber, 40),
+        warehouseId,
+        warehouseName,
+        returnDate: asCleanString(body?.returnDate, 20) || new Date().toISOString().slice(0, 10),
+        reason: asCleanString(body?.reason, 120) || 'Damaged / Defective',
+        lines,
+        totalAmount: roundedTotal,
+        creditNoteRef: asCleanString(body?.creditNoteRef, 60),
+        deductedFromStock: deductFromStock,
+        status,
+        notes: asCleanString(body?.notes, 240),
+      }).save(sOpts);
+
+      if (status === 'Credited') {
+        await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: -roundedTotal } }, sOpts).exec();
+      }
+      return createdDoc.toObject();
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1288,7 +1320,7 @@ export class ProcurementController {
       action: 'CREATE',
       resource: 'PurchaseReturn',
       resourceId: doc.returnNumber,
-      summary: `Issued purchase return ${doc.returnNumber} to ${supplierName} (${roundedTotal})`,
+      summary: `Issued purchase return ${doc.returnNumber} to ${doc.supplierName} (${doc.totalAmount})`,
     });
 
     return doc;
@@ -1299,25 +1331,29 @@ export class ProcurementController {
   async updateReturn(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid return id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const doc = await this.returnModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
-      .exec();
-    if (!doc) throw new NotFoundException('Purchase return not found');
-
-    const prevStatus = doc.status;
     const nextStatus = asCleanString(body?.status, 30) as PurchaseReturn['status'];
-    if (nextStatus && ['Draft', 'Issued', 'Shipped', 'Credited', 'Cancelled'].includes(nextStatus)) {
-      doc.status = nextStatus;
-      if (nextStatus === 'Credited' && prevStatus !== 'Credited') {
-        doc.creditNoteRef = asCleanString(body?.creditNoteRef, 60) || doc.creditNoteRef || `CN-${doc.returnNumber.slice(-5)}`;
-        await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: -doc.totalAmount } }).exec();
-      }
-    }
-    if (body.creditNoteRef !== undefined) doc.creditNoteRef = asCleanString(body.creditNoteRef, 60);
-    if (body.notes !== undefined) doc.notes = asCleanString(body.notes, 240);
-    await doc.save();
 
-    return doc;
+    return runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const doc = await this.returnModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) }, null, sOpts)
+        .exec();
+      if (!doc) throw new NotFoundException('Purchase return not found');
+
+      const prevStatus = doc.status;
+      if (nextStatus && ['Draft', 'Issued', 'Shipped', 'Credited', 'Cancelled'].includes(nextStatus)) {
+        doc.status = nextStatus;
+        if (nextStatus === 'Credited' && prevStatus !== 'Credited') {
+          doc.creditNoteRef = asCleanString(body?.creditNoteRef, 60) || doc.creditNoteRef || `CN-${doc.returnNumber.slice(-5)}`;
+          await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: -doc.totalAmount } }, sOpts).exec();
+        }
+      }
+      if (body.creditNoteRef !== undefined) doc.creditNoteRef = asCleanString(body.creditNoteRef, 60);
+      if (body.notes !== undefined) doc.notes = asCleanString(body.notes, 240);
+      await doc.save(sOpts);
+
+      return doc.toObject();
+    });
   }
 
   @Delete('returns/:id')
@@ -1535,37 +1571,41 @@ export class ProcurementController {
       !auth.hasAllBranchAccess && auth.enforcedBranchId
         ? auth.enforcedBranchId
         : asCleanString(body?.branchId, 64);
-    const doc = await this.invoiceModel.create({
-      tenantId,
-      branchId:
-        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
-          ? new Types.ObjectId(effectiveBranchId)
-          : po?.branchId,
-      invoiceNumber: `INV-AP-${Math.floor(1000 + Math.random() * 8999)}`,
-      vendorInvoiceRef: asCleanString(body?.vendorInvoiceRef, 60) || `BILL-${Math.floor(10000 + Math.random() * 89999)}`,
-      supplierId,
-      supplierName,
-      poId: po ? String(po._id) : '',
-      poNumber: po?.poNumber || asCleanString(body?.poNumber, 40),
-      grnId: grn ? String(grn._id) : '',
-      grnNumber: grn?.receiptNumber || asCleanString(body?.grnNumber, 40),
-      invoiceDate,
-      dueDate,
-      lines,
-      subtotal,
-      taxAmount,
-      totalAmount,
-      paidAmount: 0,
-      balanceDue: totalAmount,
-      matchStatus,
-      status,
-      notes: asCleanString(body?.notes, 240),
-    });
 
-    if (grn) {
-      grn.invoiceLinked = true;
-      await grn.save();
-    }
+    const doc = await runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const created = await new this.invoiceModel({
+        tenantId,
+        branchId:
+          effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+            ? new Types.ObjectId(effectiveBranchId)
+            : po?.branchId,
+        invoiceNumber: `INV-AP-${Math.floor(1000 + Math.random() * 8999)}`,
+        vendorInvoiceRef: asCleanString(body?.vendorInvoiceRef, 60) || `BILL-${Math.floor(10000 + Math.random() * 89999)}`,
+        supplierId,
+        supplierName,
+        poId: po ? String(po._id) : '',
+        poNumber: po?.poNumber || asCleanString(body?.poNumber, 40),
+        grnId: grn ? String(grn._id) : '',
+        grnNumber: grn?.receiptNumber || asCleanString(body?.grnNumber, 40),
+        invoiceDate,
+        dueDate,
+        lines,
+        subtotal,
+        taxAmount,
+        totalAmount,
+        paidAmount: 0,
+        balanceDue: totalAmount,
+        matchStatus,
+        status,
+        notes: asCleanString(body?.notes, 240),
+      }).save(sOpts);
+
+      if (grn) {
+        await this.receiptModel.updateOne({ _id: grn._id, tenantId }, { $set: { invoiceLinked: true } }, sOpts).exec();
+      }
+      return created.toObject();
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1609,35 +1649,45 @@ export class ProcurementController {
   async payInvoice(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string, @Body() body: Record<string, unknown>) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid invoice id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const inv = await this.invoiceModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
-      .exec();
-    if (!inv) throw new NotFoundException('Supplier invoice not found');
-    if (inv.status === 'Paid' || inv.balanceDue <= 0) return inv;
 
-    const payAmount = Math.min(inv.balanceDue, Math.max(0.01, asPositiveNumber(body?.amount, inv.balanceDue)));
-    inv.paidAmount = Number((inv.paidAmount + payAmount).toFixed(2));
-    inv.balanceDue = Math.max(0, Number((inv.totalAmount - inv.paidAmount).toFixed(2)));
-    inv.paymentMethod = asCleanString(body?.paymentMethod, 40) || 'ACH / Bank Transfer';
-    inv.paidAt = new Date();
-    inv.status = inv.balanceDue <= 0.01 ? 'Paid' : 'Partially Paid';
-    if (inv.status === 'Paid') inv.balanceDue = 0;
-    await inv.save();
+    const { inv, payAmount } = await runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const doc = await this.invoiceModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) }, null, sOpts)
+        .exec();
+      if (!doc) throw new NotFoundException('Supplier invoice not found');
+      if (doc.status === 'Paid' || doc.balanceDue <= 0) {
+        return { inv: doc.toObject(), payAmount: 0 };
+      }
 
-    await Promise.all([
-      this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: -payAmount } }).exec(),
-      this.accountModel.findOneAndUpdate({ tenantId, code: '1010' }, { $inc: { balance: -payAmount } }).exec(),
-    ]);
+      const amount = Math.min(doc.balanceDue, Math.max(0.01, asPositiveNumber(body?.amount, doc.balanceDue)));
+      doc.paidAmount = Number((doc.paidAmount + amount).toFixed(2));
+      doc.balanceDue = Math.max(0, Number((doc.totalAmount - doc.paidAmount).toFixed(2)));
+      doc.paymentMethod = asCleanString(body?.paymentMethod, 40) || 'ACH / Bank Transfer';
+      doc.paidAt = new Date();
+      doc.status = doc.balanceDue <= 0.01 ? 'Paid' : 'Partially Paid';
+      if (doc.status === 'Paid') doc.balanceDue = 0;
+      await doc.save(sOpts);
 
-    await this.governanceService.recordAudit({
-      tenantId: auth.activeTenantId,
-      actorName: auth.name,
-      actorRole: auth.roleName,
-      action: 'PAY',
-      resource: 'SupplierInvoice',
-      resourceId: inv.invoiceNumber,
-      summary: `Settled ${payAmount} on ${inv.invoiceNumber} (${inv.supplierName}) via ${inv.paymentMethod}`,
+      await Promise.all([
+        this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: -amount } }, sOpts).exec(),
+        this.accountModel.findOneAndUpdate({ tenantId, code: '1010' }, { $inc: { balance: -amount } }, sOpts).exec(),
+      ]);
+
+      return { inv: doc.toObject(), payAmount: amount };
     });
+
+    if (payAmount > 0) {
+      await this.governanceService.recordAudit({
+        tenantId: auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'PAY',
+        resource: 'SupplierInvoice',
+        resourceId: inv.invoiceNumber,
+        summary: `Settled ${payAmount} on ${inv.invoiceNumber} (${inv.supplierName}) via ${inv.paymentMethod}`,
+      });
+    }
 
     return inv;
   }

@@ -76,6 +76,24 @@ export class Tenant extends Document {
   @Prop({ type: Boolean, default: true })
   irdCbmsEnabled!: boolean;
 
+  @Prop({ type: String, default: 'Restro Commercial Bank' })
+  bankName!: string;
+
+  @Prop({ type: String, default: '' })
+  bankAccountNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  bankAccountTitle!: string;
+
+  @Prop({ type: String, default: '' })
+  qrMerchantCode!: string;
+
+  @Prop({ type: String, default: 'Fonepay / Mobile Banking' })
+  mobileBankingProvider!: string;
+
+  @Prop({ type: String, default: '' })
+  mobileBankingNumber!: string;
+
   @Prop({ type: Object, default: () => ({ ...DEFAULT_TENANT_FEATURES }) })
   featureMatrix!: Record<string, boolean>;
 }
@@ -1013,6 +1031,88 @@ export class PosOrder extends Document {
 
   @Prop({ type: String, default: '' })
   cancelledReason!: string;
+
+  @Prop({ type: [String], default: [] })
+  joinedTableNumbers!: string[];
+
+  @Prop({ type: Boolean, default: false })
+  isSplitBill!: boolean;
+
+  @Prop({ type: Number, default: 0 })
+  paidAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  cashTendered!: number;
+
+  @Prop({ type: Number, default: 0 })
+  changeDue!: number;
+
+  @Prop({ type: String, default: '' })
+  paymentReference!: string;
+
+  @Prop({
+    type: [
+      {
+        splitId: String,
+        label: String,
+        splitMode: String,
+        customerName: String,
+        buyerPan: String,
+        items: [
+          {
+            menuItemId: String,
+            name: String,
+            qty: Number,
+            unitPrice: Number,
+            isTaxExempt: Boolean,
+          },
+        ],
+        subtotal: Number,
+        serviceChargeAmount: Number,
+        taxableAmount: Number,
+        nonTaxableAmount: Number,
+        taxAmount: Number,
+        tipAmount: Number,
+        amountDue: Number,
+        paidAmount: Number,
+        paymentMethod: String,
+        paymentStatus: String,
+        paymentReference: String,
+        qrSessionToken: String,
+        paidAt: Date,
+        printCount: Number,
+      },
+    ],
+    default: [],
+  })
+  billSplits!: Array<{
+    splitId: string;
+    label: string;
+    splitMode: 'equal' | 'by_items' | 'custom_amount';
+    customerName: string;
+    buyerPan?: string;
+    items: Array<{
+      menuItemId?: string;
+      name: string;
+      qty: number;
+      unitPrice: number;
+      isTaxExempt?: boolean;
+    }>;
+    subtotal: number;
+    serviceChargeAmount: number;
+    taxableAmount: number;
+    nonTaxableAmount: number;
+    taxAmount: number;
+    tipAmount: number;
+    amountDue: number;
+    paidAmount: number;
+    paymentMethod: string;
+    paymentStatus: 'Pending' | 'Paid' | 'Refunded';
+    paymentReference?: string;
+    qrSessionToken?: string;
+    paidAt?: Date;
+    printCount?: number;
+  }>;
 }
 export const PosOrderSchema = SchemaFactory.createForClass(PosOrder);
 
@@ -1509,6 +1609,27 @@ export class PaymentRecord extends Document {
 
   @Prop({ type: String, default: 'Captured' })
   status!: 'Captured' | 'Pending' | 'Refunded';
+
+  @Prop({ type: String, default: '' })
+  splitId!: string;
+
+  @Prop({ type: String, default: '' })
+  splitLabel!: string;
+
+  @Prop({ type: String, default: '' })
+  settlementAccount!: string;
+
+  @Prop({ type: String, default: '' })
+  qrSessionToken!: string;
+
+  @Prop({ type: Number, default: 0 })
+  cashTendered!: number;
+
+  @Prop({ type: Number, default: 0 })
+  changeDue!: number;
+
+  @Prop({ type: String, default: '' })
+  customerNote!: string;
 }
 export const PaymentRecordSchema = SchemaFactory.createForClass(PaymentRecord);
 
@@ -4513,3 +4634,80 @@ export class PlatformGlobalSettings extends Document {
   defaultFeatureMatrix!: Record<string, boolean>;
 }
 export const PlatformGlobalSettingsSchema = SchemaFactory.createForClass(PlatformGlobalSettings);
+
+@Schema({ timestamps: true })
+export class PaymentQrSession extends Document {
+  @Prop({ type: String, required: true, unique: true, index: true })
+  token!: string;
+
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch', required: true })
+  branchId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'PosOrder', required: true, index: true })
+  orderId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  orderNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  irdInvoiceNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  splitId!: string;
+
+  @Prop({ type: String, default: '' })
+  splitLabel!: string;
+
+  @Prop({ type: String, required: true })
+  merchantName!: string;
+
+  @Prop({ type: String, default: '' })
+  bankName!: string;
+
+  @Prop({ type: String, required: true })
+  accountNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  accountTitle!: string;
+
+  @Prop({ type: String, default: '' })
+  qrMerchantCode!: string;
+
+  @Prop({ type: String, default: '' })
+  mobileBankingProvider!: string;
+
+  @Prop({ type: String, default: '' })
+  mobileBankingNumber!: string;
+
+  @Prop({ type: String, default: 'NPR' })
+  currency!: string;
+
+  @Prop({ type: String, default: 'Rs.' })
+  currencySymbol!: string;
+
+  @Prop({ type: Number, required: true })
+  fixedAmount!: number;
+
+  @Prop({ type: String, default: '' })
+  payloadUri!: string;
+
+  @Prop({ type: String, default: 'Active' })
+  status!: 'Active' | 'Paid' | 'Expired' | 'Cancelled';
+
+  @Prop({ type: String, default: '' })
+  paidMethod!: string;
+
+  @Prop({ type: String, default: '' })
+  paidReference!: string;
+
+  @Prop({ type: Date })
+  paidAt?: Date;
+
+  @Prop({ type: Date, required: true })
+  expiresAt!: Date;
+}
+export const PaymentQrSessionSchema = SchemaFactory.createForClass(PaymentQrSession);
+

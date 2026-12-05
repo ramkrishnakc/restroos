@@ -23,6 +23,7 @@ import {
   type DashboardPreference,
 } from '@restro/shared';
 import { Connection, Model, Types } from 'mongoose';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   AuthGuard,
   type AuthenticatedContext,
@@ -793,25 +794,71 @@ export class FinanceController {
   async refundPayment(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid payment id');
     const scopedBranchId = this.branchScope(auth);
+    const tenantId = this.requireTenantId(auth);
     const filter: Record<string, unknown> = {
       _id: new Types.ObjectId(id),
-      tenantId: new Types.ObjectId(auth.activeTenantId),
+      tenantId,
     };
     if (scopedBranchId) filter.branchId = new Types.ObjectId(scopedBranchId);
 
-    const payment = await this.paymentModel
-      .findOneAndUpdate(filter, { $set: { status: 'Refunded' } }, { returnDocument: 'after' })
-      .lean()
-      .exec();
+    const payment = await runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const existing = await this.paymentModel.findOne(filter, null, sOpts).exec();
+      if (!existing) throw new NotFoundException('Payment record not found.');
+      if (existing.status === 'Refunded') {
+        throw new BadRequestException('Payment has already been refunded.');
+      }
 
-    if (!payment) throw new NotFoundException('Payment record not found.');
+      const wasCaptured = existing.status === 'Captured';
+      existing.status = 'Refunded';
+      await existing.save(sOpts);
 
-    await this.accountModel
-      .findOneAndUpdate(
-        { tenantId: new Types.ObjectId(auth.activeTenantId), code: '4000' },
-        { $inc: { balance: -payment.amount } }
-      )
-      .exec();
+      if (wasCaptured) {
+        await this.accountModel
+          .findOneAndUpdate(
+            { tenantId, code: '4000' },
+            { $inc: { balance: -existing.amount } },
+            sOpts
+          )
+          .exec();
+
+        if (existing.orderNumber) {
+          const order = await this.orderModel
+            .findOne({ tenantId, orderNumber: existing.orderNumber }, null, sOpts)
+            .exec();
+          if (order) {
+            const currentPaid = Number(order.paidAmount ?? 0);
+            const nextPaid = Math.max(0, Number((currentPaid - existing.amount).toFixed(2)));
+            order.paidAmount = nextPaid;
+            order.paymentStatus =
+              nextPaid <= 0
+                ? 'Refunded'
+                : nextPaid + 0.005 >= order.totalAmount
+                  ? 'Paid'
+                  : 'Partial';
+
+            if (existing.splitId && Array.isArray(order.billSplits) && order.billSplits.length > 0) {
+              order.billSplits = order.billSplits.map((split) => {
+                if (split.splitId !== existing.splitId) return split;
+                const splitPaid = Math.max(
+                  0,
+                  Number(((split.paidAmount ?? 0) - existing.amount).toFixed(2))
+                );
+                return {
+                  ...split,
+                  paidAmount: splitPaid,
+                  paymentStatus: splitPaid <= 0 ? 'Refunded' : 'Pending',
+                };
+              });
+            }
+            await order.save(sOpts);
+          }
+        }
+      }
+
+      return existing.toObject();
+    });
+
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
       actorName: auth.name,

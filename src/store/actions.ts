@@ -30,6 +30,12 @@ export interface TenantRecord {
   serviceChargeRate?: number;
   irdInvoicePrefix?: string;
   irdCbmsEnabled?: boolean;
+  bankName?: string;
+  bankAccountNumber?: string;
+  bankAccountTitle?: string;
+  qrMerchantCode?: string;
+  mobileBankingProvider?: string;
+  mobileBankingNumber?: string;
 }
 
 export interface PlatformBroadcastItem {

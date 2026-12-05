@@ -12,8 +12,9 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
+import { Connection, Model, Types } from 'mongoose';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   AuthGuard,
   type AuthenticatedContext,
@@ -43,6 +44,7 @@ import { GovernanceService } from '../governance/governance.module.ts';
 @UseGuards(AuthGuard)
 export class PayrollController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(PayrollRun.name)) private readonly slipModel: Model<PayrollRun>,
     @Inject(getModelToken(PayrollBatchRun.name))
     private readonly batchRunModel: Model<PayrollBatchRun>,
@@ -537,106 +539,110 @@ export class PayrollController {
     const factor = frequency === 'Monthly' ? 1 : frequency === 'Bi-Weekly' ? 0.5 : 0.25;
     const runNumber = `PRUN-${Date.now().toString().slice(-6)}`;
 
-    const batchRun = await this.batchRunModel.create({
-      tenantId,
-      runNumber,
-      periodId: period ? String(period._id) : '',
-      periodLabel,
-      payDate,
-      departmentFilter,
-      employeeCount: employees.length,
-      totalGross: 0,
-      totalDeductions: 0,
-      totalNet: 0,
-      paidCount: 0,
-      status: body?.autoApprove ? 'Approved' : 'Draft',
-      executedBy: auth.name,
-      notes: asCleanString(body?.notes, 240),
-    });
-
-    let totalGross = 0;
-    let totalDeductions = 0;
-    let totalNet = 0;
-
-    const slipDocs = employees.map(emp => {
-      const struct =
-        (emp.salaryStructureId ? structMap.get(emp.salaryStructureId) : undefined) ?? defaultStruct;
-      const baseSalaryForPeriod = Number(((emp.baseMonthlySalary || 0) * factor).toFixed(2));
-      const basicPct = struct ? struct.basicPercent : 60;
-      const basicPay = Number((baseSalaryForPeriod * (basicPct / 100)).toFixed(2));
-      const hraPay = Number((baseSalaryForPeriod * ((struct?.hraPercent ?? 20) / 100)).toFixed(2));
-      const fixedAllow = Number(((struct?.allowanceFixed ?? 0) * factor).toFixed(2));
-      const allowances = Number(
-        (baseSalaryForPeriod - basicPay + fixedAllow * 0.25 + hraPay * 0.1).toFixed(2)
-      );
-      const overtimeAndTips = Number(
-        (overtimeHoursDefault * (struct?.overtimeHourlyRate ?? 300)).toFixed(2)
-      );
-      const grossPay = Number((basicPay + allowances + overtimeAndTips).toFixed(2));
-
-      const unpaidLeaveDays = approvedUnpaidLeaves
-        .filter(l => l.employeeId === String(emp._id) || l.employeeName === emp.fullName)
-        .reduce((s, l) => s + l.daysCount, 0);
-      const leavePenalty =
-        workingDays > 0
-          ? Number(((baseSalaryForPeriod / workingDays) * unpaidLeaveDays).toFixed(2))
-          : 0;
-
-      const pfDeduction = Number(
-        (basicPay * ((struct?.providentFundPercent ?? 10) / 100)).toFixed(2)
-      );
-      const ssfDeduction = Number(
-        (basicPay * ((struct?.socialSecurityPercent ?? 1) / 100)).toFixed(2)
-      );
-      const taxDeduction = Number((grossPay * ((struct?.taxRatePercent ?? 5) / 100)).toFixed(2));
-      const otherDeductions = Number((ssfDeduction + leavePenalty).toFixed(2));
-      const deductions = Number((pfDeduction + taxDeduction + otherDeductions).toFixed(2));
-      const netPay = Math.max(0, Number((grossPay - deductions).toFixed(2)));
-
-      totalGross += grossPay;
-      totalDeductions += deductions;
-      totalNet += netPay;
-
-      return {
+    const { batchRun, slipsCount } = await runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const batch = await new this.batchRunModel({
         tenantId,
-        branchId: emp.branchId,
-        batchRunId: String(batchRun._id),
         runNumber,
         periodId: period ? String(period._id) : '',
         periodLabel,
-        employeeId: String(emp._id),
-        employeeName: emp.fullName,
-        employeeCode: emp.employeeCode,
-        departmentName: emp.departmentName,
-        salaryStructureName: struct?.name ?? 'Standard Structure',
-        basePay: baseSalaryForPeriod,
-        basicPay,
-        allowances,
-        overtimeAndTips,
-        grossPay,
-        taxDeduction,
-        pfDeduction,
-        otherDeductions,
-        deductions,
-        netPay,
-        workingDays,
-        unpaidLeaveDays,
-        paymentMethod: 'Bank Transfer',
-        status: 'Pending',
-      };
+        payDate,
+        departmentFilter,
+        employeeCount: employees.length,
+        totalGross: 0,
+        totalDeductions: 0,
+        totalNet: 0,
+        paidCount: 0,
+        status: body?.autoApprove ? 'Approved' : 'Draft',
+        executedBy: auth.name,
+        notes: asCleanString(body?.notes, 240),
+      }).save(sOpts);
+
+      let totalGross = 0;
+      let totalDeductions = 0;
+      let totalNet = 0;
+
+      const slipDocs = employees.map(emp => {
+        const struct =
+          (emp.salaryStructureId ? structMap.get(emp.salaryStructureId) : undefined) ?? defaultStruct;
+        const baseSalaryForPeriod = Number(((emp.baseMonthlySalary || 0) * factor).toFixed(2));
+        const basicPct = struct ? struct.basicPercent : 60;
+        const basicPay = Number((baseSalaryForPeriod * (basicPct / 100)).toFixed(2));
+        const hraPay = Number((baseSalaryForPeriod * ((struct?.hraPercent ?? 20) / 100)).toFixed(2));
+        const fixedAllow = Number(((struct?.allowanceFixed ?? 0) * factor).toFixed(2));
+        const allowances = Number(
+          (baseSalaryForPeriod - basicPay + fixedAllow * 0.25 + hraPay * 0.1).toFixed(2)
+        );
+        const overtimeAndTips = Number(
+          (overtimeHoursDefault * (struct?.overtimeHourlyRate ?? 300)).toFixed(2)
+        );
+        const grossPay = Number((basicPay + allowances + overtimeAndTips).toFixed(2));
+
+        const unpaidLeaveDays = approvedUnpaidLeaves
+          .filter(l => l.employeeId === String(emp._id) || l.employeeName === emp.fullName)
+          .reduce((s, l) => s + l.daysCount, 0);
+        const leavePenalty =
+          workingDays > 0
+            ? Number(((baseSalaryForPeriod / workingDays) * unpaidLeaveDays).toFixed(2))
+            : 0;
+
+        const pfDeduction = Number(
+          (basicPay * ((struct?.providentFundPercent ?? 10) / 100)).toFixed(2)
+        );
+        const ssfDeduction = Number(
+          (basicPay * ((struct?.socialSecurityPercent ?? 1) / 100)).toFixed(2)
+        );
+        const taxDeduction = Number((grossPay * ((struct?.taxRatePercent ?? 5) / 100)).toFixed(2));
+        const otherDeductions = Number((ssfDeduction + leavePenalty).toFixed(2));
+        const deductions = Number((pfDeduction + taxDeduction + otherDeductions).toFixed(2));
+        const netPay = Math.max(0, Number((grossPay - deductions).toFixed(2)));
+
+        totalGross += grossPay;
+        totalDeductions += deductions;
+        totalNet += netPay;
+
+        return {
+          tenantId,
+          branchId: emp.branchId,
+          batchRunId: String(batch._id),
+          runNumber,
+          periodId: period ? String(period._id) : '',
+          periodLabel,
+          employeeId: String(emp._id),
+          employeeName: emp.fullName,
+          employeeCode: emp.employeeCode,
+          departmentName: emp.departmentName,
+          salaryStructureName: struct?.name ?? 'Standard Structure',
+          basePay: baseSalaryForPeriod,
+          basicPay,
+          allowances,
+          overtimeAndTips,
+          grossPay,
+          taxDeduction,
+          pfDeduction,
+          otherDeductions,
+          deductions,
+          netPay,
+          workingDays,
+          unpaidLeaveDays,
+          paymentMethod: 'Bank Transfer',
+          status: 'Pending',
+        };
+      });
+
+      await this.slipModel.insertMany(slipDocs, sOpts);
+
+      batch.totalGross = Number(totalGross.toFixed(2));
+      batch.totalDeductions = Number(totalDeductions.toFixed(2));
+      batch.totalNet = Number(totalNet.toFixed(2));
+      await batch.save(sOpts);
+
+      if (period && period.status === 'Open') {
+        await this.periodModel.updateOne({ _id: period._id, tenantId }, { $set: { status: 'Processing' } }, sOpts).exec();
+      }
+
+      return { batchRun: batch.toObject(), slipsCount: slipDocs.length };
     });
-
-    await this.slipModel.create(slipDocs);
-
-    batchRun.totalGross = Number(totalGross.toFixed(2));
-    batchRun.totalDeductions = Number(totalDeductions.toFixed(2));
-    batchRun.totalNet = Number(totalNet.toFixed(2));
-    await batchRun.save();
-
-    if (period && period.status === 'Open') {
-      period.status = 'Processing';
-      await period.save();
-    }
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -648,7 +654,7 @@ export class PayrollController {
       summary: `Executed payroll run ${runNumber} (${employees.length} slips, ${periodLabel})`,
     });
 
-    return { run: batchRun, slipsCount: slipDocs.length };
+    return { run: batchRun, slipsCount };
   }
 
   @Patch('runs/:id')
@@ -660,22 +666,27 @@ export class PayrollController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid run id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const run = await this.batchRunModel.findOne({ _id: new Types.ObjectId(id), tenantId }).exec();
-    if (!run) throw new NotFoundException('Payroll run not found.');
     const allowed = ['Draft', 'Approved', 'Completed', 'Voided'];
-    if (body?.status && allowed.includes(body.status)) {
-      run.status = body.status;
-      await run.save();
-      if (body.status === 'Voided') {
-        await this.slipModel
-          .updateMany(
-            { tenantId, batchRunId: String(run._id), status: 'Pending' },
-            { $set: { status: 'Voided' } }
-          )
-          .exec();
+
+    return runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const run = await this.batchRunModel.findOne({ _id: new Types.ObjectId(id), tenantId }, null, sOpts).exec();
+      if (!run) throw new NotFoundException('Payroll run not found.');
+      if (body?.status && allowed.includes(body.status)) {
+        run.status = body.status;
+        await run.save(sOpts);
+        if (body.status === 'Voided') {
+          await this.slipModel
+            .updateMany(
+              { tenantId, batchRunId: String(run._id), status: 'Pending' },
+              { $set: { status: 'Voided' } },
+              sOpts
+            )
+            .exec();
+        }
       }
-    }
-    return run;
+      return run.toObject();
+    });
   }
 
   // --- PAYROLL PAYMENTS (DISBURSEMENTS) ---
@@ -750,97 +761,108 @@ export class PayrollController {
       throw new BadRequestException('Provide a slipId or batchRunId to disburse.');
     }
 
-    const slips = await this.slipModel.find(slipQuery).exec();
-    if (slips.length === 0)
-      throw new BadRequestException('No pending payslips matched this disbursement request.');
-
     const employees = await this.empModel.find({ tenantId }).lean().exec();
     const empByCode = new Map(employees.map(e => [e.employeeCode, e]));
-    let totalDisbursed = 0;
-    const now = new Date();
-    const touchedRunIds = new Set<string>();
 
-    const paymentRecords: Array<Record<string, unknown>> = [];
-    for (let i = 0; i < slips.length; i++) {
-      const slip = slips[i]!;
-      const ref =
-        refBase ||
-        `${method === 'Bank Transfer' ? 'NEFT' : 'PAY'}-${slip.employeeCode || 'EMP'}-${Date.now().toString().slice(-4)}${i}`;
-      slip.status = 'Paid';
-      slip.paidAt = now;
-      slip.paymentMethod = method;
-      slip.paymentReference = ref;
-      slip.paidBy = auth.name;
-      await slip.save();
+    const { disbursedCount, totalDisbursed } = await runInTransaction(
+      this.mongoConnection,
+      async (session) => {
+        const sOpts = sessionOpts(session);
+        const slips = await this.slipModel.find(slipQuery, null, sOpts).exec();
+        if (slips.length === 0) {
+          throw new BadRequestException('No pending payslips matched this disbursement request.');
+        }
 
-      totalDisbursed += slip.netPay;
-      if (slip.batchRunId) touchedRunIds.add(slip.batchRunId);
+        let disbursedSum = 0;
+        const now = new Date();
+        const touchedRunIds = new Set<string>();
+        const paymentRecords: Array<Record<string, unknown>> = [];
 
-      const matchedEmp = empByCode.get(slip.employeeCode);
-      const bankHint = matchedEmp?.bankName
-        ? `${matchedEmp.bankName} ****${matchedEmp.bankAccountLast4 || '0000'}`
-        : 'On File';
+        for (let i = 0; i < slips.length; i++) {
+          const slip = slips[i]!;
+          const ref =
+            refBase ||
+            `${method === 'Bank Transfer' ? 'NEFT' : 'PAY'}-${slip.employeeCode || 'EMP'}-${Date.now().toString().slice(-4)}${i}`;
+          slip.status = 'Paid';
+          slip.paidAt = now;
+          slip.paymentMethod = method;
+          slip.paymentReference = ref;
+          slip.paidBy = auth.name;
+          await slip.save(sOpts);
 
-      paymentRecords.push({
-        tenantId,
-        paymentNumber: `PAYOUT-${Date.now().toString().slice(-6)}-${i + 1}`,
-        payrollSlipId: String(slip._id),
-        batchRunId: slip.batchRunId || '',
-        runNumber: slip.runNumber || '',
-        periodLabel: slip.periodLabel,
-        employeeName: slip.employeeName,
-        employeeCode: slip.employeeCode,
-        amount: slip.netPay,
-        paymentMethod: method,
-        paymentReference: ref,
-        bankAccountHint: bankHint,
-        paidBy: auth.name,
-        paidAt: now,
-        status: 'Settled',
-      });
-    }
+          disbursedSum += slip.netPay;
+          if (slip.batchRunId) touchedRunIds.add(slip.batchRunId);
 
-    await this.paymentModel.create(paymentRecords);
+          const matchedEmp = empByCode.get(slip.employeeCode);
+          const bankHint = matchedEmp?.bankName
+            ? `${matchedEmp.bankName} ****${matchedEmp.bankAccountLast4 || '0000'}`
+            : 'On File';
 
-    // Sync parent PayrollBatchRuns & PayrollPeriods
-    for (const runId of touchedRunIds) {
-      if (!Types.ObjectId.isValid(runId)) continue;
-      const runSlips = await this.slipModel.find({ tenantId, batchRunId: runId }).lean().exec();
-      const paidCnt = runSlips.filter(s => s.status === 'Paid').length;
-      const nextStatus =
-        paidCnt >= runSlips.length ? 'Completed' : paidCnt > 0 ? 'Partially Paid' : 'Approved';
-      const updatedRun = await this.batchRunModel
-        .findByIdAndUpdate(
-          runId,
-          { $set: { paidCount: paidCnt, status: nextStatus } },
-          { returnDocument: 'after' }
-        )
-        .lean()
-        .exec();
-      if (
-        updatedRun?.periodId &&
-        nextStatus === 'Completed' &&
-        Types.ObjectId.isValid(updatedRun.periodId)
-      ) {
-        await this.periodModel
-          .findByIdAndUpdate(updatedRun.periodId, { $set: { status: 'Closed' } })
+          paymentRecords.push({
+            tenantId,
+            paymentNumber: `PAYOUT-${Date.now().toString().slice(-6)}-${i + 1}`,
+            payrollSlipId: String(slip._id),
+            batchRunId: slip.batchRunId || '',
+            runNumber: slip.runNumber || '',
+            periodLabel: slip.periodLabel,
+            employeeName: slip.employeeName,
+            employeeCode: slip.employeeCode,
+            amount: slip.netPay,
+            paymentMethod: method,
+            paymentReference: ref,
+            bankAccountHint: bankHint,
+            paidBy: auth.name,
+            paidAt: now,
+            status: 'Settled',
+          });
+        }
+
+        await this.paymentModel.insertMany(paymentRecords, sOpts);
+
+        for (const runId of touchedRunIds) {
+          if (!Types.ObjectId.isValid(runId)) continue;
+          const runSlips = await this.slipModel.find({ tenantId, batchRunId: runId }, null, sOpts).lean().exec();
+          const paidCnt = runSlips.filter(s => s.status === 'Paid').length;
+          const nextStatus =
+            paidCnt >= runSlips.length ? 'Completed' : paidCnt > 0 ? 'Partially Paid' : 'Approved';
+          const updatedRun = await this.batchRunModel
+            .findByIdAndUpdate(
+              runId,
+              { $set: { paidCount: paidCnt, status: nextStatus } },
+              { returnDocument: 'after', ...sOpts }
+            )
+            .lean()
+            .exec();
+          if (
+            updatedRun?.periodId &&
+            nextStatus === 'Completed' &&
+            Types.ObjectId.isValid(updatedRun.periodId)
+          ) {
+            await this.periodModel
+              .findByIdAndUpdate(updatedRun.periodId, { $set: { status: 'Closed' } }, sOpts)
+              .exec();
+          }
+        }
+
+        const roundedSum = Number(disbursedSum.toFixed(2));
+        await this.accountModel
+          .findOneAndUpdate(
+            { tenantId, code: '5200' },
+            { $inc: { balance: roundedSum } },
+            sOpts
+          )
           .exec();
-      }
-    }
+        await this.accountModel
+          .findOneAndUpdate(
+            { tenantId, code: '1010' },
+            { $inc: { balance: -roundedSum } },
+            sOpts
+          )
+          .exec();
 
-    // Update Accounting Ledgers (5200 Payroll Expense +, 1010 Operating Checking -)
-    await this.accountModel
-      .findOneAndUpdate(
-        { tenantId, code: '5200' },
-        { $inc: { balance: Number(totalDisbursed.toFixed(2)) } }
-      )
-      .exec();
-    await this.accountModel
-      .findOneAndUpdate(
-        { tenantId, code: '1010' },
-        { $inc: { balance: -Number(totalDisbursed.toFixed(2)) } }
-      )
-      .exec();
+        return { disbursedCount: slips.length, totalDisbursed: roundedSum };
+      }
+    );
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -848,10 +870,10 @@ export class PayrollController {
       actorRole: auth.roleName,
       action: 'UPDATE',
       resource: 'PayrollDisbursement',
-      summary: `Disbursed ${slips.length} payslips totaling ${totalDisbursed.toFixed(2)} via ${method}`,
+      summary: `Disbursed ${disbursedCount} payslips totaling ${totalDisbursed.toFixed(2)} via ${method}`,
     });
 
-    return { disbursedCount: slips.length, totalDisbursed: Number(totalDisbursed.toFixed(2)) };
+    return { disbursedCount, totalDisbursed };
   }
 
   // --- PAYROLL HISTORY ---

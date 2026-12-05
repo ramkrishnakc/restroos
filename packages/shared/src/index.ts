@@ -856,3 +856,75 @@ export function resolveCurrencySymbol(currency?: string, customSymbol?: string):
   const code = (currency || 'NPR').trim().toUpperCase();
   return DEFAULT_CURRENCY_SYMBOLS[code] ?? code;
 }
+
+export const SUPPORTED_PAYMENT_METHODS = [
+  'Cash',
+  'Card',
+  'QR Payment',
+  'Bank Transfer',
+  'Mobile Banking',
+  'Pay Later',
+] as const;
+
+export type SupportedPaymentMethod = (typeof SUPPORTED_PAYMENT_METHODS)[number] | 'Split';
+
+export type BillSplitMode = 'equal' | 'by_items' | 'custom_amount';
+
+export interface BillSplitItemDTO {
+  menuItemId?: string;
+  name: string;
+  qty: number;
+  unitPrice: number;
+  isTaxExempt?: boolean;
+}
+
+export interface BillSplitDTO {
+  splitId: string;
+  label: string;
+  splitMode: BillSplitMode;
+  customerName: string;
+  buyerPan?: string;
+  items: BillSplitItemDTO[];
+  subtotal: number;
+  serviceChargeAmount: number;
+  taxableAmount: number;
+  nonTaxableAmount: number;
+  taxAmount: number;
+  tipAmount: number;
+  amountDue: number;
+  paidAmount: number;
+  paymentMethod: string;
+  paymentStatus: 'Pending' | 'Paid' | 'Refunded';
+  paymentReference?: string;
+  qrSessionToken?: string;
+  paidAt?: string;
+  printCount?: number;
+}
+
+export interface PaymentQrSessionDTO {
+  token: string;
+  orderId: string;
+  orderNumber: string;
+  irdInvoiceNumber?: string;
+  splitId?: string;
+  splitLabel?: string;
+  merchantName: string;
+  bankName: string;
+  accountNumber: string;
+  accountTitle: string;
+  qrMerchantCode: string;
+  mobileBankingProvider: string;
+  mobileBankingNumber: string;
+  currency: string;
+  currencySymbol: string;
+  fixedAmount: number;
+  payloadUri: string;
+  scanUrl: string;
+  qrDataUrl?: string;
+  status: 'Active' | 'Paid' | 'Expired' | 'Cancelled';
+  paidMethod?: string;
+  paidReference?: string;
+  paidAt?: string;
+  expiresAt: string;
+}
+

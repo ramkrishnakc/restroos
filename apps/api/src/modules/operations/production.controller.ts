@@ -12,8 +12,9 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
+import { Connection, Model, Types } from 'mongoose';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   AuthGuard,
   type AuthenticatedContext,
@@ -41,6 +42,7 @@ import { GovernanceService } from '../governance/governance.module.ts';
 @UseGuards(AuthGuard)
 export class ProductionController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(ProductionBatch.name))
     private readonly batchModel: Model<ProductionBatch>,
     @Inject(getModelToken(ProductionRecipe.name))
@@ -381,16 +383,24 @@ export class ProductionController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid plan id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const plan = await this.planModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
-      .exec();
-    if (!plan) throw new NotFoundException('Production plan not found.');
 
-    const createdBatches = await Promise.all(
-      plan.items.map(async (line, idx) => {
+    return runInTransaction(this.mongoConnection, async (session) => {
+      const sOpts = sessionOpts(session);
+      const plan = await this.planModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          null,
+          sOpts
+        )
+        .exec();
+      if (!plan) throw new NotFoundException('Production plan not found.');
+
+      const batchDocs = [];
+      for (let idx = 0; idx < plan.items.length; idx++) {
+        const line = plan.items[idx]!;
         const recipe =
           line.recipeId && Types.ObjectId.isValid(line.recipeId)
-            ? await this.recipeModel.findById(line.recipeId).lean().exec()
+            ? await this.recipeModel.findById(line.recipeId, null, sOpts).lean().exec()
             : null;
         const ingCost = recipe
           ? recipe.ingredients.reduce((s, ing) => s + ing.qty * ing.unitCost, 0) +
@@ -398,7 +408,7 @@ export class ProductionController {
             (recipe.overheadCostPerBatch || 0)
           : 0;
 
-        return this.batchModel.create({
+        batchDocs.push({
           tenantId: tenantObj,
           branchId: plan.branchId,
           batchCode: `BCH-${plan.planCode.replace('PLN-', '')}-${idx + 1}`,
@@ -416,12 +426,13 @@ export class ProductionController {
           batchCost: Number((ingCost * line.targetBatches).toFixed(2)),
           notes: `Generated from ${plan.planCode}`,
         });
-      })
-    );
+      }
 
-    plan.status = 'In Execution';
-    await plan.save();
-    return { plan: plan.toObject(), generatedBatches: createdBatches };
+      const createdBatches = batchDocs.length > 0 ? await this.batchModel.insertMany(batchDocs, sOpts) : [];
+      plan.status = 'In Execution';
+      await plan.save(sOpts);
+      return { plan: plan.toObject(), generatedBatches: createdBatches };
+    });
   }
 
   // --- PRODUCTION SIMULATOR ---

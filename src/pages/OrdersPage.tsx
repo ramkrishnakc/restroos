@@ -1,17 +1,26 @@
-import type { PaginationMeta } from '@restro/shared';
+import {
+  SUPPORTED_PAYMENT_METHODS,
+  type BillSplitDTO,
+  type PaginationMeta,
+} from '@restro/shared';
 import {
   CheckCircle2,
   ClipboardList,
+  CreditCard,
   Eye,
+  Link2,
   Minus,
   Plus,
   Printer,
   RotateCcw,
+  Split,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { BillSplitModal } from '../components/billing/BillSplitModal';
 import { IrdBillModal } from '../components/billing/IrdBillModal';
+import { PaymentSettlementModal } from '../components/billing/PaymentSettlementModal';
 import { DataTable, type DataColumn } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -55,6 +64,7 @@ interface OrderRow {
   channel: string;
   serviceType: string;
   tableNumber?: string;
+  joinedTableNumbers?: string[];
   customerName: string;
   buyerPan?: string;
   buyerAddress?: string;
@@ -65,8 +75,14 @@ interface OrderRow {
   taxAmount: number;
   tipAmount: number;
   totalAmount: number;
+  paidAmount?: number;
+  cashTendered?: number;
+  changeDue?: number;
+  paymentReference?: string;
   paymentMethod: string;
   paymentStatus?: 'Paid' | 'Pending' | 'Refunded' | 'Partial';
+  isSplitBill?: boolean;
+  billSplits?: BillSplitDTO[];
   status: string;
   orderStatus?: OrderStatusType;
   kitchenStatus?: string;
@@ -206,10 +222,25 @@ export function OrdersPage() {
   const [newBuyerPan, setNewBuyerPan] = useState('');
   const [newOrderNotes, setNewOrderNotes] = useState('');
   const [newInitialStatus, setNewInitialStatus] = useState<'Confirmed' | 'Pending' | 'Completed'>('Confirmed');
+  const [newJoinedTables, setNewJoinedTables] = useState<string[]>([]);
+  const [newCashTendered, setNewCashTendered] = useState('');
   const [creatingOrder, setCreatingOrder] = useState(false);
 
-  // IRD Bill Modal
+  // Branch tables & join/split/settlement modals
+  const [branchTables, setBranchTables] = useState<Array<{ _id: string; tableNumber: string; seats: number; status: string; isCombinable?: boolean }>>([]);
+  const [joinPickTables, setJoinPickTables] = useState<string[]>([]);
   const [billOrderId, setBillOrderId] = useState<string | null>(null);
+  const [billSplitId, setBillSplitId] = useState<string | undefined>(undefined);
+  const [splitModalOpen, setSplitModalOpen] = useState(false);
+  const [settleTarget, setSettleTarget] = useState<{
+    orderId: string;
+    orderNumber: string;
+    balanceDue: number;
+    splitId?: string;
+    splitLabel?: string;
+    initialMethod?: string;
+    isDineIn?: boolean;
+  } | null>(null);
 
   const loadData = () => {
     setLoading(true);
@@ -247,6 +278,30 @@ export function OrdersPage() {
     if (!newBranchId && effectiveBranchId) setNewBranchId(effectiveBranchId);
   }, [effectiveBranchId, newBranchId]);
 
+  const loadTables = () => {
+    apiClient
+      .get('/operations/tables', { params: { limit: 100, branchId: activeBranchId || undefined } })
+      .then((res) => setBranchTables(res.data.items ?? []))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadTables();
+  }, [activeBranchId, tenant?._id]);
+
+  const refreshOrderDetail = async (id: string) => {
+    const res = await apiClient.get(`/operations/orders/${id}`);
+    const ord = res.data.order as OrderRow;
+    setSelectedOrder(ord);
+    setLinkedTickets(res.data.tickets ?? []);
+    setLinkedPayments(res.data.payments ?? []);
+    setEditCustomer(ord.customerName || '');
+    setEditTable(ord.tableNumber || '');
+    setEditPaymentMethod(ord.paymentMethod || 'Card');
+    setEditNotes(ord.orderNotes || '');
+    setJoinPickTables([]);
+  };
+
   const openOrderDetail = async (row: OrderRow) => {
     setDetailOpen(true);
     setDetailLoading(true);
@@ -255,18 +310,26 @@ export function OrdersPage() {
     setEditTable(row.tableNumber || '');
     setEditPaymentMethod(row.paymentMethod || 'Card');
     setEditNotes(row.orderNotes || '');
+    setJoinPickTables([]);
     try {
-      const res = await apiClient.get(`/operations/orders/${row._id}`);
-      const ord = res.data.order as OrderRow;
-      setSelectedOrder(ord);
-      setLinkedTickets(res.data.tickets ?? []);
-      setLinkedPayments(res.data.payments ?? []);
-      setEditCustomer(ord.customerName || '');
-      setEditTable(ord.tableNumber || '');
-      setEditPaymentMethod(ord.paymentMethod || 'Card');
-      setEditNotes(ord.orderNotes || '');
+      await refreshOrderDetail(row._id);
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const handleJoinTablesToOrder = async () => {
+    if (!selectedOrder || joinPickTables.length === 0) return;
+    setSavingAction(true);
+    try {
+      await apiClient.post(`/operations/orders/${selectedOrder._id}/join-tables`, {
+        tableNumbers: joinPickTables,
+      });
+      await refreshOrderDetail(selectedOrder._id);
+      loadData();
+      loadTables();
+    } finally {
+      setSavingAction(false);
     }
   };
 
@@ -312,6 +375,8 @@ export function OrdersPage() {
     setCreateOpen(true);
     setDraftItems([]);
     setCatalogSearch('');
+    setNewJoinedTables([]);
+    setNewCashTendered('');
     const res = await apiClient.get('/operations/menu', { params: { limit: 120 } });
     setCatalog(res.data.items ?? []);
   };
@@ -353,14 +418,23 @@ export function OrdersPage() {
     e.preventDefault();
     if (draftItems.length === 0) return;
     setCreatingOrder(true);
+    const combinedTables =
+      newServiceType === 'Dine-In'
+        ? Array.from(new Set([...(newTableNumber.trim() ? [newTableNumber.trim()] : []), ...newJoinedTables]))
+        : [];
     try {
       const res = await apiClient.post('/operations/orders', {
         branchId: newBranchId || effectiveBranchId,
         channel: newChannel,
         serviceType: newServiceType,
-        tableNumber: newServiceType === 'Dine-In' ? newTableNumber : '',
+        tableNumber: newServiceType === 'Dine-In' ? (combinedTables[0] || newTableNumber) : '',
+        joinedTableNumbers: combinedTables,
         customerName: newCustomerName || 'Walk-In Guest',
         paymentMethod: newPaymentMethod,
+        cashTendered:
+          newPaymentMethod === 'Cash' && newCashTendered.trim()
+            ? Number(newCashTendered)
+            : undefined,
         deliveryAddress: newServiceType === 'Delivery' ? newDeliveryAddress : undefined,
         buyerPan: newBuyerPan || undefined,
         orderNotes: newOrderNotes || undefined,
@@ -377,7 +451,9 @@ export function OrdersPage() {
       });
       setCreateOpen(false);
       loadData();
+      loadTables();
       if (res.data?._id) {
+        setBillSplitId(undefined);
         setBillOrderId(res.data._id);
       }
     } finally {
@@ -405,7 +481,13 @@ export function OrdersPage() {
         <div>
           <div className="text-xs font-medium text-slate-900 dark:text-slate-100">{r.customerName}</div>
           <div className="text-[11px] text-slate-500">
-            {r.tableNumber ? `Table ${r.tableNumber}` : r.buyerPan ? `PAN: ${r.buyerPan}` : new Date(r.createdAt).toLocaleString()}
+            {r.joinedTableNumbers && r.joinedTableNumbers.length > 1
+              ? `Tables ${r.joinedTableNumbers.join(' + ')}`
+              : r.tableNumber
+                ? `Table ${r.tableNumber}`
+                : r.buyerPan
+                  ? `PAN: ${r.buyerPan}`
+                  : new Date(r.createdAt).toLocaleString()}
           </div>
         </div>
       ),
@@ -454,7 +536,10 @@ export function OrdersPage() {
       sortable: true,
       render: (r) => (
         <div>
-          <div className="text-xs font-medium">{r.paymentMethod}</div>
+          <div className="text-xs font-medium">
+            {r.paymentMethod}
+            {r.isSplitBill ? ` (${r.billSplits?.length ?? 0} splits)` : ''}
+          </div>
           <div className="text-[11px] text-slate-500">{r.paymentStatus || 'Paid'}</div>
         </div>
       ),
@@ -487,7 +572,10 @@ export function OrdersPage() {
           </button>
           <button
             type="button"
-            onClick={() => setBillOrderId(r._id)}
+            onClick={() => {
+              setBillSplitId(undefined);
+              setBillOrderId(r._id);
+            }}
             title="Print IRD Tax/VAT Bill"
             className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md"
           >
@@ -654,7 +742,10 @@ export function OrdersPage() {
                 ))}
                 <button
                   type="button"
-                  onClick={() => setBillOrderId(selectedOrder._id)}
+                  onClick={() => {
+                    setBillSplitId(undefined);
+                    setBillOrderId(selectedOrder._id);
+                  }}
                   className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md"
                 >
                   <Printer className="w-3.5 h-3.5" />
@@ -664,12 +755,17 @@ export function OrdersPage() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              {/* Items & Totals */}
+              {/* Items, Bill Splitting & Settlement */}
               <div className="lg:col-span-2 space-y-4">
                 <div className="border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
                   <div className="px-4 py-2.5 bg-slate-50 dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800 text-xs font-semibold flex items-center justify-between">
                     <span className="inline-flex items-center gap-1.5">
                       <ClipboardList className="w-3.5 h-3.5" /> Order Line Items
+                      {selectedOrder.joinedTableNumbers && selectedOrder.joinedTableNumbers.length > 1 && (
+                        <span className="ml-2 px-2 py-0.5 text-[11px] font-mono bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 rounded">
+                          Joined: {selectedOrder.joinedTableNumbers.join(' + ')}
+                        </span>
+                      )}
                     </span>
                     <span className="text-slate-500">{selectedOrder.items.length} line(s)</span>
                   </div>
@@ -729,7 +825,137 @@ export function OrdersPage() {
                       <span>Grand Total</span>
                       <span className="tabular-nums">{format(selectedOrder.totalAmount)}</span>
                     </div>
+                    <div className="flex justify-between text-xs pt-1">
+                      <span className="text-slate-500">Paid / Remaining Balance</span>
+                      <span className="font-mono tabular-nums">
+                        <strong className="text-emerald-600">{format(selectedOrder.paidAmount ?? (selectedOrder.paymentStatus === 'Paid' ? selectedOrder.totalAmount : 0))}</strong>
+                        {' / '}
+                        <strong className="text-amber-600">
+                          {format(Math.max(0, selectedOrder.totalAmount - (selectedOrder.paidAmount ?? (selectedOrder.paymentStatus === 'Paid' ? selectedOrder.totalAmount : 0))))}
+                        </strong>
+                      </span>
+                    </div>
+                    {(selectedOrder.cashTendered ?? 0) > 0 && (
+                      <div className="flex justify-between text-[11px] text-slate-500">
+                        <span>Cash Tendered / Change Due</span>
+                        <span className="font-mono tabular-nums">
+                          {format(selectedOrder.cashTendered)} / {format(selectedOrder.changeDue ?? 0)}
+                        </span>
+                      </div>
+                    )}
                   </div>
+                </div>
+
+                {/* Bill Splits & Settlement Controls */}
+                <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold flex items-center gap-1.5">
+                      <Split className="w-3.5 h-3.5 text-accent" />
+                      <span>Bill Splitting &amp; Payment Settlement</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {selectedOrder.orderStatus !== 'Cancelled' &&
+                        selectedOrder.orderStatus !== 'Refunded' &&
+                        (selectedOrder.paidAmount ?? 0) === 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setSplitModalOpen(true)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+                          >
+                            <Split className="w-3 h-3" />
+                            <span>{selectedOrder.isSplitBill ? 'Edit Splits' : 'Split Bill'}</span>
+                          </button>
+                        )}
+                      {selectedOrder.orderStatus !== 'Cancelled' &&
+                        selectedOrder.orderStatus !== 'Refunded' &&
+                        !selectedOrder.isSplitBill &&
+                        Math.max(0, selectedOrder.totalAmount - (selectedOrder.paidAmount ?? 0)) > 0.01 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSettleTarget({
+                                orderId: selectedOrder._id,
+                                orderNumber: selectedOrder.orderNumber,
+                                balanceDue: Math.max(0, selectedOrder.totalAmount - (selectedOrder.paidAmount ?? 0)),
+                                initialMethod: selectedOrder.paymentMethod,
+                                isDineIn: selectedOrder.serviceType === 'Dine-In',
+                              })
+                            }
+                            className="btn-accent inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-lg"
+                          >
+                            <CreditCard className="w-3 h-3" />
+                            <span>Pay / Show QR</span>
+                          </button>
+                        )}
+                    </div>
+                  </div>
+
+                  {selectedOrder.isSplitBill && selectedOrder.billSplits && selectedOrder.billSplits.length > 0 ? (
+                    <div className="space-y-2">
+                      {selectedOrder.billSplits.map((sp) => (
+                        <div
+                          key={sp.splitId}
+                          className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs"
+                        >
+                          <div>
+                            <div className="font-semibold">
+                              {sp.label} · <span className="font-mono">{format(sp.amountDue)}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500">
+                              {sp.paymentMethod} ·{' '}
+                              <span
+                                className={
+                                  sp.paymentStatus === 'Paid'
+                                    ? 'text-emerald-600 font-semibold'
+                                    : 'text-amber-600 font-semibold'
+                                }
+                              >
+                                {sp.paymentStatus}
+                              </span>
+                              {sp.paymentReference ? ` · Ref ${sp.paymentReference}` : ''}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            {sp.paymentStatus !== 'Paid' &&
+                              selectedOrder.orderStatus !== 'Cancelled' &&
+                              selectedOrder.orderStatus !== 'Refunded' && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSettleTarget({
+                                      orderId: selectedOrder._id,
+                                      orderNumber: selectedOrder.orderNumber,
+                                      splitId: sp.splitId,
+                                      splitLabel: sp.label,
+                                      balanceDue: Number((sp.amountDue - (sp.paidAmount || 0)).toFixed(2)),
+                                      initialMethod: sp.paymentMethod,
+                                    })
+                                  }
+                                  className="btn-accent px-2.5 py-1 text-[11px] font-medium rounded-md"
+                                >
+                                  Pay / QR
+                                </button>
+                              )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBillSplitId(sp.splitId);
+                                setBillOrderId(selectedOrder._id);
+                              }}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium border border-slate-200 dark:border-slate-700 rounded-md hover:bg-white dark:hover:bg-slate-900"
+                            >
+                              <Printer className="w-3 h-3" />
+                              <span>Print Split</span>
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-500">
+                      Single consolidated bill · Status: <strong>{selectedOrder.paymentStatus || 'Paid'}</strong>
+                    </div>
+                  )}
                 </div>
 
                 {/* Linked KDS Tickets & Payments */}
@@ -806,11 +1032,12 @@ export function OrdersPage() {
                         onChange={(e) => setEditPaymentMethod(e.target.value)}
                         className="w-full px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                       >
-                        <option value="Card">Card</option>
-                        <option value="Cash">Cash</option>
-                        <option value="QR / Wallet">QR / Wallet</option>
-                        <option value="Split">Split</option>
-                        <option value="Pay Later">Pay Later</option>
+                        {SUPPORTED_PAYMENT_METHODS.map((pm) => (
+                          <option key={pm} value={pm}>
+                            {pm}
+                          </option>
+                        ))}
+                        <option value="Split Bill">Split Bill</option>
                       </select>
                     </div>
                   </div>
@@ -832,6 +1059,58 @@ export function OrdersPage() {
                     <span>Save Changes</span>
                   </button>
                 </form>
+
+                {selectedOrder.serviceType === 'Dine-In' &&
+                  selectedOrder.orderStatus !== 'Cancelled' &&
+                  selectedOrder.orderStatus !== 'Refunded' &&
+                  branchTables.length > 0 && (
+                    <div className="border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-2.5">
+                      <div className="text-xs font-semibold flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 text-accent" />
+                        <span>Join Additional Tables</span>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                        {branchTables
+                          .filter(
+                            (t) =>
+                              t.isCombinable !== false &&
+                              t.tableNumber !== selectedOrder.tableNumber &&
+                              !(selectedOrder.joinedTableNumbers ?? []).includes(t.tableNumber),
+                          )
+                          .map((t) => {
+                            const picked = joinPickTables.includes(t.tableNumber);
+                            return (
+                              <button
+                                key={t._id}
+                                type="button"
+                                onClick={() =>
+                                  setJoinPickTables((prev) =>
+                                    picked ? prev.filter((n) => n !== t.tableNumber) : [...prev, t.tableNumber],
+                                  )
+                                }
+                                className={`px-2 py-1 text-[11px] font-mono rounded border ${
+                                  picked
+                                    ? 'border-accent bg-accent-soft font-semibold'
+                                    : 'border-slate-200 dark:border-slate-700'
+                                }`}
+                              >
+                                {t.tableNumber} ({t.seats})
+                              </button>
+                            );
+                          })}
+                      </div>
+                      {joinPickTables.length > 0 && (
+                        <button
+                          type="button"
+                          disabled={savingAction}
+                          onClick={handleJoinTablesToOrder}
+                          className="w-full btn-accent py-1.5 text-xs font-medium rounded-lg"
+                        >
+                          Join {joinPickTables.join(' + ')} to {selectedOrder.orderNumber}
+                        </button>
+                      )}
+                    </div>
+                  )}
 
                 {selectedOrder.orderStatus !== 'Cancelled' && selectedOrder.orderStatus !== 'Refunded' && (
                   <div className="border border-red-200 dark:border-red-900/60 bg-red-50/40 dark:bg-red-950/20 rounded-xl p-4 space-y-3">
@@ -1020,23 +1299,72 @@ export function OrdersPage() {
                   onChange={(e) => setNewPaymentMethod(e.target.value)}
                   className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                 >
-                  <option value="Card">Card</option>
-                  <option value="Cash">Cash</option>
-                  <option value="QR / Wallet">QR / Wallet</option>
-                  <option value="Pay Later">Pay Later</option>
+                  {SUPPORTED_PAYMENT_METHODS.map((pm) => (
+                    <option key={pm} value={pm}>
+                      {pm}
+                    </option>
+                  ))}
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Order Notes</label>
-                <input
-                  type="text"
-                  value={newOrderNotes}
-                  onChange={(e) => setNewOrderNotes(e.target.value)}
-                  placeholder="Allergy / prep note"
-                  className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-                />
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                  {newPaymentMethod === 'Cash' ? 'Cash Tendered' : 'Order Notes'}
+                </label>
+                {newPaymentMethod === 'Cash' ? (
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={newCashTendered}
+                    onChange={(e) => setNewCashTendered(e.target.value)}
+                    placeholder={draftTotal.toFixed(2)}
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    value={newOrderNotes}
+                    onChange={(e) => setNewOrderNotes(e.target.value)}
+                    placeholder="Allergy / prep note"
+                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                )}
               </div>
             </div>
+
+            {newServiceType === 'Dine-In' && branchTables.length > 0 && (
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-1">
+                <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
+                  <Link2 className="w-3 h-3" />
+                  <span>Join Multiple Tables (Optional)</span>
+                </div>
+                <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                  {branchTables
+                    .filter((t) => t.isCombinable !== false)
+                    .map((t) => {
+                      const active = newJoinedTables.includes(t.tableNumber);
+                      return (
+                        <button
+                          key={t._id}
+                          type="button"
+                          onClick={() =>
+                            setNewJoinedTables((prev) =>
+                              active ? prev.filter((n) => n !== t.tableNumber) : [...prev, t.tableNumber],
+                            )
+                          }
+                          className={`px-2 py-0.5 text-[11px] font-mono rounded border ${
+                            active
+                              ? 'border-accent bg-accent-soft font-semibold'
+                              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
+                          }`}
+                        >
+                          {t.tableNumber}
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+            )}
 
             {newServiceType === 'Delivery' && (
               <div>
@@ -1125,12 +1453,49 @@ export function OrdersPage() {
 
       <IrdBillModal
         isOpen={Boolean(billOrderId)}
-        onClose={() => setBillOrderId(null)}
+        onClose={() => {
+          setBillOrderId(null);
+          setBillSplitId(undefined);
+        }}
         orderId={billOrderId}
+        initialSplitId={billSplitId}
         sellerFallback={tenant}
         branchFallback={activeBranch}
-        onPrinted={() => loadData()}
+        onPrinted={() => {
+          loadData();
+          if (selectedOrder && detailOpen) refreshOrderDetail(selectedOrder._id);
+        }}
       />
+
+      <BillSplitModal
+        isOpen={splitModalOpen}
+        onClose={() => setSplitModalOpen(false)}
+        order={selectedOrder}
+        onSplitSaved={() => {
+          loadData();
+          if (selectedOrder) refreshOrderDetail(selectedOrder._id);
+        }}
+      />
+
+      {settleTarget && (
+        <PaymentSettlementModal
+          isOpen={Boolean(settleTarget)}
+          onClose={() => setSettleTarget(null)}
+          orderId={settleTarget.orderId}
+          orderNumber={settleTarget.orderNumber}
+          splitId={settleTarget.splitId}
+          splitLabel={settleTarget.splitLabel}
+          balanceDue={settleTarget.balanceDue}
+          initialMethod={settleTarget.initialMethod}
+          tenant={tenant}
+          isDineIn={settleTarget.isDineIn}
+          onSettled={() => {
+            loadData();
+            loadTables();
+            if (selectedOrder) refreshOrderDetail(selectedOrder._id);
+          }}
+        />
+      )}
     </div>
   );
 }
