@@ -42,6 +42,7 @@ import {
   SystemLog,
   DiningTable,
 } from '../../database/schemas.ts';
+import { AnalyticsController } from './analytics.controller.ts';
 
 @Injectable()
 export class GovernanceService {
@@ -695,7 +696,7 @@ export class GovernanceController {
 
 @Global()
 @Module({
-  controllers: [GovernanceController],
+  controllers: [GovernanceController, AnalyticsController],
   providers: [GovernanceService],
   exports: [GovernanceService],
 })

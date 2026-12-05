@@ -1188,6 +1188,9 @@ export class CateringEvent extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Branch' })
   branchId?: Types.ObjectId;
 
+  @Prop({ type: String, default: '' })
+  eventNumber!: string;
+
   @Prop({ type: String, required: true })
   eventName!: string;
 
@@ -1200,6 +1203,12 @@ export class CateringEvent extends Document {
   @Prop({ type: String, required: true })
   eventDate!: string;
 
+  @Prop({ type: String, default: '18:00' })
+  eventStartTime!: string;
+
+  @Prop({ type: String, default: '23:00' })
+  eventEndTime!: string;
+
   @Prop({ type: String, default: '' })
   venueAddress!: string;
 
@@ -1209,6 +1218,21 @@ export class CateringEvent extends Document {
   @Prop({ type: String, default: 'Signature Banquet' })
   packageName!: string;
 
+  @Prop({ type: String, default: '' })
+  menuName!: string;
+
+  @Prop({ type: String, default: 'Plated' })
+  serviceStyle!: string;
+
+  @Prop({ type: String, default: '' })
+  coordinatorName!: string;
+
+  @Prop({ type: String, default: '' })
+  quoteId!: string;
+
+  @Prop({ type: String, default: '' })
+  contractId!: string;
+
   @Prop({ type: Number, required: true })
   totalValue!: number;
 
@@ -1217,6 +1241,121 @@ export class CateringEvent extends Document {
 
   @Prop({ type: String, default: 'Proposal' })
   status!: string;
+
+  @Prop({
+    type: [
+      {
+        category: String,
+        description: String,
+        budgetedAmount: Number,
+        actualAmount: Number,
+      },
+    ],
+    default: [],
+  })
+  costs!: Array<{
+    category: 'Food & Ingredients' | 'Beverage' | 'Labor' | 'Equipment' | 'Logistics' | 'Other';
+    description: string;
+    budgetedAmount: number;
+    actualAmount: number;
+  }>;
+
+  @Prop({
+    type: [
+      {
+        equipmentId: String,
+        itemName: String,
+        qty: Number,
+        status: String,
+        rentalFee: Number,
+      },
+    ],
+    default: [],
+  })
+  equipmentAllocations!: Array<{
+    equipmentId: string;
+    itemName: string;
+    qty: number;
+    status: 'Reserved' | 'Dispatched' | 'Returned';
+    rentalFee: number;
+  }>;
+
+  @Prop({
+    type: [
+      {
+        employeeId: String,
+        staffName: String,
+        role: String,
+        shiftStart: String,
+        shiftEnd: String,
+        payRate: Number,
+        status: String,
+      },
+    ],
+    default: [],
+  })
+  staffAssignments!: Array<{
+    employeeId?: string;
+    staffName: string;
+    role: string;
+    shiftStart: string;
+    shiftEnd: string;
+    payRate: number;
+    status: 'Scheduled' | 'Confirmed' | 'Checked In';
+  }>;
+
+  @Prop({
+    type: [
+      {
+        taskCode: String,
+        dishOrPrepName: String,
+        department: String,
+        targetQty: Number,
+        unit: String,
+        dueTime: String,
+        assignedChef: String,
+        status: String,
+      },
+    ],
+    default: [],
+  })
+  productionTasks!: Array<{
+    taskCode: string;
+    dishOrPrepName: string;
+    department: string;
+    targetQty: number;
+    unit: string;
+    dueTime: string;
+    assignedChef: string;
+    status: 'Pending' | 'In Prep' | 'Ready' | 'Packed';
+  }>;
+
+  @Prop({
+    type: Object,
+    default: {
+      dispatchVehicle: '',
+      driverName: '',
+      loadTime: '',
+      departureTime: '',
+      setupTime: '',
+      teardownTime: '',
+      routeNotes: '',
+      dispatchStatus: 'Pending',
+    },
+  })
+  logistics!: {
+    dispatchVehicle: string;
+    driverName: string;
+    loadTime: string;
+    departureTime: string;
+    setupTime: string;
+    teardownTime: string;
+    routeNotes: string;
+    dispatchStatus: 'Pending' | 'Loading' | 'En Route' | 'On Site' | 'Returned';
+  };
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
 }
 export const CateringEventSchema = SchemaFactory.createForClass(CateringEvent);
 
@@ -1286,11 +1425,23 @@ export class DeliveryJob extends Document {
   @Prop({ type: Types.ObjectId, ref: 'Branch' })
   branchId?: Types.ObjectId;
 
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, default: '' })
+  trackingCode!: string;
+
   @Prop({ type: String, required: true })
   orderNumber!: string;
 
   @Prop({ type: String, required: true })
   customerName!: string;
+
+  @Prop({ type: String, default: '' })
+  customerPhone!: string;
+
+  @Prop({ type: String, default: 'Flagship Kitchen' })
+  pickupAddress!: string;
 
   @Prop({ type: String, required: true })
   deliveryAddress!: string;
@@ -1298,8 +1449,17 @@ export class DeliveryJob extends Document {
   @Prop({ type: String, default: 'RestroOS Fleet' })
   provider!: string;
 
+  @Prop({ type: String, default: '' })
+  partnerId!: string;
+
+  @Prop({ type: String, default: '' })
+  driverId!: string;
+
   @Prop({ type: String, default: 'Unassigned' })
   riderName!: string;
+
+  @Prop({ type: String, default: '' })
+  riderPhone!: string;
 
   @Prop({ type: Number, default: 25 })
   etaMinutes!: number;
@@ -1307,8 +1467,52 @@ export class DeliveryJob extends Document {
   @Prop({ type: Number, default: 4.5 })
   deliveryFee!: number;
 
+  @Prop({ type: Number, default: 0 })
+  orderTotal!: number;
+
+  @Prop({ type: String, default: 'Paid' })
+  paymentStatus!: string;
+
+  @Prop({ type: String, default: 'Standard' })
+  priority!: 'Standard' | 'Priority' | 'VIP';
+
+  @Prop({ type: Date })
+  assignedAt?: Date;
+
+  @Prop({ type: Date })
+  pickedUpAt?: Date;
+
+  @Prop({ type: Date })
+  deliveredAt?: Date;
+
+  @Prop({
+    type: [{ stage: String, label: String, locationNote: String, actor: String, timestamp: Date }],
+    default: [],
+  })
+  trackingEvents!: Array<{
+    stage: string;
+    label: string;
+    locationNote: string;
+    actor: string;
+    timestamp: Date;
+  }>;
+
+  @Prop({
+    type: Object,
+    default: { recipientName: '', method: '', note: '', timestamp: null },
+  })
+  proofOfDelivery!: {
+    recipientName: string;
+    method: string;
+    note: string;
+    timestamp?: Date | null;
+  };
+
+  @Prop({ type: String, default: '' })
+  failureReason!: string;
+
   @Prop({ type: String, default: 'Pending Pickup' })
-  status!: 'Pending Pickup' | 'Out for Delivery' | 'Delivered' | 'Cancelled';
+  status!: 'Pending Pickup' | 'Assigned' | 'Picked Up' | 'Out for Delivery' | 'Delivered' | 'Failed' | 'Cancelled';
 }
 export const DeliveryJobSchema = SchemaFactory.createForClass(DeliveryJob);
 
@@ -1646,6 +1850,21 @@ export class FinancialAccount extends Document {
 
   @Prop({ type: String, required: true })
   accountType!: 'Asset' | 'Liability' | 'Revenue' | 'Expense' | 'Equity';
+
+  @Prop({ type: String, default: '' })
+  subtype!: string;
+
+  @Prop({ type: String, default: '' })
+  parentCode!: string;
+
+  @Prop({ type: String, default: 'Debit' })
+  normalBalance!: 'Debit' | 'Credit';
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: Boolean, default: false })
+  isSystem!: boolean;
 
   @Prop({ type: Number, default: 0 })
   balance!: number;
@@ -4710,4 +4929,760 @@ export class PaymentQrSession extends Document {
   expiresAt!: Date;
 }
 export const PaymentQrSessionSchema = SchemaFactory.createForClass(PaymentQrSession);
+
+// =========================================================================
+// ACCOUNTING SUITE SCHEMAS (PERIODS, JOURNALS, INVOICES, RECONCILIATION, TAX)
+// =========================================================================
+
+@Schema({ timestamps: true })
+export class FiscalPeriod extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true, trim: true })
+  code!: string;
+
+  @Prop({ type: String, required: true, trim: true })
+  name!: string;
+
+  @Prop({ type: String, default: '2083/84' })
+  fiscalYear!: string;
+
+  @Prop({ type: String, required: true })
+  startDate!: string;
+
+  @Prop({ type: String, required: true })
+  endDate!: string;
+
+  @Prop({ type: String, default: 'Open' })
+  status!: 'Open' | 'Soft-Closed' | 'Locked';
+
+  @Prop({ type: String, default: '' })
+  closedBy!: string;
+
+  @Prop({ type: Date })
+  closedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const FiscalPeriodSchema = SchemaFactory.createForClass(FiscalPeriod);
+FiscalPeriodSchema.index({ tenantId: 1, code: 1 }, { unique: true });
+
+@Schema({ timestamps: true })
+export class JournalEntry extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  entryNumber!: string;
+
+  @Prop({ type: String, required: true })
+  entryDate!: string;
+
+  @Prop({ type: String, default: '' })
+  periodId!: string;
+
+  @Prop({ type: String, default: '' })
+  periodCode!: string;
+
+  @Prop({ type: String, default: 'Manual' })
+  referenceType!:
+    | 'Manual'
+    | 'POS Sale'
+    | 'Invoice'
+    | 'Payroll'
+    | 'Procurement'
+    | 'Tax'
+    | 'Reconciliation'
+    | 'Adjustment';
+
+  @Prop({ type: String, default: '' })
+  referenceNumber!: string;
+
+  @Prop({ type: String, required: true })
+  memo!: string;
+
+  @Prop({
+    type: [
+      {
+        accountId: String,
+        accountCode: String,
+        accountName: String,
+        accountType: String,
+        debit: Number,
+        credit: Number,
+        description: String,
+      },
+    ],
+    default: [],
+  })
+  lines!: Array<{
+    accountId?: string;
+    accountCode: string;
+    accountName: string;
+    accountType?: string;
+    debit: number;
+    credit: number;
+    description?: string;
+  }>;
+
+  @Prop({ type: Number, required: true })
+  totalDebit!: number;
+
+  @Prop({ type: Number, required: true })
+  totalCredit!: number;
+
+  @Prop({ type: String, default: 'Posted' })
+  status!: 'Draft' | 'Posted' | 'Reversed';
+
+  @Prop({ type: String, default: '' })
+  postedBy!: string;
+
+  @Prop({ type: Date })
+  postedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  reversedBy!: string;
+
+  @Prop({ type: Date })
+  reversedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  reversalOfEntryId!: string;
+}
+export const JournalEntrySchema = SchemaFactory.createForClass(JournalEntry);
+
+@Schema({ timestamps: true })
+export class AccountingInvoice extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  invoiceNumber!: string;
+
+  @Prop({ type: String, default: 'Receivable' })
+  invoiceDirection!: 'Receivable' | 'Payable';
+
+  @Prop({ type: String, required: true })
+  counterpartyName!: string;
+
+  @Prop({ type: String, default: '' })
+  counterpartyTaxId!: string;
+
+  @Prop({ type: String, default: '' })
+  counterpartyEmail!: string;
+
+  @Prop({ type: String, required: true })
+  issueDate!: string;
+
+  @Prop({ type: String, required: true })
+  dueDate!: string;
+
+  @Prop({ type: String, default: '' })
+  fiscalPeriodCode!: string;
+
+  @Prop({ type: String, default: '' })
+  sourceReference!: string;
+
+  @Prop({
+    type: [
+      {
+        description: String,
+        accountCode: String,
+        qty: Number,
+        unitPrice: Number,
+        taxRate: Number,
+        lineSubtotal: Number,
+        lineTax: Number,
+        lineTotal: Number,
+      },
+    ],
+    default: [],
+  })
+  lines!: Array<{
+    description: string;
+    accountCode: string;
+    qty: number;
+    unitPrice: number;
+    taxRate: number;
+    lineSubtotal: number;
+    lineTax: number;
+    lineTotal: number;
+  }>;
+
+  @Prop({ type: Number, default: 0 })
+  subtotal!: number;
+
+  @Prop({ type: Number, default: 0 })
+  taxAmount!: number;
+
+  @Prop({ type: Number, required: true })
+  totalAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  paidAmount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  balanceDue!: number;
+
+  @Prop({ type: String, default: 'Issued' })
+  status!: 'Draft' | 'Issued' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Voided';
+
+  @Prop({ type: Boolean, default: false })
+  irdSynced!: boolean;
+
+  @Prop({ type: String, default: '' })
+  journalEntryId!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const AccountingInvoiceSchema = SchemaFactory.createForClass(AccountingInvoice);
+
+@Schema({ timestamps: true })
+export class BankReconciliationStatement extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  statementNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  accountId!: string;
+
+  @Prop({ type: String, required: true })
+  accountCode!: string;
+
+  @Prop({ type: String, required: true })
+  accountName!: string;
+
+  @Prop({ type: String, required: true })
+  statementDate!: string;
+
+  @Prop({ type: String, default: '' })
+  statementPeriod!: string;
+
+  @Prop({ type: Number, default: 0 })
+  openingBookBalance!: number;
+
+  @Prop({ type: Number, default: 0 })
+  closingStatementBalance!: number;
+
+  @Prop({ type: Number, default: 0 })
+  clearedBalance!: number;
+
+  @Prop({ type: Number, default: 0 })
+  difference!: number;
+
+  @Prop({
+    type: [
+      {
+        lineId: { type: String },
+        txDate: { type: String },
+        description: { type: String },
+        reference: { type: String },
+        amount: { type: Number },
+        type: { type: String },
+        matchedJournalNumber: { type: String },
+        isCleared: { type: Boolean },
+      },
+    ],
+    default: [],
+  })
+  lines!: Array<{
+    lineId: string;
+    txDate: string;
+    description: string;
+    reference: string;
+    amount: number;
+    type: 'Deposit' | 'Withdrawal';
+    matchedJournalNumber?: string;
+    isCleared: boolean;
+  }>;
+
+  @Prop({ type: String, default: 'In Progress' })
+  status!: 'In Progress' | 'Reconciled';
+
+  @Prop({ type: String, default: '' })
+  reconciledBy!: string;
+
+  @Prop({ type: Date })
+  reconciledAt?: Date;
+}
+export const BankReconciliationStatementSchema =
+  SchemaFactory.createForClass(BankReconciliationStatement);
+
+@Schema({ timestamps: true })
+export class TaxFiling extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  filingNumber!: string;
+
+  @Prop({ type: String, required: true })
+  periodCode!: string;
+
+  @Prop({ type: String, default: 'IRD VAT Return' })
+  taxAuthority!: string;
+
+  @Prop({ type: Number, default: 0 })
+  taxableSales!: number;
+
+  @Prop({ type: Number, default: 0 })
+  outputVat!: number;
+
+  @Prop({ type: Number, default: 0 })
+  taxablePurchases!: number;
+
+  @Prop({ type: Number, default: 0 })
+  inputVat!: number;
+
+  @Prop({ type: Number, default: 0 })
+  adjustments!: number;
+
+  @Prop({ type: Number, default: 0 })
+  netTaxPayable!: number;
+
+  @Prop({ type: String, default: 'Draft' })
+  status!: 'Draft' | 'Filed' | 'Paid';
+
+  @Prop({ type: String, default: '' })
+  filedBy!: string;
+
+  @Prop({ type: Date })
+  filedAt?: Date;
+
+  @Prop({ type: String, default: '' })
+  paymentRef!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const TaxFilingSchema = SchemaFactory.createForClass(TaxFiling);
+
+// =========================================================================
+// DELIVERY FLEET & PARTNER SCHEMAS
+// =========================================================================
+
+@Schema({ timestamps: true })
+export class DeliveryDriver extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, default: '' })
+  branchName!: string;
+
+  @Prop({ type: String, required: true })
+  driverCode!: string;
+
+  @Prop({ type: String, required: true })
+  fullName!: string;
+
+  @Prop({ type: String, default: '' })
+  phone!: string;
+
+  @Prop({ type: String, default: '' })
+  email!: string;
+
+  @Prop({ type: String, default: 'Motorbike' })
+  vehicleType!: 'Motorbike' | 'Scooter' | 'E-Bike' | 'Car' | 'Van';
+
+  @Prop({ type: String, default: '' })
+  vehiclePlate!: string;
+
+  @Prop({ type: String, default: 'Central Zone' })
+  zone!: string;
+
+  @Prop({ type: String, default: 'Available' })
+  status!: 'Available' | 'On Delivery' | 'Break' | 'Offline';
+
+  @Prop({ type: Number, default: 0 })
+  activeJobCount!: number;
+
+  @Prop({ type: Number, default: 0 })
+  completedCount!: number;
+
+  @Prop({ type: Number, default: 96 })
+  onTimeRate!: number;
+
+  @Prop({ type: Number, default: 4.9 })
+  rating!: number;
+
+  @Prop({ type: String, default: 'Main Branch Stand' })
+  currentLocationLabel!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const DeliveryDriverSchema = SchemaFactory.createForClass(DeliveryDriver);
+
+@Schema({ timestamps: true })
+export class DeliveryPartner extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  partnerCode!: string;
+
+  @Prop({ type: String, required: true })
+  name!: string;
+
+  @Prop({ type: String, default: 'Aggregator' })
+  partnerType!: 'Internal Fleet' | 'Aggregator' | '3P Courier';
+
+  @Prop({ type: Number, default: 18 })
+  commissionPct!: number;
+
+  @Prop({ type: Number, default: 12 })
+  avgPickupMinutes!: number;
+
+  @Prop({ type: Number, default: 35 })
+  slaMinutes!: number;
+
+  @Prop({ type: String, default: '' })
+  webhookEndpoint!: string;
+
+  @Prop({ type: String, default: '' })
+  supportPhone!: string;
+
+  @Prop({ type: String, default: 'Connected' })
+  status!: 'Connected' | 'Paused' | 'Maintenance';
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const DeliveryPartnerSchema = SchemaFactory.createForClass(DeliveryPartner);
+
+// =========================================================================
+// CATERING SUITE SCHEMAS
+// =========================================================================
+
+@Schema({ timestamps: true })
+export class CateringInquiry extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  inquiryNumber!: string;
+
+  @Prop({ type: String, required: true })
+  clientName!: string;
+
+  @Prop({ type: String, default: '' })
+  organization!: string;
+
+  @Prop({ type: String, default: '' })
+  contactEmail!: string;
+
+  @Prop({ type: String, default: '' })
+  contactPhone!: string;
+
+  @Prop({ type: String, default: 'Corporate Gala' })
+  eventType!: string;
+
+  @Prop({ type: String, required: true })
+  eventDate!: string;
+
+  @Prop({ type: String, default: '' })
+  venuePreference!: string;
+
+  @Prop({ type: Number, default: 50 })
+  estimatedGuests!: number;
+
+  @Prop({ type: Number, default: 3000 })
+  estimatedBudget!: number;
+
+  @Prop({ type: String, default: '' })
+  dietaryNotes!: string;
+
+  @Prop({ type: String, default: 'Elena Vance' })
+  assignedCoordinator!: string;
+
+  @Prop({ type: String, default: 'New' })
+  status!: 'New' | 'Qualified' | 'Quoted' | 'Converted' | 'Archived';
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const CateringInquirySchema = SchemaFactory.createForClass(CateringInquiry);
+
+@Schema({ timestamps: true })
+export class CateringPackage extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  packageCode!: string;
+
+  @Prop({ type: String, required: true })
+  name!: string;
+
+  @Prop({ type: String, default: 'Signature' })
+  tier!: 'Essential' | 'Signature' | 'Executive' | 'Royal';
+
+  @Prop({ type: Number, required: true })
+  pricePerGuest!: number;
+
+  @Prop({ type: Number, default: 0 })
+  costPerGuest!: number;
+
+  @Prop({ type: Number, default: 25 })
+  minGuests!: number;
+
+  @Prop({ type: String, default: 'Plated' })
+  serviceStyle!: 'Buffet' | 'Plated' | 'Cocktail & Canapés' | 'Family Style';
+
+  @Prop({ type: [String], default: [] })
+  includedCourses!: string[];
+
+  @Prop({ type: [String], default: [] })
+  includedEquipment!: string[];
+
+  @Prop({ type: Number, default: 15 })
+  staffRatioGuestsPerServer!: number;
+
+  @Prop({ type: String, default: '' })
+  description!: string;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const CateringPackageSchema = SchemaFactory.createForClass(CateringPackage);
+
+@Schema({ timestamps: true })
+export class CateringMenu extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  menuCode!: string;
+
+  @Prop({ type: String, required: true })
+  name!: string;
+
+  @Prop({ type: String, default: 'Contemporary Fusion' })
+  cuisineStyle!: string;
+
+  @Prop({ type: String, default: 'Banquet Dinner' })
+  courseType!: string;
+
+  @Prop({ type: Number, default: 65 })
+  pricePerGuest!: number;
+
+  @Prop({ type: Number, default: 24 })
+  foodCostPerGuest!: number;
+
+  @Prop({
+    type: [{ name: String, course: String, dietaryTag: String, allergens: String, portionNote: String }],
+    default: [],
+  })
+  items!: Array<{
+    name: string;
+    course: string;
+    dietaryTag?: string;
+    allergens?: string;
+    portionNote?: string;
+  }>;
+
+  @Prop({ type: Boolean, default: true })
+  isActive!: boolean;
+}
+export const CateringMenuSchema = SchemaFactory.createForClass(CateringMenu);
+
+@Schema({ timestamps: true })
+export class CateringQuote extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: Types.ObjectId, ref: 'Branch' })
+  branchId?: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  quoteNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  inquiryId!: string;
+
+  @Prop({ type: String, required: true })
+  clientName!: string;
+
+  @Prop({ type: String, default: '' })
+  contactEmail!: string;
+
+  @Prop({ type: String, required: true })
+  eventName!: string;
+
+  @Prop({ type: String, required: true })
+  eventDate!: string;
+
+  @Prop({ type: String, default: '' })
+  venueAddress!: string;
+
+  @Prop({ type: Number, default: 50 })
+  guestCount!: number;
+
+  @Prop({ type: String, default: '' })
+  packageId!: string;
+
+  @Prop({ type: String, default: 'Signature Banquet' })
+  packageName!: string;
+
+  @Prop({ type: String, default: '' })
+  menuId!: string;
+
+  @Prop({ type: String, default: '' })
+  menuName!: string;
+
+  @Prop({
+    type: [
+      {
+        category: String,
+        description: String,
+        qty: Number,
+        unitPrice: Number,
+        unitCost: Number,
+        totalPrice: Number,
+        totalCost: Number,
+      },
+    ],
+    default: [],
+  })
+  lineItems!: Array<{
+    category: string;
+    description: string;
+    qty: number;
+    unitPrice: number;
+    unitCost: number;
+    totalPrice: number;
+    totalCost: number;
+  }>;
+
+  @Prop({ type: Number, default: 0 })
+  subtotal!: number;
+
+  @Prop({ type: Number, default: 13 })
+  taxRate!: number;
+
+  @Prop({ type: Number, default: 0 })
+  taxAmount!: number;
+
+  @Prop({ type: Number, required: true })
+  totalQuoteValue!: number;
+
+  @Prop({ type: Number, default: 0 })
+  estimatedCost!: number;
+
+  @Prop({ type: Number, default: 0 })
+  projectedMarginPct!: number;
+
+  @Prop({ type: String, default: '' })
+  validUntil!: string;
+
+  @Prop({ type: String, default: 'Draft' })
+  status!: 'Draft' | 'Sent' | 'Accepted' | 'Declined' | 'Converted';
+
+  @Prop({ type: String, default: '' })
+  convertedEventId!: string;
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const CateringQuoteSchema = SchemaFactory.createForClass(CateringQuote);
+
+@Schema({ timestamps: true })
+export class CateringContract extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  contractNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  eventId!: string;
+
+  @Prop({ type: String, default: '' })
+  quoteId!: string;
+
+  @Prop({ type: String, required: true })
+  eventName!: string;
+
+  @Prop({ type: String, required: true })
+  clientName!: string;
+
+  @Prop({ type: String, required: true })
+  eventDate!: string;
+
+  @Prop({ type: Number, required: true })
+  contractValue!: number;
+
+  @Prop({ type: Number, default: 0 })
+  depositRequired!: number;
+
+  @Prop({ type: Number, default: 0 })
+  depositPaid!: number;
+
+  @Prop({ type: String, default: '30% deposit due upon signing; balance 48h prior to event.' })
+  termsSummary!: string;
+
+  @Prop({ type: String, default: 'Full refund 14+ days prior; 50% credit 7-13 days prior.' })
+  cancellationPolicy!: string;
+
+  @Prop({ type: String, default: '' })
+  signedByClient!: string;
+
+  @Prop({ type: Date })
+  signedAt?: Date;
+
+  @Prop({ type: String, default: 'Draft' })
+  status!: 'Draft' | 'Sent for Signature' | 'Signed' | 'Completed' | 'Cancelled';
+}
+export const CateringContractSchema = SchemaFactory.createForClass(CateringContract);
+
+@Schema({ timestamps: true })
+export class CateringEquipment extends Document {
+  @Prop({ type: Types.ObjectId, ref: 'Tenant', required: true, index: true })
+  tenantId!: Types.ObjectId;
+
+  @Prop({ type: String, required: true })
+  itemCode!: string;
+
+  @Prop({ type: String, required: true })
+  name!: string;
+
+  @Prop({ type: String, default: 'Chafing & Heating' })
+  category!: 'Chafing & Heating' | 'Tableware & Glass' | 'Linen & Decor' | 'Bar & Beverage' | 'Transport & Warmers';
+
+  @Prop({ type: Number, default: 20 })
+  totalQty!: number;
+
+  @Prop({ type: Number, default: 0 })
+  allocatedQty!: number;
+
+  @Prop({ type: Number, default: 12 })
+  unitRentalRate!: number;
+
+  @Prop({ type: Number, default: 85 })
+  replacementCost!: number;
+
+  @Prop({ type: String, default: 'Excellent' })
+  condition!: 'Excellent' | 'Good' | 'Maintenance';
+
+  @Prop({ type: String, default: '' })
+  notes!: string;
+}
+export const CateringEquipmentSchema = SchemaFactory.createForClass(CateringEquipment);
 

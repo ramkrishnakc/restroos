@@ -120,6 +120,7 @@ const FEATURE_PATH_RULES: Array<{ prefix: string; featureKey: string }> = [
   { prefix: '/api/organization/payroll', featureKey: 'payroll' },
   { prefix: '/api/finance/payments', featureKey: 'finance' },
   { prefix: '/api/finance/accounts', featureKey: 'finance' },
+  { prefix: '/api/finance/accounting', featureKey: 'finance' },
   { prefix: '/api/finance/reconciliations', featureKey: 'finance' },
   { prefix: '/api/finance/customers', featureKey: 'customers' },
   { prefix: '/api/finance/campaigns', featureKey: 'customers' },

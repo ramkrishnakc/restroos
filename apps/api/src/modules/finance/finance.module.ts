@@ -67,6 +67,7 @@ import {
   User,
 } from '../../database/schemas.ts';
 import { GovernanceService } from '../governance/governance.module.ts';
+import { AccountingController } from './accounting.controller.ts';
 
 @Controller('api/finance')
 @UseGuards(AuthGuard)
@@ -1153,6 +1154,6 @@ export class FinanceController {
 }
 
 @Module({
-  controllers: [FinanceController],
+  controllers: [FinanceController, AccountingController],
 })
 export class FinanceModule {}

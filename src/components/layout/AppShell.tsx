@@ -18,6 +18,7 @@ import {
   FileText,
   FolderOpen,
   Globe,
+  Landmark,
   LayoutDashboard,
   LifeBuoy,
   Lock,
@@ -25,8 +26,11 @@ import {
   Megaphone,
   Menu,
   Package,
+  Percent,
   Plug,
+  Receipt,
   RefreshCw,
+  Scale,
   Shield,
   ShoppingBag,
   ShoppingCart,
@@ -85,6 +89,7 @@ const PLATFORM_MODE_SECTIONS: NavSection[] = [
     title: 'Platform Command',
     items: [
       { to: '/', label: 'Platform Overview', icon: <LayoutDashboard className="w-4 h-4" /> },
+      { to: '/analytics', label: 'Role Analytics', icon: <BarChart3 className="w-4 h-4" /> },
       { to: '/platform', label: 'Tenants, Plans & Security', icon: <Building2 className="w-4 h-4" /> },
       { to: '/support', label: 'Tenant Help Desk', icon: <LifeBuoy className="w-4 h-4" /> },
     ],
@@ -104,6 +109,11 @@ const NAV_SECTIONS: NavSection[] = [
     title: 'Overview',
     items: [
       { to: '/', label: 'Role Dashboard', icon: <LayoutDashboard className="w-4 h-4" /> },
+      {
+        to: '/analytics',
+        label: 'Role Analytics',
+        icon: <BarChart3 className="w-4 h-4" />,
+      },
       {
         to: '/support',
         label: 'Support Help Desk',
@@ -256,6 +266,60 @@ const NAV_SECTIONS: NavSection[] = [
         label: 'Org, Users & RBAC',
         icon: <UserCog className="w-4 h-4" />,
         requiredAnyPermissions: ['users:read', 'users:write', 'roles:manage'],
+      },
+    ],
+  },
+  {
+    title: 'Accounting',
+    items: [
+      {
+        to: '/accounting',
+        label: 'Accounting Overview',
+        icon: <Landmark className="w-4 h-4" />,
+        requiredAnyPermissions: ['accounting:read'],
+        featureKey: 'finance',
+      },
+      {
+        to: '/accounting/ledgers',
+        label: 'Accounting Ledgers',
+        icon: <BookOpen className="w-4 h-4" />,
+        requiredAnyPermissions: ['accounting:read'],
+        featureKey: 'finance',
+      },
+      {
+        to: '/accounting/chart-of-accounts',
+        label: 'Chart of Accounts',
+        icon: <Scale className="w-4 h-4" />,
+        requiredAnyPermissions: ['accounting:read'],
+        featureKey: 'finance',
+      },
+      {
+        to: '/accounting/invoices',
+        label: 'Invoices (AR & AP)',
+        icon: <Receipt className="w-4 h-4" />,
+        requiredAnyPermissions: ['accounting:read'],
+        featureKey: 'finance',
+      },
+      {
+        to: '/accounting/journals',
+        label: 'Journals',
+        icon: <FileText className="w-4 h-4" />,
+        requiredAnyPermissions: ['accounting:read'],
+        featureKey: 'finance',
+      },
+      {
+        to: '/accounting/periods',
+        label: 'Fiscal Periods',
+        icon: <CalendarClock className="w-4 h-4" />,
+        requiredAnyPermissions: ['accounting:read', 'periods:manage'],
+        featureKey: 'finance',
+      },
+      {
+        to: '/accounting/taxes',
+        label: 'Taxes & VAT',
+        icon: <Percent className="w-4 h-4" />,
+        requiredAnyPermissions: ['accounting:read', 'taxes:manage'],
+        featureKey: 'finance',
       },
     ],
   },
@@ -507,7 +571,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const handleTenantChange = async (value: string) => {
     if (value === '__PLATFORM__') {
       await dispatch(switchToPlatformModeThunk() as never);
-      const platformPaths = ['/', '/platform', '/support', '/integrations', '/notifications', '/profile'];
+      const platformPaths = ['/', '/analytics', '/platform', '/support', '/integrations', '/notifications', '/profile'];
       if (!platformPaths.includes(location.pathname)) {
         navigate('/');
       }

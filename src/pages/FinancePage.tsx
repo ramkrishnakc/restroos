@@ -1,13 +1,14 @@
 import type { PaginationMeta } from '@restro/shared';
-import { Plus, Printer } from 'lucide-react';
+import { Landmark, Plus, Printer } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { IrdBillModal } from '../components/billing/IrdBillModal';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
-import { selectActiveTenant } from '../store/selectors';
+import { selectActiveTenant, selectAuthUser } from '../store/selectors';
 import { useCurrency } from '../utils/currency';
 
 interface PaymentRow {
@@ -33,6 +34,10 @@ interface AccountRow {
 
 export function FinancePage() {
   const tenant = useAppSelector(selectActiveTenant);
+  const user = useAppSelector(selectAuthUser);
+  const canViewAccounting = Boolean(
+    user?.permissions?.includes('accounting:read') || user?.permissions?.includes('platform:manage'),
+  );
   const { format, symbol } = useCurrency();
   const [tab, setTab] = useState<'payments' | 'accounts'>('payments');
   const [payments, setPayments] = useState<PaymentRow[]>([]);
@@ -134,12 +139,23 @@ export function FinancePage() {
         title="Payments & Financial Accounts"
         subtitle="Audit captured terminal settlements, print IRD VAT bills, issue refunds, and inspect your Chart of Accounts."
         actions={
-          tab === 'accounts' ? (
-            <button type="button" onClick={() => setModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg">
-              <Plus className="w-4 h-4" />
-              <span>Add Ledger Account</span>
-            </button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            {canViewAccounting && (
+              <Link
+                to="/accounting"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
+              >
+                <Landmark className="w-3.5 h-3.5" />
+                <span>Accounting Suite</span>
+              </Link>
+            )}
+            {tab === 'accounts' && (
+              <button type="button" onClick={() => setModalOpen(true)} className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg">
+                <Plus className="w-4 h-4" />
+                <span>Add Ledger Account</span>
+              </button>
+            )}
+          </div>
         }
       />
 

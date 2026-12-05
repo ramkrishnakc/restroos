@@ -97,6 +97,19 @@ import {
   UnitOfMeasurement,
   User,
   Warehouse,
+  FiscalPeriod,
+  JournalEntry,
+  AccountingInvoice,
+  BankReconciliationStatement,
+  TaxFiling,
+  DeliveryDriver,
+  DeliveryPartner,
+  CateringInquiry,
+  CateringPackage,
+  CateringMenu,
+  CateringQuote,
+  CateringContract,
+  CateringEquipment,
 } from './schemas.ts';
 
 @Injectable()
@@ -238,7 +251,33 @@ export class SeedService implements OnModuleInit {
     @Inject(getModelToken(PlatformBroadcast.name))
     private readonly broadcastModel: Model<PlatformBroadcast>,
     @Inject(getModelToken(PlatformGlobalSettings.name))
-    private readonly globalSettingsModel: Model<PlatformGlobalSettings>
+    private readonly globalSettingsModel: Model<PlatformGlobalSettings>,
+    @Inject(getModelToken(FiscalPeriod.name))
+    private readonly fiscalPeriodModel: Model<FiscalPeriod>,
+    @Inject(getModelToken(JournalEntry.name))
+    private readonly journalModel: Model<JournalEntry>,
+    @Inject(getModelToken(AccountingInvoice.name))
+    private readonly accInvoiceModel: Model<AccountingInvoice>,
+    @Inject(getModelToken(BankReconciliationStatement.name))
+    private readonly bankReconModel: Model<BankReconciliationStatement>,
+    @Inject(getModelToken(TaxFiling.name))
+    private readonly taxFilingModel: Model<TaxFiling>,
+    @Inject(getModelToken(DeliveryDriver.name))
+    private readonly driverModel: Model<DeliveryDriver>,
+    @Inject(getModelToken(DeliveryPartner.name))
+    private readonly partnerModel: Model<DeliveryPartner>,
+    @Inject(getModelToken(CateringInquiry.name))
+    private readonly catInquiryModel: Model<CateringInquiry>,
+    @Inject(getModelToken(CateringPackage.name))
+    private readonly catPackageModel: Model<CateringPackage>,
+    @Inject(getModelToken(CateringMenu.name))
+    private readonly catMenuModel: Model<CateringMenu>,
+    @Inject(getModelToken(CateringQuote.name))
+    private readonly catQuoteModel: Model<CateringQuote>,
+    @Inject(getModelToken(CateringContract.name))
+    private readonly catContractModel: Model<CateringContract>,
+    @Inject(getModelToken(CateringEquipment.name))
+    private readonly catEquipmentModel: Model<CateringEquipment>
   ) {}
 
   async onModuleInit(): Promise<void> {
@@ -6164,6 +6203,1257 @@ export class SeedService implements OnModuleInit {
               reconciledBy: 'Liam Gallagher',
             },
           ]);
+        }
+      }
+    }
+
+    await this.seedAccountingDeliveryCatering();
+  }
+
+  private async seedAccountingDeliveryCatering(): Promise<void> {
+    const tenants = await this.tenantModel.find().lean().exec();
+    for (const tenant of tenants) {
+      const branches = await this.branchModel
+        .find({ tenantId: tenant._id })
+        .sort({ isFlagship: -1, createdAt: 1 })
+        .lean()
+        .exec();
+      const mainBranch = branches[0];
+
+      // 1. Ensure standard Chart of Accounts control accounts exist
+      const existingAccounts = await this.accountModel.find({ tenantId: tenant._id }).exec();
+      const byCode = new Map(existingAccounts.map((a) => [a.code, a]));
+
+      const requiredAccounts: Array<{
+        code: string;
+        name: string;
+        accountType: 'Asset' | 'Liability' | 'Revenue' | 'Expense' | 'Equity';
+        subtype: string;
+        normalBalance: 'Debit' | 'Credit';
+        balance: number;
+        description: string;
+      }> = [
+        {
+          code: '1010',
+          name: 'Operating Bank Checking',
+          accountType: 'Asset',
+          subtype: 'Cash & Bank',
+          normalBalance: 'Debit',
+          balance: 48200,
+          description: 'Primary commercial checking and QR/card settlement account',
+        },
+        {
+          code: '1020',
+          name: 'POS Cash Drawer Clearing',
+          accountType: 'Asset',
+          subtype: 'Cash on Hand',
+          normalBalance: 'Debit',
+          balance: 4250,
+          description: 'Register floats and undeposited cash tills',
+        },
+        {
+          code: '1100',
+          name: 'Accounts Receivable',
+          accountType: 'Asset',
+          subtype: 'Receivables',
+          normalBalance: 'Debit',
+          balance: 14650,
+          description: 'Corporate catering & B2B customer invoices receivable',
+        },
+        {
+          code: '2010',
+          name: 'Accounts Payable',
+          accountType: 'Liability',
+          subtype: 'Payables',
+          normalBalance: 'Credit',
+          balance: 9420,
+          description: 'Supplier & vendor bills payable',
+        },
+        {
+          code: '2200',
+          name: 'VAT & Sales Tax Payable',
+          accountType: 'Liability',
+          subtype: 'Tax Liability',
+          normalBalance: 'Credit',
+          balance: 3890,
+          description: 'IRD output VAT collected net of input tax credits',
+        },
+        {
+          code: '3000',
+          name: 'Owner Equity & Retained Earnings',
+          accountType: 'Equity',
+          subtype: 'Equity',
+          normalBalance: 'Credit',
+          balance: 52000,
+          description: 'Shareholder capital and accumulated hospitality profits',
+        },
+        {
+          code: '4000',
+          name: 'Dine-In & POS Sales Revenue',
+          accountType: 'Revenue',
+          subtype: 'Operating Revenue',
+          normalBalance: 'Credit',
+          balance: 68400,
+          description: 'Core restaurant, bar, and bakery POS revenue',
+        },
+        {
+          code: '4100',
+          name: 'Catering & Events Revenue',
+          accountType: 'Revenue',
+          subtype: 'Event Revenue',
+          normalBalance: 'Credit',
+          balance: 19500,
+          description: 'Banquet packages, off-site catering, and contract deposits',
+        },
+        {
+          code: '5000',
+          name: 'Food, Beverage & Packaging COGS',
+          accountType: 'Expense',
+          subtype: 'Cost of Goods Sold',
+          normalBalance: 'Debit',
+          balance: 22450,
+          description: 'Direct kitchen ingredients, coffee beans, and packaging cost',
+        },
+        {
+          code: '5200',
+          name: 'Hospitality Payroll & Benefits Expense',
+          accountType: 'Expense',
+          subtype: 'Payroll Expense',
+          normalBalance: 'Debit',
+          balance: 21300,
+          description: 'Staff salaries, shift overtime, and service payroll',
+        },
+        {
+          code: '5400',
+          name: 'Delivery Commissions & Fleet Expense',
+          accountType: 'Expense',
+          subtype: 'Operating Expense',
+          normalBalance: 'Debit',
+          balance: 3420,
+          description: 'Third-party aggregator commissions and courier dispatch fees',
+        },
+      ];
+
+      for (const spec of requiredAccounts) {
+        const found = byCode.get(spec.code);
+        if (!found) {
+          await this.accountModel.create({
+            tenantId: tenant._id,
+            code: spec.code,
+            name: spec.name,
+            accountType: spec.accountType,
+            subtype: spec.subtype,
+            normalBalance: spec.normalBalance,
+            balance: spec.balance,
+            description: spec.description,
+            isSystem: true,
+            status: 'Active',
+          });
+        } else if (!found.normalBalance || found.normalBalance !== spec.normalBalance || !found.subtype) {
+          found.subtype = found.subtype || spec.subtype;
+          found.normalBalance = spec.normalBalance;
+          found.description = found.description || spec.description;
+          found.isSystem = true;
+          await found.save();
+        }
+      }
+
+      const existingJournalCount = await this.journalModel.countDocuments({ tenantId: tenant._id }).exec();
+      if (existingJournalCount === 0) {
+        const allAccs = await this.accountModel.find({ tenantId: tenant._id }).exec();
+        const debitSum = allAccs
+          .filter((a) => a.accountType === 'Asset' || a.accountType === 'Expense')
+          .reduce((s, a) => s + Number(a.balance || 0), 0);
+        const nonEquityCreditSum = allAccs
+          .filter(
+            (a) =>
+              (a.accountType === 'Liability' || a.accountType === 'Revenue') &&
+              a.code !== '3000',
+          )
+          .reduce((s, a) => s + Number(a.balance || 0), 0);
+        const equityAcc = allAccs.find((a) => a.code === '3000');
+        if (equityAcc) {
+          equityAcc.balance = Number(Math.max(0, debitSum - nonEquityCreditSum).toFixed(2));
+          await equityAcc.save();
+        }
+      }
+
+      // 2. Fiscal Periods
+      if ((await this.fiscalPeriodModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.fiscalPeriodModel.create([
+          {
+            tenantId: tenant._id,
+            code: '2026-10',
+            name: 'October 2026',
+            startDate: '2026-10-01',
+            endDate: '2026-10-31',
+            status: 'Locked',
+            closedBy: 'Elena Vance',
+            closedAt: new Date('2026-11-04T10:00:00Z'),
+            notes: 'Audited and locked after IRD VAT filing',
+          },
+          {
+            tenantId: tenant._id,
+            code: '2026-11',
+            name: 'November 2026',
+            startDate: '2026-11-01',
+            endDate: '2026-11-30',
+            status: 'Soft-Closed',
+            closedBy: 'Aria Sterling',
+            closedAt: new Date('2026-12-02T09:30:00Z'),
+            notes: 'Awaiting final bank statement fee review',
+          },
+          {
+            tenantId: tenant._id,
+            code: '2026-12',
+            name: 'December 2026',
+            startDate: '2026-12-01',
+            endDate: '2026-12-31',
+            status: 'Open',
+            notes: 'Active operating fiscal period',
+          },
+          {
+            tenantId: tenant._id,
+            code: '2027-01',
+            name: 'January 2027',
+            startDate: '2027-01-01',
+            endDate: '2027-01-31',
+            status: 'Open',
+            notes: 'Upcoming Q1 fiscal period',
+          },
+        ]);
+      }
+
+      const periods = await this.fiscalPeriodModel.find({ tenantId: tenant._id }).lean().exec();
+      const decPeriod = periods.find((p) => p.code === '2026-12') ?? periods[0];
+      const novPeriod = periods.find((p) => p.code === '2026-11') ?? periods[0];
+      const accounts = await this.accountModel.find({ tenantId: tenant._id }).lean().exec();
+      const accByCode = new Map(accounts.map((a) => [a.code, a]));
+
+      // 3. Seed Journal Entries
+      if ((await this.journalModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        const jLine = (code: string, debit: number, credit: number, description: string) => {
+          const acc = accByCode.get(code);
+          return {
+            accountId: acc ? String(acc._id) : '',
+            accountCode: code,
+            accountName: acc?.name ?? code,
+            accountType: acc?.accountType ?? 'Asset',
+            debit,
+            credit,
+            description,
+          };
+        };
+
+        await this.journalModel.create([
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            entryNumber: 'JRN-2026-101',
+            entryDate: '2026-11-28',
+            periodId: novPeriod ? String(novPeriod._id) : '',
+            periodCode: '2026-11',
+            referenceType: 'POS Sale',
+            referenceNumber: 'POS-CLOSE-1128',
+            memo: 'Consolidated POS & QR settlement revenue summary',
+            lines: [
+              jLine('1010', 14125, 0, 'Card & QR bank settlement deposits'),
+              jLine('4000', 0, 12500, 'Net dine-in & takeaway sales'),
+              jLine('2200', 0, 1625, 'Output VAT 13% on taxable sales'),
+            ],
+            totalDebit: 14125,
+            totalCredit: 14125,
+            status: 'Posted',
+            postedBy: 'Elena Vance',
+            postedAt: new Date('2026-11-28T23:15:00Z'),
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            entryNumber: 'JRN-2026-102',
+            entryDate: '2026-12-01',
+            periodId: decPeriod ? String(decPeriod._id) : '',
+            periodCode: '2026-12',
+            referenceType: 'Procurement',
+            referenceNumber: 'PO-2026-441',
+            memo: 'Central pantry wholesale produce & coffee restock',
+            lines: [
+              jLine('5000', 4200, 0, 'Culinary ingredients & beverage COGS'),
+              jLine('2200', 546, 0, 'Input VAT claimable on supplier bill'),
+              jLine('2010', 0, 4746, 'Vendor payable Net 15'),
+            ],
+            totalDebit: 4746,
+            totalCredit: 4746,
+            status: 'Posted',
+            postedBy: 'Aria Sterling',
+            postedAt: new Date('2026-12-01T14:20:00Z'),
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            entryNumber: 'JRN-2026-103',
+            entryDate: '2026-12-03',
+            periodId: decPeriod ? String(decPeriod._id) : '',
+            periodCode: '2026-12',
+            referenceType: 'Payroll',
+            referenceNumber: 'PAY-DEC-01',
+            memo: 'Early December kitchen & floor payroll accrual',
+            lines: [
+              jLine('5200', 8400, 0, 'Gross hospitality payroll'),
+              jLine('1010', 0, 8400, 'Direct bank payroll disbursement'),
+            ],
+            totalDebit: 8400,
+            totalCredit: 8400,
+            status: 'Posted',
+            postedBy: 'Priya Sharma',
+            postedAt: new Date('2026-12-03T11:00:00Z'),
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            entryNumber: 'JRN-2026-104',
+            entryDate: '2026-12-05',
+            periodId: decPeriod ? String(decPeriod._id) : '',
+            periodCode: '2026-12',
+            referenceType: 'Adjustment',
+            referenceNumber: 'ADJ-INV-1205',
+            memo: 'Draft spoilage & glassware breakage adjustment for review',
+            lines: [
+              jLine('5000', 380, 0, 'Beverage & glassware write-off'),
+              jLine('1020', 0, 380, 'Petty cash & breakage reserve'),
+            ],
+            totalDebit: 380,
+            totalCredit: 380,
+            status: 'Draft',
+          },
+        ]);
+      }
+
+      // 4. Accounting Invoices (AR & AP)
+      if ((await this.accInvoiceModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.accInvoiceModel.create([
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            invoiceNumber: 'INV-AR-2026-301',
+            invoiceDirection: 'Receivable',
+            counterpartyName: 'Himalayan Tech Summit Org',
+            counterpartyTaxId: '601948221',
+            counterpartyEmail: 'accounts@himalayansummit.org',
+            issueDate: '2026-12-01',
+            dueDate: '2026-12-16',
+            fiscalPeriodCode: '2026-12',
+            sourceReference: 'CAT-EVT-101',
+            lines: [
+              {
+                description: 'Executive 180-Guest Gala Catering Deposit & Package',
+                accountCode: '4100',
+                qty: 180,
+                unitPrice: 55,
+                taxRate: 13,
+                lineSubtotal: 9900,
+                lineTax: 1287,
+                lineTotal: 11187,
+              },
+            ],
+            subtotal: 9900,
+            taxAmount: 1287,
+            totalAmount: 11187,
+            paidAmount: 4500,
+            balanceDue: 6687,
+            status: 'Partially Paid',
+            irdSynced: true,
+            notes: 'Deposit received via corporate bank transfer; balance due 48h pre-event',
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            invoiceNumber: 'INV-AR-2026-302',
+            invoiceDirection: 'Receivable',
+            counterpartyName: 'Meridian Venture Partners',
+            counterpartyTaxId: '604421009',
+            counterpartyEmail: 'finance@meridianvp.com',
+            issueDate: '2026-11-12',
+            dueDate: '2026-11-27',
+            fiscalPeriodCode: '2026-11',
+            sourceReference: 'CORP-DINNER-88',
+            lines: [
+              {
+                description: 'Private Chef Tasting Menu (42 Executives)',
+                accountCode: '4100',
+                qty: 42,
+                unitPrice: 85,
+                taxRate: 13,
+                lineSubtotal: 3570,
+                lineTax: 464.1,
+                lineTotal: 4034.1,
+              },
+            ],
+            subtotal: 3570,
+            taxAmount: 464.1,
+            totalAmount: 4034.1,
+            paidAmount: 0,
+            balanceDue: 4034.1,
+            status: 'Overdue',
+            irdSynced: true,
+            notes: 'Follow-up reminder sent to Meridian finance desk',
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            invoiceNumber: 'INV-AP-2026-801',
+            invoiceDirection: 'Payable',
+            counterpartyName: 'Alpine Organic Farms Co-op',
+            counterpartyTaxId: '309112450',
+            counterpartyEmail: 'billing@alpineorganic.com',
+            issueDate: '2026-12-02',
+            dueDate: '2026-12-17',
+            fiscalPeriodCode: '2026-12',
+            sourceReference: 'PO-2026-441',
+            lines: [
+              {
+                description: 'Heirloom Produce, Herbs & Specialty Dairy',
+                accountCode: '5000',
+                qty: 1,
+                unitPrice: 4200,
+                taxRate: 13,
+                lineSubtotal: 4200,
+                lineTax: 546,
+                lineTotal: 4746,
+              },
+            ],
+            subtotal: 4200,
+            taxAmount: 546,
+            totalAmount: 4746,
+            paidAmount: 0,
+            balanceDue: 4746,
+            status: 'Issued',
+            irdSynced: true,
+            notes: 'Net 15 wholesale kitchen supply invoice',
+          },
+        ]);
+      }
+
+      // 5. Bank Reconciliation Statements
+      if ((await this.bankReconModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.bankReconModel.create([
+          {
+            tenantId: tenant._id,
+            statementNumber: 'BNK-STMT-2026-12A',
+            accountId: accByCode.get('1010') ? String(accByCode.get('1010')!._id) : '',
+            accountCode: '1010',
+            accountName: accByCode.get('1010')?.name ?? 'Operating Bank Checking',
+            statementDate: '2026-12-05',
+            statementPeriod: '2026-12',
+            openingBookBalance: 44100,
+            closingStatementBalance: 48200,
+            clearedBalance: 47940,
+            difference: 260,
+            lines: [
+              {
+                lineId: 'BNK-L1',
+                txDate: '2026-12-01',
+                description: 'QR & Card Terminal Batch Settlement #409',
+                reference: 'SETTLE-409',
+                amount: 8240,
+                type: 'Deposit',
+                matchedJournalNumber: 'JRN-2026-101',
+                isCleared: true,
+              },
+              {
+                lineId: 'BNK-L2',
+                txDate: '2026-12-02',
+                description: 'Himalayan Tech Summit Catering Deposit Wire',
+                reference: 'WIRE-HTM-4500',
+                amount: 4500,
+                type: 'Deposit',
+                matchedJournalNumber: 'INV-AR-2026-301',
+                isCleared: true,
+              },
+              {
+                lineId: 'BNK-L3',
+                txDate: '2026-12-03',
+                description: 'Hospitality Payroll Batch ACH',
+                reference: 'ACH-PAY-1203',
+                amount: 8400,
+                type: 'Withdrawal',
+                matchedJournalNumber: 'JRN-2026-103',
+                isCleared: true,
+              },
+              {
+                lineId: 'BNK-L4',
+                txDate: '2026-12-04',
+                description: 'Aggregator Payout Adjustment / Gateway Fee',
+                reference: 'FEE-GW-260',
+                amount: 260,
+                type: 'Deposit',
+                matchedJournalNumber: '',
+                isCleared: false,
+              },
+            ],
+            status: 'In Progress',
+          },
+        ]);
+      }
+
+      // 6. Tax Filings
+      if ((await this.taxFilingModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.taxFilingModel.create([
+          {
+            tenantId: tenant._id,
+            filingNumber: 'VAT-2026-10',
+            periodCode: '2026-10',
+            taxAuthority: 'IRD VAT Return (13%)',
+            taxableSales: 54200,
+            outputVat: 7046,
+            taxablePurchases: 21400,
+            inputVat: 2782,
+            adjustments: 0,
+            netTaxPayable: 4264,
+            status: 'Paid',
+            filedBy: 'Elena Vance',
+            filedAt: new Date('2026-11-18T11:30:00Z'),
+            paymentRef: 'IRD-CHALLAN-99401',
+            notes: 'October VAT return filed and settled on time',
+          },
+          {
+            tenantId: tenant._id,
+            filingNumber: 'VAT-2026-11',
+            periodCode: '2026-11',
+            taxAuthority: 'IRD VAT Return (13%)',
+            taxableSales: 61800,
+            outputVat: 8034,
+            taxablePurchases: 24500,
+            inputVat: 3185,
+            adjustments: -120,
+            netTaxPayable: 4729,
+            status: 'Filed',
+            filedBy: 'Aria Sterling',
+            filedAt: new Date('2026-12-04T15:10:00Z'),
+            notes: 'Submitted to IRD portal; treasury remittance queued',
+          },
+        ]);
+      }
+
+      // 7. Delivery Drivers & Partners + Enrich DeliveryJobs
+      if ((await this.partnerModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.partnerModel.create([
+          {
+            tenantId: tenant._id,
+            partnerCode: 'PRT-FLEET',
+            name: 'RestroOS Fleet',
+            partnerType: 'Internal Fleet',
+            commissionPct: 0,
+            avgPickupMinutes: 8,
+            slaMinutes: 30,
+            webhookEndpoint: 'internal://dispatch/fleet',
+            supportPhone: '+1 (800) 555-0140',
+            status: 'Connected',
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            partnerCode: 'PRT-UBER',
+            name: 'UberDirect',
+            partnerType: 'Aggregator',
+            commissionPct: 16,
+            avgPickupMinutes: 11,
+            slaMinutes: 35,
+            webhookEndpoint: 'https://api.uber.com/v1/eats/webhook',
+            supportPhone: '+1 (800) 555-0177',
+            status: 'Connected',
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            partnerCode: 'PRT-DASH',
+            name: 'DoorDash Drive',
+            partnerType: '3P Courier',
+            commissionPct: 14,
+            avgPickupMinutes: 13,
+            slaMinutes: 38,
+            webhookEndpoint: 'https://openapi.doordash.com/drive/v2/hooks',
+            supportPhone: '+1 (855) 973-1040',
+            status: 'Connected',
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            partnerCode: 'PRT-PATHAO',
+            name: 'Pathao Food Express',
+            partnerType: 'Aggregator',
+            commissionPct: 18,
+            avgPickupMinutes: 12,
+            slaMinutes: 35,
+            webhookEndpoint: 'https://api.pathao.com/food/dispatch',
+            supportPhone: '+977 01-5970099',
+            status: 'Connected',
+            isActive: true,
+          },
+        ]);
+      }
+
+      if ((await this.driverModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.driverModel.create([
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            branchName: mainBranch?.name ?? 'Main Branch',
+            driverCode: 'DRV-101',
+            fullName: 'Rohan Thapa',
+            phone: '+977 980-1122334',
+            email: 'rohan.rider@restroos.com',
+            vehicleType: 'Motorbike',
+            vehiclePlate: 'BA-92-PA-4410',
+            zone: 'Downtown & Heritage Core',
+            status: 'On Delivery',
+            activeJobCount: 1,
+            completedCount: 142,
+            onTimeRate: 97,
+            rating: 4.9,
+            currentLocationLabel: 'En route via Durbar Marg',
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            branchName: mainBranch?.name ?? 'Main Branch',
+            driverCode: 'DRV-102',
+            fullName: 'Samira Gurung',
+            phone: '+977 980-4455667',
+            email: 'samira.rider@restroos.com',
+            vehicleType: 'E-Bike',
+            vehiclePlate: 'EV-04-KT-118',
+            zone: 'Midtown & Embassy District',
+            status: 'Available',
+            activeJobCount: 0,
+            completedCount: 118,
+            onTimeRate: 98,
+            rating: 4.95,
+            currentLocationLabel: mainBranch?.name ?? 'Main Dispatch Bay',
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            branchName: mainBranch?.name ?? 'Main Branch',
+            driverCode: 'DRV-103',
+            fullName: 'Kiran Maharjan',
+            phone: '+977 984-7788990',
+            email: 'kiran.rider@restroos.com',
+            vehicleType: 'Scooter',
+            vehiclePlate: 'BA-88-PA-7721',
+            zone: 'Lakeside & South Ring',
+            status: 'Available',
+            activeJobCount: 0,
+            completedCount: 95,
+            onTimeRate: 94,
+            rating: 4.8,
+            currentLocationLabel: mainBranch?.name ?? 'Main Dispatch Bay',
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            branchName: mainBranch?.name ?? 'Main Branch',
+            driverCode: 'DRV-104',
+            fullName: 'Mateo Alvarez',
+            phone: '+1 (212) 555-0164',
+            email: 'mateo.driver@restroos.com',
+            vehicleType: 'Car',
+            vehiclePlate: 'NYC-4092-R',
+            zone: 'Catering & Bulk Vans',
+            status: 'Break',
+            activeJobCount: 0,
+            completedCount: 64,
+            onTimeRate: 96,
+            rating: 4.85,
+            currentLocationLabel: 'Staging Lot B',
+            isActive: true,
+          },
+        ]);
+      }
+
+      const drivers = await this.driverModel.find({ tenantId: tenant._id }).lean().exec();
+      const partners = await this.partnerModel.find({ tenantId: tenant._id }).lean().exec();
+      const jobs = await this.deliveryModel.find({ tenantId: tenant._id }).exec();
+      if (jobs.length === 0) {
+        const d0 = drivers[0];
+        const d1 = drivers[1];
+        const p0 = partners[0];
+        const p1 = partners[1];
+        await this.deliveryModel.create([
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            branchName: mainBranch?.name ?? 'Main Branch',
+            trackingCode: 'TRK-88201',
+            orderNumber: 'ORD-DLV-201',
+            customerName: 'Ananya Shrestha',
+            customerPhone: '+977 981-3344556',
+            pickupAddress: mainBranch?.address || 'Flagship Kitchen Dispatch Bay',
+            deliveryAddress: 'Lazimpat Diplomatic Lane 14',
+            provider: p0?.name ?? 'RestroOS Fleet',
+            partnerId: p0 ? String(p0._id) : '',
+            driverId: d0 ? String(d0._id) : '',
+            riderName: d0?.fullName ?? 'Rohan Thapa',
+            riderPhone: d0?.phone ?? '+977 980-1122334',
+            etaMinutes: 12,
+            deliveryFee: 5.5,
+            orderTotal: 64.5,
+            paymentStatus: 'Paid',
+            priority: 'Priority',
+            assignedAt: new Date(Date.now() - 18 * 60 * 1000),
+            pickedUpAt: new Date(Date.now() - 8 * 60 * 1000),
+            status: 'Out for Delivery',
+            trackingEvents: [
+              {
+                stage: 'Pending Pickup',
+                label: 'Dispatch ticket created from kitchen pass',
+                locationNote: mainBranch?.name ?? 'Main Kitchen',
+                actor: 'KDS Pass',
+                timestamp: new Date(Date.now() - 22 * 60 * 1000),
+              },
+              {
+                stage: 'Assigned',
+                label: `Assigned to ${d0?.fullName ?? 'Rohan Thapa'}`,
+                locationNote: 'Dispatch Desk',
+                actor: 'Devon Ortiz',
+                timestamp: new Date(Date.now() - 18 * 60 * 1000),
+              },
+              {
+                stage: 'Out for Delivery',
+                label: 'Rider departed kitchen bay',
+                locationNote: 'Durbar Marg Corridor',
+                actor: d0?.fullName ?? 'Rohan Thapa',
+                timestamp: new Date(Date.now() - 8 * 60 * 1000),
+              },
+            ],
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            branchName: mainBranch?.name ?? 'Main Branch',
+            trackingCode: 'TRK-88202',
+            orderNumber: 'ORD-DLV-202',
+            customerName: 'Daniel Mercer',
+            customerPhone: '+1 (212) 555-0133',
+            pickupAddress: mainBranch?.address || 'Flagship Kitchen Dispatch Bay',
+            deliveryAddress: '780 Parkview Tower Suite 9B',
+            provider: p1?.name ?? 'UberDirect',
+            partnerId: p1 ? String(p1._id) : '',
+            riderName: 'Pending Assignment',
+            etaMinutes: 25,
+            deliveryFee: 4.5,
+            orderTotal: 48.0,
+            paymentStatus: 'Paid',
+            priority: 'Standard',
+            status: 'Pending Pickup',
+            trackingEvents: [
+              {
+                stage: 'Pending Pickup',
+                label: 'Order bagged at thermal pass, awaiting courier',
+                locationNote: mainBranch?.name ?? 'Main Kitchen',
+                actor: 'System Dispatch',
+                timestamp: new Date(Date.now() - 6 * 60 * 1000),
+              },
+            ],
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            branchName: mainBranch?.name ?? 'Main Branch',
+            trackingCode: 'TRK-88198',
+            orderNumber: 'ORD-DLV-198',
+            customerName: 'Nisha Kapoor',
+            customerPhone: '+977 985-2211990',
+            pickupAddress: mainBranch?.address || 'Flagship Kitchen Dispatch Bay',
+            deliveryAddress: 'Jhamsikhel Garden Villa 7',
+            provider: p0?.name ?? 'RestroOS Fleet',
+            partnerId: p0 ? String(p0._id) : '',
+            driverId: d1 ? String(d1._id) : '',
+            riderName: d1?.fullName ?? 'Samira Gurung',
+            riderPhone: d1?.phone ?? '',
+            etaMinutes: 0,
+            deliveryFee: 5.0,
+            orderTotal: 92.4,
+            paymentStatus: 'Paid',
+            priority: 'VIP',
+            assignedAt: new Date(Date.now() - 75 * 60 * 1000),
+            pickedUpAt: new Date(Date.now() - 65 * 60 * 1000),
+            deliveredAt: new Date(Date.now() - 42 * 60 * 1000),
+            status: 'Delivered',
+            proofOfDelivery: {
+              recipientName: 'Nisha Kapoor',
+              method: 'Handed to Guest + Photo',
+              note: 'Delivered warm with extra chutney packs',
+              timestamp: new Date(Date.now() - 42 * 60 * 1000),
+            },
+            trackingEvents: [
+              {
+                stage: 'Pending Pickup',
+                label: 'Ticket queued for thermal packaging',
+                locationNote: mainBranch?.name ?? 'Main Kitchen',
+                actor: 'System',
+                timestamp: new Date(Date.now() - 80 * 60 * 1000),
+              },
+              {
+                stage: 'Delivered',
+                label: 'Handed to Nisha Kapoor',
+                locationNote: 'Jhamsikhel Garden Villa 7',
+                actor: d1?.fullName ?? 'Samira Gurung',
+                timestamp: new Date(Date.now() - 42 * 60 * 1000),
+              },
+            ],
+          },
+        ]);
+      } else {
+        for (let idx = 0; idx < jobs.length; idx++) {
+          const j = jobs[idx]!;
+          let dirty = false;
+          if (!j.trackingCode) {
+            j.trackingCode = `TRK-${String(88100 + idx)}`;
+            dirty = true;
+          }
+          if (!j.branchName && mainBranch) {
+            j.branchName = mainBranch.name;
+            dirty = true;
+          }
+          if (!j.trackingEvents || j.trackingEvents.length === 0) {
+            j.trackingEvents = [
+              {
+                stage: j.status || 'Pending Pickup',
+                label: `Job tracked at stage: ${j.status || 'Pending Pickup'}`,
+                locationNote: j.deliveryAddress,
+                actor: j.riderName || 'Dispatch',
+                timestamp: new Date(),
+              },
+            ];
+            dirty = true;
+          }
+          if (dirty) await j.save();
+        }
+      }
+
+      // 8. Catering Suite Catalogs & Workflow
+      if ((await this.catPackageModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.catPackageModel.create([
+          {
+            tenantId: tenant._id,
+            packageCode: 'PKG-ESS',
+            name: 'Essential Executive Luncheon',
+            tier: 'Essential',
+            pricePerGuest: 38,
+            costPerGuest: 14,
+            minGuests: 20,
+            serviceStyle: 'Buffet',
+            includedCourses: ['Artisan Salad', '2 Hot Entrees', 'Hearth Breads', 'Seasonal Tart'],
+            includedEquipment: ['Brass Chafing Dishes', 'Bamboo Serving Ware'],
+            staffRatioGuestsPerServer: 20,
+            description: 'Streamlined boardroom and corporate workshop buffet spread.',
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            packageCode: 'PKG-SIG',
+            name: 'Signature Heritage Banquet',
+            tier: 'Signature',
+            pricePerGuest: 58,
+            costPerGuest: 21,
+            minGuests: 40,
+            serviceStyle: 'Plated',
+            includedCourses: ['Passed Canapes', 'Appetizer', 'Dual Entree', 'Artisan Dessert', 'Espresso Bar'],
+            includedEquipment: ['Copper Chafers', 'Crystal Stemware', 'Ivory Table Linens'],
+            staffRatioGuestsPerServer: 14,
+            description: 'Full-service plated banquet tailored for galas and milestone celebrations.',
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            packageCode: 'PKG-ROY',
+            name: 'Royal Chef Tasting & Live Grill',
+            tier: 'Royal',
+            pricePerGuest: 88,
+            costPerGuest: 31,
+            minGuests: 50,
+            serviceStyle: 'Cocktail & Canapés',
+            includedCourses: ['Raw & Tartare Station', 'Wood-Fired Live Carving', '5-Course Tasting', 'Craft Cocktail Bar'],
+            includedEquipment: ['Portable Wood-Fire Grill', 'Custom Marble Buffet', 'Riedel Glassware'],
+            staffRatioGuestsPerServer: 10,
+            description: 'White-glove culinary theatre with live chef stations and sommelier service.',
+            isActive: true,
+          },
+        ]);
+      }
+
+      if ((await this.catMenuModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.catMenuModel.create([
+          {
+            tenantId: tenant._id,
+            menuCode: 'CMN-GALA',
+            name: 'Autumn Spice & Hearth Gala Menu',
+            cuisineStyle: 'Modern Himalayan & Continental',
+            courseType: '3-Course Plated Banquet',
+            pricePerGuest: 58,
+            foodCostPerGuest: 19.5,
+            items: [
+              { name: 'Roasted Cauliflower & Saffron Veloute', course: 'Starter', dietaryTag: 'GF, Veg', allergens: 'Dairy', portionNote: '180ml' },
+              { name: 'Charred Lamb Medallions with Timur Jus', course: 'Main', dietaryTag: 'GF', allergens: 'None', portionNote: '220g' },
+              { name: 'Truffle Wild Mushroom Risotto', course: 'Main (Veg)', dietaryTag: 'GF, Veg', allergens: 'Dairy', portionNote: '240g' },
+              { name: 'Dark Chocolate Cardamom Marquise', course: 'Dessert', dietaryTag: 'Veg', allergens: 'Dairy, Eggs', portionNote: '120g' },
+            ],
+            isActive: true,
+          },
+          {
+            tenantId: tenant._id,
+            menuCode: 'CMN-BRUNCH',
+            name: 'Artisan Bakery & Espresso Cocktail Menu',
+            cuisineStyle: 'Patisserie & Bistro',
+            courseType: 'Cocktail & Grazing Table',
+            pricePerGuest: 42,
+            foodCostPerGuest: 14.0,
+            items: [
+              { name: 'Smoked Salmon Brioche Tartines', course: 'Canape', dietaryTag: 'Pescatarian', allergens: 'Gluten, Fish', portionNote: '2 pcs/guest' },
+              { name: 'Pistachio & Rosewater Croissant Bites', course: 'Pastry', dietaryTag: 'Veg', allergens: 'Gluten, Tree Nuts', portionNote: '2 pcs/guest' },
+              { name: 'Cold-Brew Tonic & Espresso Martini Flight', course: 'Beverage', dietaryTag: 'Vegan', allergens: 'None', portionNote: '2 pours/guest' },
+            ],
+            isActive: true,
+          },
+        ]);
+      }
+
+      if ((await this.catEquipmentModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.catEquipmentModel.create([
+          {
+            tenantId: tenant._id,
+            itemCode: 'EQP-CHF-01',
+            name: 'Copper Induction Chafing Dish Set (8L)',
+            category: 'Chafing & Heating',
+            totalQty: 24,
+            allocatedQty: 6,
+            unitRentalRate: 18,
+            replacementCost: 190,
+            condition: 'Excellent',
+            notes: 'Includes fuel holders and GN 1/1 insert pans',
+          },
+          {
+            tenantId: tenant._id,
+            itemCode: 'EQP-GLS-02',
+            name: 'Crystal Wine & Champagne Flute Crate (25pc)',
+            category: 'Tableware & Glass',
+            totalQty: 30,
+            allocatedQty: 8,
+            unitRentalRate: 22,
+            replacementCost: 160,
+            condition: 'Excellent',
+            notes: 'Padded transport racks',
+          },
+          {
+            tenantId: tenant._id,
+            itemCode: 'EQP-CAM-03',
+            name: 'Insulated Cambro Hot-Box Carrier',
+            category: 'Transport & Warmers',
+            totalQty: 14,
+            allocatedQty: 3,
+            unitRentalRate: 28,
+            replacementCost: 340,
+            condition: 'Good',
+            notes: 'Holds 6 full hotel pans at 72°C for 4+ hours',
+          },
+          {
+            tenantId: tenant._id,
+            itemCode: 'EQP-ESP-04',
+            name: 'Mobile Dual-Group Espresso Bar Cart',
+            category: 'Bar & Beverage',
+            totalQty: 4,
+            allocatedQty: 1,
+            unitRentalRate: 220,
+            replacementCost: 4200,
+            condition: 'Excellent',
+            notes: 'Self-contained water tank + 220V power cord',
+          },
+        ]);
+      }
+
+      if ((await this.catInquiryModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        await this.catInquiryModel.create([
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            inquiryNumber: 'INQ-2026-401',
+            clientName: 'Sora Takahashi',
+            organization: 'Kyoto Design Collective',
+            contactEmail: 'sora@kyotodesign.io',
+            contactPhone: '+1 (415) 555-0192',
+            eventType: 'Product Launch Reception',
+            eventDate: '2026-12-28',
+            venuePreference: 'Skyline Atrium Loft',
+            estimatedGuests: 120,
+            estimatedBudget: 7800,
+            dietaryNotes: '25% vegetarian/vegan canapes, nut-free dessert bar',
+            assignedCoordinator: 'Elena Vance',
+            status: 'Qualified',
+            notes: 'Client requested live espresso cart + passed hors d oeuvres',
+          },
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            inquiryNumber: 'INQ-2026-402',
+            clientName: 'Dr. Kavita Rao',
+            organization: 'South Asia Medical Forum',
+            contactEmail: 'k.rao@samf.org',
+            contactPhone: '+977 980-8899001',
+            eventType: 'Annual Awards Dinner',
+            eventDate: '2027-01-14',
+            venuePreference: 'Grand Heritage Ballroom',
+            estimatedGuests: 240,
+            estimatedBudget: 15500,
+            dietaryNotes: 'Halal & Jain plated alternatives required for 40 guests',
+            assignedCoordinator: 'Aria Sterling',
+            status: 'New',
+            notes: 'Tasting session proposed for Dec 18',
+          },
+        ]);
+      }
+
+      const packages = await this.catPackageModel.find({ tenantId: tenant._id }).lean().exec();
+      const catMenus = await this.catMenuModel.find({ tenantId: tenant._id }).lean().exec();
+      const equipList = await this.catEquipmentModel.find({ tenantId: tenant._id }).lean().exec();
+
+      if ((await this.catQuoteModel.countDocuments({ tenantId: tenant._id }).exec()) === 0) {
+        const sigPkg = packages.find((p) => p.tier === 'Signature') ?? packages[0];
+        const galaMenu = catMenus[0];
+        await this.catQuoteModel.create([
+          {
+            tenantId: tenant._id,
+            branchId: mainBranch?._id,
+            quoteNumber: 'QT-2026-501',
+            clientName: 'Sora Takahashi — Kyoto Design Collective',
+            contactEmail: 'sora@kyotodesign.io',
+            eventName: 'Kyoto Design Winter Launch Gala',
+            eventDate: '2026-12-28',
+            venueAddress: '450 Skyline Atrium Loft, Floor 12',
+            guestCount: 120,
+            packageId: sigPkg ? String(sigPkg._id) : '',
+            packageName: sigPkg?.name ?? 'Signature Heritage Banquet',
+            menuId: galaMenu ? String(galaMenu._id) : '',
+            menuName: galaMenu?.name ?? 'Autumn Spice & Hearth Gala Menu',
+            lineItems: [
+              {
+                category: 'Package & Menu',
+                description: 'Signature Heritage Banquet (120 guests)',
+                qty: 120,
+                unitPrice: 58,
+                unitCost: 21,
+                totalPrice: 6960,
+                totalCost: 2520,
+              },
+              {
+                category: 'Equipment & Bar',
+                description: 'Mobile Dual-Group Espresso Bar Cart + Barista Setup',
+                qty: 1,
+                unitPrice: 480,
+                unitCost: 140,
+                totalPrice: 480,
+                totalCost: 140,
+              },
+              {
+                category: 'Service Staff',
+                description: '8 Service Captains & Banquet Servers (6 hrs)',
+                qty: 8,
+                unitPrice: 110,
+                unitCost: 75,
+                totalPrice: 880,
+                totalCost: 600,
+              },
+            ],
+            subtotal: 8320,
+            taxRate: 13,
+            taxAmount: 1081.6,
+            totalQuoteValue: 9401.6,
+            estimatedCost: 3260,
+            projectedMarginPct: 60.8,
+            validUntil: '2026-12-18',
+            status: 'Sent',
+            notes: 'Includes tasting for 4 executives prior to final lock-in',
+          },
+        ]);
+      }
+
+      // Enrich or seed CateringEvents + link Contract
+      const existingEvents = await this.cateringModel.find({ tenantId: tenant._id }).exec();
+      if (existingEvents.length === 0) {
+        const createdEvt = await this.cateringModel.create({
+          tenantId: tenant._id,
+          branchId: mainBranch?._id,
+          eventNumber: 'EVT-2026-101',
+          eventName: 'Himalayan Tech Summit Gala Dinner',
+          clientName: 'Himalayan Tech Summit Org',
+          clientContact: 'accounts@himalayansummit.org · +977 980-2233445',
+          eventDate: '2026-12-19',
+          eventStartTime: '18:30',
+          eventEndTime: '22:30',
+          venueAddress: 'Yak & Yeti Durbar Ballroom, Kathmandu',
+          guestCount: 180,
+          packageName: 'Signature Heritage Banquet',
+          menuName: 'Autumn Spice & Hearth Gala Menu',
+          serviceStyle: 'Plated',
+          coordinatorName: 'Elena Vance',
+          totalValue: 11187,
+          depositPaid: 4500,
+          status: 'Confirmed',
+          costs: [
+            { category: 'Food & Ingredients', description: 'Banquet proteins, produce & saffron', budgetedAmount: 3100, actualAmount: 2940 },
+            { category: 'Labor', description: '12 banquet servers + 3 plating chefs', budgetedAmount: 1150, actualAmount: 1150 },
+            { category: 'Equipment', description: 'Chafing, crystal stemware & Cambros', budgetedAmount: 420, actualAmount: 380 },
+            { category: 'Logistics', description: 'Refrigerated box van round-trip', budgetedAmount: 180, actualAmount: 175 },
+          ],
+          equipmentAllocations: equipList.slice(0, 3).map((eq, idx) => ({
+            equipmentId: String(eq._id),
+            itemName: eq.name,
+            qty: idx === 0 ? 6 : idx === 1 ? 8 : 3,
+            status: 'Reserved' as const,
+            rentalFee: eq.unitRentalRate * (idx === 0 ? 6 : idx === 1 ? 8 : 3),
+          })),
+          staffAssignments: [
+            { staffName: 'Marcus Chen', role: 'Executive Event Chef', shiftStart: '14:00', shiftEnd: '23:00', payRate: 240, status: 'Confirmed' as const },
+            { staffName: 'Sienna Brooks', role: 'Floor Captain', shiftStart: '16:00', shiftEnd: '23:30', payRate: 180, status: 'Confirmed' as const },
+            { staffName: 'Arjun Adhikari', role: 'Lead Banquet Server', shiftStart: '16:30', shiftEnd: '23:00', payRate: 120, status: 'Scheduled' as const },
+          ],
+          productionTasks: [
+            { taskCode: 'PREP-101', dishOrPrepName: 'Charred Lamb Medallions (Sous-Vide Prep)', department: 'Hot Line', targetQty: 185, unit: 'portions', dueTime: '2026-12-19 14:30', assignedChef: 'Marcus Chen', status: 'In Prep' as const },
+            { taskCode: 'PREP-102', dishOrPrepName: 'Cardamom Chocolate Marquise Plated', department: 'Pastry Lab', targetQty: 190, unit: 'portions', dueTime: '2026-12-19 15:00', assignedChef: 'Pastry Sous', status: 'Ready' as const },
+          ],
+          logistics: {
+            dispatchVehicle: 'RestroOS Chiller Van #1 (BA-14-CHA-902)',
+            driverName: 'Mateo Alvarez',
+            loadTime: '15:30',
+            departureTime: '16:00',
+            setupTime: '16:45',
+            teardownTime: '22:45',
+            routeNotes: 'Use East Service Ramp; notify ballroom steward on arrival',
+            dispatchStatus: 'Pending' as const,
+          },
+          notes: 'Stage AV podium welcome course 15 minutes before keynote wrap.',
+        });
+
+        await this.catContractModel.create({
+          tenantId: tenant._id,
+          contractNumber: 'CTR-2026-101',
+          eventId: String(createdEvt._id),
+          eventName: createdEvt.eventName,
+          clientName: createdEvt.clientName,
+          eventDate: createdEvt.eventDate,
+          contractValue: createdEvt.totalValue,
+          depositRequired: 3500,
+          depositPaid: 4500,
+          termsSummary: '30% deposit received; balance due 48 hours before Dec 19 service.',
+          cancellationPolicy: 'Full refund 14+ days prior; 50% credit 7-13 days prior.',
+          signedByClient: 'Ramesh Bhandari (Summit Director)',
+          signedAt: new Date('2026-12-01T16:40:00Z'),
+          status: 'Signed',
+        });
+      } else {
+        for (let i = 0; i < existingEvents.length; i++) {
+          const ev = existingEvents[i]!;
+          let dirty = false;
+          if (!ev.eventNumber) {
+            ev.eventNumber = `EVT-2026-${101 + i}`;
+            dirty = true;
+          }
+          if (!ev.costs || ev.costs.length === 0) {
+            ev.costs = [
+              {
+                category: 'Food & Ingredients',
+                description: `${ev.packageName} culinary provisions`,
+                budgetedAmount: Math.round(ev.totalValue * 0.32),
+                actualAmount: Math.round(ev.totalValue * 0.30),
+              },
+              {
+                category: 'Labor',
+                description: 'On-site culinary & banquet floor brigade',
+                budgetedAmount: Math.round(ev.totalValue * 0.14),
+                actualAmount: Math.round(ev.totalValue * 0.13),
+              },
+              {
+                category: 'Equipment',
+                description: 'Chafing, tableware & warmers',
+                budgetedAmount: Math.round(ev.totalValue * 0.05),
+                actualAmount: Math.round(ev.totalValue * 0.05),
+              },
+            ];
+            dirty = true;
+          }
+          if (!ev.productionTasks || ev.productionTasks.length === 0) {
+            ev.productionTasks = [
+              {
+                taskCode: `PREP-${201 + i}`,
+                dishOrPrepName: `${ev.packageName} — Batch Prep & Garnish`,
+                department: 'Banquet Kitchen',
+                targetQty: ev.guestCount,
+                unit: 'guests',
+                dueTime: `${ev.eventDate} 14:00`,
+                assignedChef: 'Marcus Chen',
+                status: 'Pending',
+              },
+            ];
+            dirty = true;
+          }
+          if (!ev.staffAssignments || ev.staffAssignments.length === 0) {
+            ev.staffAssignments = [
+              {
+                staffName: 'Marcus Chen',
+                role: 'Lead Event Chef',
+                shiftStart: '14:00',
+                shiftEnd: '22:30',
+                payRate: 220,
+                status: 'Confirmed',
+              },
+              {
+                staffName: 'Sienna Brooks',
+                role: 'Banquet Captain',
+                shiftStart: '16:00',
+                shiftEnd: '23:00',
+                payRate: 165,
+                status: 'Scheduled',
+              },
+            ];
+            dirty = true;
+          }
+          if (!ev.logistics || !ev.logistics.dispatchVehicle) {
+            ev.logistics = {
+              dispatchVehicle: 'RestroOS Event Van #1',
+              driverName: 'Mateo Alvarez',
+              loadTime: '15:00',
+              departureTime: '15:45',
+              setupTime: '16:30',
+              teardownTime: '22:30',
+              routeNotes: 'Confirm loading dock clearance with venue coordinator',
+              dispatchStatus: 'Pending',
+            };
+            dirty = true;
+          }
+          if (dirty) await ev.save();
+        }
+
+        if ((await this.catContractModel.countDocuments({ tenantId: tenant._id }).exec()) === 0 && existingEvents[0]) {
+          const firstEv = existingEvents[0];
+          await this.catContractModel.create({
+            tenantId: tenant._id,
+            contractNumber: 'CTR-2026-101',
+            eventId: String(firstEv._id),
+            eventName: firstEv.eventName,
+            clientName: firstEv.clientName,
+            eventDate: firstEv.eventDate,
+            contractValue: firstEv.totalValue,
+            depositRequired: Math.round(firstEv.totalValue * 0.3),
+            depositPaid: firstEv.depositPaid,
+            termsSummary: '30% deposit due upon signing; final headcount & balance 48h prior.',
+            cancellationPolicy: 'Full refund 14+ days prior; 50% credit 7-13 days prior.',
+            signedByClient: firstEv.clientName,
+            signedAt: new Date(),
+            status: 'Signed',
+          });
         }
       }
     }

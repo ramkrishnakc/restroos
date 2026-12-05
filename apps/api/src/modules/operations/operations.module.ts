@@ -41,7 +41,6 @@ import {
 import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   Branch,
-  CateringEvent,
   DeliveryJob,
   DiningTable,
   FinancialAccount,
@@ -77,6 +76,8 @@ import {
   resolveSettlementAccount,
   type RawSplitInput,
 } from './billing.helpers.ts';
+import { CateringController } from './catering.controller.ts';
+import { DeliveryController } from './delivery.controller.ts';
 import { ProductionController } from './production.controller.ts';
 import { PublicQrPayController } from './public-qr-pay.controller.ts';
 import { RetailController } from './retail.controller.ts';
@@ -109,7 +110,6 @@ export class OperationsController {
     @Inject(getModelToken(TableSettings.name))
     private readonly tableSettingsModel: Model<TableSettings>,
     @Inject(getModelToken(Reservation.name)) private readonly resModel: Model<Reservation>,
-    @Inject(getModelToken(CateringEvent.name)) private readonly cateringModel: Model<CateringEvent>,
     @Inject(getModelToken(ProductionBatch.name))
     private readonly batchModel: Model<ProductionBatch>,
     @Inject(getModelToken(DeliveryJob.name)) private readonly deliveryModel: Model<DeliveryJob>,
@@ -1670,15 +1670,29 @@ export class OperationsController {
             {
               tenantId: tenantObj,
               branchId: branchObj,
+              trackingCode: `TRK-${Math.floor(10000 + Math.random() * 89999)}`,
               orderNumber,
               customerName: order!.customerName,
+              customerPhone: asCleanString(body?.customerPhone, 40),
+              pickupAddress: 'Flagship Kitchen Dispatch Bay',
               deliveryAddress:
                 asCleanString(body?.deliveryAddress, 200) || 'Local Delivery Dispatch',
               provider: channel === 'UberEats' ? 'UberDirect' : 'RestroOS Fleet',
               riderName: 'Pending Assignment',
               etaMinutes: 25,
               deliveryFee: 4.5,
+              orderTotal: totalAmount,
+              paymentStatus: order!.paymentStatus,
               status: 'Pending Pickup',
+              trackingEvents: [
+                {
+                  stage: 'Pending Pickup',
+                  label: 'POS delivery order queued at dispatch bay',
+                  locationNote: 'Kitchen Pass',
+                  actor: auth.name,
+                  timestamp: new Date(),
+                },
+              ],
             },
           ],
           opts
@@ -4350,102 +4364,6 @@ export class OperationsController {
     return { ok: true };
   }
 
-  @Get('catering')
-  @RequirePermissions('catering:read')
-  async listCatering(
-    @CurrentUser() auth: AuthenticatedContext,
-    @Query() query: Record<string, unknown>
-  ) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
-      'eventDate',
-      'eventName',
-      'clientName',
-      'guestCount',
-      'packageName',
-      'totalValue',
-      'depositPaid',
-      'status',
-      'createdAt',
-    ]);
-    const filter: Record<string, unknown> = {
-      tenantId: new Types.ObjectId(auth.activeTenantId),
-      ...this.branchScope(auth, query.branchId),
-    };
-    const status = asCleanString(query.status, 30);
-    if (status && status !== 'All') filter.status = status;
-    if (search) {
-      const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [{ eventName: rx }, { clientName: rx }, { packageName: rx }];
-    }
-    const [items, total] = await Promise.all([
-      this.cateringModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
-      this.cateringModel.countDocuments(filter).exec(),
-    ]);
-    return { items, meta: buildPaginationMeta(page, limit, total) };
-  }
-
-  @Post('catering')
-  @RequirePermissions('catering:write')
-  async createCatering(
-    @CurrentUser() auth: AuthenticatedContext,
-    @Body() body: Record<string, unknown>
-  ) {
-    const eventName = asCleanString(body?.eventName, 120);
-    const clientName = asCleanString(body?.clientName, 100);
-    if (!eventName || !clientName)
-      throw new BadRequestException('Event and client names are required.');
-    const effectiveBranchId =
-      !auth.hasAllBranchAccess && auth.enforcedBranchId
-        ? auth.enforcedBranchId
-        : asCleanString(body.branchId, 64);
-    return this.cateringModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId:
-        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
-          ? new Types.ObjectId(effectiveBranchId)
-          : undefined,
-      eventName,
-      clientName,
-      clientContact: asCleanString(body?.clientContact, 120),
-      eventDate: asCleanString(body?.eventDate, 30) || '2026-12-20',
-      venueAddress: asCleanString(body?.venueAddress, 200),
-      guestCount: Math.max(10, asPositiveNumber(body?.guestCount, 50)),
-      packageName: asCleanString(body?.packageName, 80) || 'Signature Banquet',
-      totalValue: asPositiveNumber(body?.totalValue, 3500),
-      depositPaid: asPositiveNumber(body?.depositPaid, 1000),
-      status: asCleanString(body?.status, 30) || 'Confirmed',
-    });
-  }
-
-  @Patch('catering/:id')
-  @RequirePermissions('catering:write')
-  async updateCatering(
-    @CurrentUser() auth: AuthenticatedContext,
-    @Param('id') id: string,
-    @Body() body: { status?: string; depositPaid?: number }
-  ) {
-    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid catering id');
-    return this.cateringModel
-      .findOneAndUpdate(
-        {
-          _id: new Types.ObjectId(id),
-          tenantId: new Types.ObjectId(auth.activeTenantId),
-          ...this.branchScope(auth),
-        },
-        {
-          $set: {
-            ...(body.status ? { status: asCleanString(body.status, 30) } : {}),
-            ...(body.depositPaid !== undefined
-              ? { depositPaid: asPositiveNumber(body.depositPaid, 0) }
-              : {}),
-          },
-        },
-        { returnDocument: 'after' }
-      )
-      .lean()
-      .exec();
-  }
-
   @Get('production')
   @RequirePermissions('production:read')
   async listProduction(
@@ -4552,79 +4470,6 @@ export class OperationsController {
       .lean()
       .exec();
   }
-
-  @Get('deliveries')
-  @RequirePermissions('delivery:read')
-  async listDeliveries(
-    @CurrentUser() auth: AuthenticatedContext,
-    @Query() query: Record<string, unknown>
-  ) {
-    const { page, limit, skip, search, sortObj } = parsePaginationAndSort(query, [
-      'createdAt',
-      'orderNumber',
-      'customerName',
-      'provider',
-      'riderName',
-      'etaMinutes',
-      'deliveryFee',
-      'status',
-    ]);
-    const filter: Record<string, unknown> = {
-      tenantId: new Types.ObjectId(auth.activeTenantId),
-      ...this.branchScope(auth, query.branchId),
-    };
-    const status = asCleanString(query.status, 30);
-    if (status && status !== 'All') filter.status = status;
-    if (search) {
-      const rx = new RegExp(escapeRegExp(search), 'i');
-      filter.$or = [
-        { orderNumber: rx },
-        { customerName: rx },
-        { riderName: rx },
-        { deliveryAddress: rx },
-      ];
-    }
-    const [items, total] = await Promise.all([
-      this.deliveryModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
-      this.deliveryModel.countDocuments(filter).exec(),
-    ]);
-    return { items, meta: buildPaginationMeta(page, limit, total) };
-  }
-
-  @Patch('deliveries/:id')
-  @RequirePermissions('delivery:write')
-  async updateDelivery(
-    @CurrentUser() auth: AuthenticatedContext,
-    @Param('id') id: string,
-    @Body()
-    body: {
-      riderName?: string;
-      etaMinutes?: number;
-      status?: 'Pending Pickup' | 'Out for Delivery' | 'Delivered' | 'Cancelled';
-    }
-  ) {
-    if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid delivery id');
-    return this.deliveryModel
-      .findOneAndUpdate(
-        {
-          _id: new Types.ObjectId(id),
-          tenantId: new Types.ObjectId(auth.activeTenantId),
-          ...this.branchScope(auth),
-        },
-        {
-          $set: {
-            ...(body.riderName ? { riderName: asCleanString(body.riderName, 80) } : {}),
-            ...(body.etaMinutes !== undefined
-              ? { etaMinutes: asPositiveNumber(body.etaMinutes, 20) }
-              : {}),
-            ...(body.status ? { status: body.status } : {}),
-          },
-        },
-        { returnDocument: 'after' }
-      )
-      .lean()
-      .exec();
-  }
 }
 
 @Module({
@@ -4633,6 +4478,8 @@ export class OperationsController {
     PublicQrPayController,
     RetailController,
     ProductionController,
+    DeliveryController,
+    CateringController,
   ],
 })
 export class OperationsModule {}

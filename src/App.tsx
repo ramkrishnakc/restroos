@@ -2,6 +2,14 @@ import { ShieldAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
+import { AccountingHubPage } from './pages/accounting/AccountingHubPage';
+import { AccountingLedgersPage } from './pages/accounting/AccountingLedgersPage';
+import { ChartOfAccountsPage } from './pages/accounting/ChartOfAccountsPage';
+import { InvoicesPage } from './pages/accounting/InvoicesPage';
+import { JournalsPage } from './pages/accounting/JournalsPage';
+import { PeriodsPage } from './pages/accounting/PeriodsPage';
+import { TaxesPage } from './pages/accounting/TaxesPage';
+import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AttendancePage } from './pages/AttendancePage';
 import { CateringPage } from './pages/CateringPage';
 import { CustomersMarketingPage } from './pages/CustomersMarketingPage';
@@ -140,6 +148,7 @@ export default function App() {
       <Route path="/verify-email" element={<VerifyEmailPage />} />
       <Route path="/pay-qr/:token" element={<QrPayPage />} />
       <Route path="/" element={<ProtectedShell allowInPlatformMode><DashboardPage /></ProtectedShell>} />
+      <Route path="/analytics" element={<ProtectedShell allowInPlatformMode><AnalyticsPage /></ProtectedShell>} />
       <Route path="/support" element={<ProtectedShell allowInPlatformMode requiredAnyPermissions={['support:read', 'platform:manage']}><SupportHelpDeskPage /></ProtectedShell>} />
       <Route path="/pos" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="pos"><PosTerminalPage /></ProtectedShell>} />
       <Route path="/menu-management" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="pos"><MenuManagementPage /></ProtectedShell>} />
@@ -160,6 +169,13 @@ export default function App() {
       <Route path="/leave" element={<ProtectedShell requiredAnyPermissions={['hr:read']} featureKey="hr"><LeaveManagementPage /></ProtectedShell>} />
       <Route path="/payroll" element={<ProtectedShell requiredAnyPermissions={['payroll:read']} featureKey="payroll"><PayrollManagementPage /></ProtectedShell>} />
       <Route path="/org" element={<ProtectedShell requiredAnyPermissions={['users:read', 'users:write', 'roles:manage']}><OrgAccessPage /></ProtectedShell>} />
+      <Route path="/accounting" element={<ProtectedShell requiredAnyPermissions={['accounting:read']} featureKey="finance"><AccountingHubPage /></ProtectedShell>} />
+      <Route path="/accounting/ledgers" element={<ProtectedShell requiredAnyPermissions={['accounting:read']} featureKey="finance"><AccountingLedgersPage /></ProtectedShell>} />
+      <Route path="/accounting/chart-of-accounts" element={<ProtectedShell requiredAnyPermissions={['accounting:read']} featureKey="finance"><ChartOfAccountsPage /></ProtectedShell>} />
+      <Route path="/accounting/invoices" element={<ProtectedShell requiredAnyPermissions={['accounting:read']} featureKey="finance"><InvoicesPage /></ProtectedShell>} />
+      <Route path="/accounting/journals" element={<ProtectedShell requiredAnyPermissions={['accounting:read']} featureKey="finance"><JournalsPage /></ProtectedShell>} />
+      <Route path="/accounting/periods" element={<ProtectedShell requiredAnyPermissions={['accounting:read', 'periods:manage']} featureKey="finance"><PeriodsPage /></ProtectedShell>} />
+      <Route path="/accounting/taxes" element={<ProtectedShell requiredAnyPermissions={['accounting:read', 'taxes:manage']} featureKey="finance"><TaxesPage /></ProtectedShell>} />
       <Route path="/finance" element={<ProtectedShell requiredAnyPermissions={['finance:read']} featureKey="finance"><FinancePage /></ProtectedShell>} />
       <Route path="/reconciliation" element={<ProtectedShell requiredAnyPermissions={['reconciliation:manage']} featureKey="finance"><ReconciliationPage /></ProtectedShell>} />
       <Route path="/customers" element={<ProtectedShell requiredAnyPermissions={['customers:read', 'marketing:read']} featureKey="customers"><CustomersMarketingPage /></ProtectedShell>} />
