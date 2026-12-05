@@ -1,10 +1,11 @@
-@import "tailwindcss";
+@import url('./assets/css/fonts.css');
+@import 'tailwindcss';
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: 'Poppins', 'sans-serif';
+  --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   --accent-primary: #059669;
   --accent-hover: #047857;
   --accent-soft: rgba(5, 150, 105, 0.1);
@@ -17,14 +18,19 @@
 
 body {
   font-family: var(--font-sans);
-  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
 }
 
-h1, h2, h3, h4, .font-display {
+h1,
+h2,
+h3,
+h4,
+.font-display {
   font-family: var(--font-display);
 }
 
-.font-mono, .tabular-nums {
+.font-mono,
+.tabular-nums {
   font-variant-numeric: tabular-nums;
 }
 
@@ -65,7 +71,7 @@ h1, h2, h3, h4, .font-display {
     position: fixed !important;
     inset: 0 !important;
     margin: 0 auto !important;
-    padding: 12px !important;
+    padding: 11px !important;
     background: #ffffff !important;
     color: #000000 !important;
     box-shadow: none !important;
@@ -75,7 +81,7 @@ h1, h2, h3, h4, .font-display {
   .ird-print-root.thermal-80mm {
     width: 80mm !important;
     max-width: 80mm !important;
-    font-size: 11px !important;
+    font-size: 10px !important;
   }
   .ird-print-root.a4-invoice {
     width: 100% !important;
@@ -85,4 +91,3 @@ h1, h2, h3, h4, .font-display {
     display: none !important;
   }
 }
-

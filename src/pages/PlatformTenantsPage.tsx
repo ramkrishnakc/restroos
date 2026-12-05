@@ -8,7 +8,7 @@ import {
   type TenantThemeConfig,
 } from '@restro/shared';
 import { CreditCard, Edit2, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState } from 'react';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -111,14 +111,27 @@ function getApiError(err: unknown, fallback: string): string {
   return fallback;
 }
 
+function getTextColor(r: BranchRow | TenantRow | SubscriptionRow, str?: string): string {
+  if (str === 's' && r.status === 'Trial') {
+    return 'text-blue-600';
+  }
+  if (['Open', 'Active'].includes(r.status)) {
+    return 'text-emerald-600';
+  }
+  if (['Maintenance', 'Trial'].includes(r.status)) {
+    return 'text-amber-600';
+  }
+  return 'text-rose-600';
+}
+
 export function PlatformTenantsPage() {
   const dispatch = useAppDispatch();
   const activeTenant = useAppSelector(selectActiveTenant);
   const theme = useAppSelector(selectThemeConfig);
-  const isPlatformAdmin = useAppSelector((s) => selectHasPermission(s, 'platform:manage'));
-  const canManageTenant = useAppSelector((s) => selectHasPermission(s, 'tenant:manage'));
-  const canManageBranches = useAppSelector((s) => selectHasPermission(s, 'branch:manage'));
-  const canManageSubs = useAppSelector((s) => selectHasPermission(s, 'subscriptions:manage'));
+  const isPlatformAdmin = useAppSelector(s => selectHasPermission(s, 'platform:manage'));
+  const canManageTenant = useAppSelector(s => selectHasPermission(s, 'tenant:manage'));
+  const canManageBranches = useAppSelector(s => selectHasPermission(s, 'branch:manage'));
+  const canManageSubs = useAppSelector(s => selectHasPermission(s, 'subscriptions:manage'));
   const { format: formatMoney } = useCurrency();
 
   const [tab, setTab] = useState<PlatformTab>('tenants');
@@ -129,7 +142,10 @@ export function PlatformTenantsPage() {
   const [branchRows, setBranchRows] = useState<BranchRow[]>([]);
   const [subs, setSubs] = useState<SubscriptionRow[]>([]);
   const [subTenantsList, setSubTenantsList] = useState<Array<{ _id: string; name: string }>>([]);
-  const [usage, setUsage] = useState<{ branchesUsed: number; usersUsed: number }>({ branchesUsed: 0, usersUsed: 0 });
+  const [usage, setUsage] = useState<{ branchesUsed: number; usersUsed: number }>({
+    branchesUsed: 0,
+    usersUsed: 0,
+  });
   const [health, setHealth] = useState<HealthData | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -185,7 +201,9 @@ export function PlatformTenantsPage() {
 
   // Theme & Brand Tagline
   const [themeSaving, setThemeSaving] = useState(false);
-  const [brandTagline, setBrandTagline] = useState(theme.brandTagline || 'Hospitality Operations Suite');
+  const [brandTagline, setBrandTagline] = useState(
+    theme.brandTagline || 'Hospitality Operations Suite'
+  );
 
   // IRD & Currency
   const [irdLegalName, setIrdLegalName] = useState('');
@@ -201,7 +219,10 @@ export function PlatformTenantsPage() {
   const [irdSaving, setIrdSaving] = useState(false);
 
   const loadOverview = () => {
-    apiClient.get('/platform/overview').then((res) => setOverview(res.data)).catch(() => {});
+    apiClient
+      .get('/platform/overview')
+      .then(res => setOverview(res.data))
+      .catch(() => {});
   };
 
   const loadTabData = () => {
@@ -219,11 +240,13 @@ export function PlatformTenantsPage() {
             sortOrder,
           },
         })
-        .then((res) => {
+        .then(res => {
           setTenantRows(res.data.items ?? []);
           setMeta(res.data.meta);
         })
-        .catch((err) => setBanner({ type: 'error', text: getApiError(err, 'Failed to load tenants.') }))
+        .catch(err =>
+          setBanner({ type: 'error', text: getApiError(err, 'Failed to load tenants.') })
+        )
         .finally(() => setLoading(false));
     } else if (tab === 'branches') {
       apiClient
@@ -237,11 +260,13 @@ export function PlatformTenantsPage() {
             sortOrder,
           },
         })
-        .then((res) => {
+        .then(res => {
           setBranchRows(res.data.items ?? []);
           setMeta(res.data.meta);
         })
-        .catch((err) => setBanner({ type: 'error', text: getApiError(err, 'Failed to load branches.') }))
+        .catch(err =>
+          setBanner({ type: 'error', text: getApiError(err, 'Failed to load branches.') })
+        )
         .finally(() => setLoading(false));
     } else if (tab === 'subscriptions') {
       apiClient
@@ -256,19 +281,23 @@ export function PlatformTenantsPage() {
             sortOrder,
           },
         })
-        .then((res) => {
+        .then(res => {
           setSubs(res.data.items ?? []);
           setMeta(res.data.meta);
           if (res.data.usage) setUsage(res.data.usage);
           if (Array.isArray(res.data.tenants)) setSubTenantsList(res.data.tenants);
         })
-        .catch((err) => setBanner({ type: 'error', text: getApiError(err, 'Failed to load subscriptions.') }))
+        .catch(err =>
+          setBanner({ type: 'error', text: getApiError(err, 'Failed to load subscriptions.') })
+        )
         .finally(() => setLoading(false));
     } else if (tab === 'health') {
       apiClient
         .get('/platform/health')
-        .then((res) => setHealth(res.data))
-        .catch((err) => setBanner({ type: 'error', text: getApiError(err, 'Failed to check platform health.') }))
+        .then(res => setHealth(res.data))
+        .catch(err =>
+          setBanner({ type: 'error', text: getApiError(err, 'Failed to check platform health.') })
+        )
         .finally(() => setLoading(false));
     } else {
       setLoading(false);
@@ -314,7 +343,7 @@ export function PlatformTenantsPage() {
 
   const handleSort = (field: string) => {
     if (sortBy === field) {
-      setSortOrder((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+      setSortOrder(prev => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortBy(field);
       setSortOrder('asc');
@@ -351,7 +380,7 @@ export function PlatformTenantsPage() {
     setTenantModal(true);
   };
 
-  const saveTenant = async (e: FormEvent) => {
+  const saveTenant = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     try {
       if (editingTenantId) {
@@ -378,7 +407,10 @@ export function PlatformTenantsPage() {
           taxRate: tTaxRate,
           status: tStatus,
         });
-        setBanner({ type: 'success', text: `Provisioned tenant "${tName}" and switched workspace.` });
+        setBanner({
+          type: 'success',
+          text: `Provisioned tenant "${tName}" and switched workspace.`,
+        });
         await dispatch(switchTenantThunk(res.data._id) as never);
       }
       setTenantModal(false);
@@ -440,7 +472,7 @@ export function PlatformTenantsPage() {
     setBranchModal(true);
   };
 
-  const saveBranch = async (e: FormEvent) => {
+  const saveBranch = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     try {
       const payload = {
@@ -498,7 +530,7 @@ export function PlatformTenantsPage() {
     }
   };
 
-  const saveIrdConfig = async (e: FormEvent) => {
+  const saveIrdConfig = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     setIrdSaving(true);
     try {
@@ -515,7 +547,10 @@ export function PlatformTenantsPage() {
         currencySymbol,
       });
       await dispatch(fetchWorkspaceContext() as never);
-      setBanner({ type: 'success', text: `Saved Currency (${currencyCode} / ${currencySymbol}) & IRD Tax settings.` });
+      setBanner({
+        type: 'success',
+        text: `Saved Currency (${currencyCode} / ${currencySymbol}) & IRD Tax settings.`,
+      });
     } catch (err) {
       setBanner({ type: 'error', text: getApiError(err, 'Failed to save IRD configuration.') });
     } finally {
@@ -561,7 +596,7 @@ export function PlatformTenantsPage() {
 
   const applyPlanPreset = (planName: string) => {
     setSPlanName(planName);
-    const preset = SUBSCRIPTION_PLANS.find((p) => p.name === planName);
+    const preset = SUBSCRIPTION_PLANS.find(p => p.name === planName);
     if (preset) {
       setSPrice(preset.monthlyPrice);
       setSMaxBranches(preset.maxBranches);
@@ -569,7 +604,7 @@ export function PlatformTenantsPage() {
     }
   };
 
-  const saveSub = async (e: FormEvent) => {
+  const saveSub = async (e: React.SubmitEvent<HTMLElement>) => {
     e.preventDefault();
     try {
       const payload = {
@@ -605,7 +640,10 @@ export function PlatformTenantsPage() {
   const renewSub = async (sub: SubscriptionRow) => {
     try {
       const res = await apiClient.post(`/platform/subscriptions/${sub._id}/renew`, {});
-      setBanner({ type: 'success', text: `Renewed ${sub.planName} through ${res.data.renewalDate}.` });
+      setBanner({
+        type: 'success',
+        text: `Renewed ${sub.planName} through ${res.data.renewalDate}.`,
+      });
       loadOverview();
       loadTabData();
     } catch (err) {
@@ -613,7 +651,7 @@ export function PlatformTenantsPage() {
     }
   };
 
-  const activeSub = subs.find((s) => String(s.tenantId) === String(activeTenant?._id)) ?? subs[0];
+  const activeSub = subs.find(s => String(s.tenantId) === String(activeTenant?._id)) ?? subs[0];
 
   return (
     <div className="space-y-6">
@@ -623,17 +661,29 @@ export function PlatformTenantsPage() {
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {canManageBranches && (
-              <button type="button" onClick={openCreateBranch} className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">
+              <button
+                type="button"
+                onClick={openCreateBranch}
+                className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+              >
                 Add Branch
               </button>
             )}
             {canManageSubs && tab === 'subscriptions' && (
-              <button type="button" onClick={openCreateSub} className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">
+              <button
+                type="button"
+                onClick={openCreateSub}
+                className="px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+              >
                 Provision Subscription
               </button>
             )}
             {isPlatformAdmin && (
-              <button type="button" onClick={openCreateTenant} className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg">
+              <button
+                type="button"
+                onClick={openCreateTenant}
+                className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg"
+              >
                 <Plus className="w-4 h-4" />
                 <span>Provision Tenant</span>
               </button>
@@ -651,7 +701,9 @@ export function PlatformTenantsPage() {
           }`}
         >
           <span>{banner.text}</span>
-          <button type="button" onClick={() => setBanner(null)} className="underline ml-4">Dismiss</button>
+          <button type="button" onClick={() => setBanner(null)} className="underline ml-4">
+            Dismiss
+          </button>
         </div>
       )}
 
@@ -662,24 +714,37 @@ export function PlatformTenantsPage() {
             <div className="text-xl font-semibold font-mono mt-1">
               {overview.summary.activeTenants} / {overview.summary.totalTenants} Active
             </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">{overview.summary.trialTenants} trial · {overview.summary.suspendedTenants} suspended</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {overview.summary.trialTenants} trial · {overview.summary.suspendedTenants} suspended
+            </div>
           </div>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
             <div className="text-xs text-slate-500">Branches &amp; Venues</div>
             <div className="text-xl font-semibold font-mono mt-1">
               {overview.summary.openBranches} / {overview.summary.totalBranches} Open
             </div>
-            <div className="text-[11px] text-slate-500 mt-0.5">{overview.summary.activeUsers} active users provisioned</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {overview.summary.activeUsers} active users provisioned
+            </div>
           </div>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
             <div className="text-xs text-slate-500">Monthly Recurring Revenue</div>
-            <div className="text-xl font-semibold font-mono mt-1">{formatMoney(overview.summary.mrr)}</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">{overview.summary.activeSubscriptions} active plans · {overview.summary.pastDueSubscriptions} past due</div>
+            <div className="text-xl font-semibold font-mono mt-1">
+              {formatMoney(overview.summary.mrr)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {overview.summary.activeSubscriptions} active plans ·{' '}
+              {overview.summary.pastDueSubscriptions} past due
+            </div>
           </div>
           <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
             <div className="text-xs text-slate-500">Annual Run Rate (ARR)</div>
-            <div className="text-xl font-semibold font-mono mt-1">{formatMoney(overview.summary.arr)}</div>
-            <div className="text-[11px] text-slate-500 mt-0.5">{overview.isPlatformAdmin ? 'Global Super Admin Scope' : 'Tenant Workspace Scope'}</div>
+            <div className="text-xl font-semibold font-mono mt-1">
+              {formatMoney(overview.summary.arr)}
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {overview.isPlatformAdmin ? 'Global Super Admin Scope' : 'Tenant Workspace Scope'}
+            </div>
           </div>
         </div>
       )}
@@ -692,7 +757,7 @@ export function PlatformTenantsPage() {
           { id: 'theme', label: 'Tenant Theme' },
           { id: 'ird', label: 'Currency & IRD Tax' },
           { id: 'health', label: 'App Health' },
-        ].map((t) => (
+        ].map(t => (
           <button
             key={t.id}
             type="button"
@@ -707,14 +772,20 @@ export function PlatformTenantsPage() {
       {tab === 'tenants' && (
         <DataTable
           rows={tenantRows}
-          rowKey={(r) => r._id}
+          rowKey={r => r._id}
           loading={loading}
           search={search}
-          onSearchChange={(v) => { setSearch(v); setPage(1); }}
+          onSearchChange={v => {
+            setSearch(v);
+            setPage(1);
+          }}
           searchPlaceholder="Search tenants, venue types, slugs..."
           filterOptions={['All', 'Active', 'Trial', 'Suspended']}
           activeFilter={statusFilter}
-          onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          onFilterChange={v => {
+            setStatusFilter(v);
+            setPage(1);
+          }}
           sortBy={sortBy}
           sortOrder={sortOrder}
           onSortChange={handleSort}
@@ -723,12 +794,17 @@ export function PlatformTenantsPage() {
           toolbarExtra={
             <select
               value={categoryFilter}
-              onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
+              onChange={e => {
+                setCategoryFilter(e.target.value);
+                setPage(1);
+              }}
               className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
             >
               <option value="All">All Venue Concepts</option>
-              {Object.values(VenueType).map((v) => (
-                <option key={v} value={v}>{v}</option>
+              {Object.values(VenueType).map(v => (
+                <option key={v} value={v}>
+                  {v}
+                </option>
               ))}
             </select>
           }
@@ -737,23 +813,29 @@ export function PlatformTenantsPage() {
               key: 'name',
               label: 'Tenant Workspace',
               sortable: true,
-              render: (r) => (
+              render: r => (
                 <div>
                   <div className="font-medium text-slate-900 dark:text-slate-100">{r.name}</div>
                   <div className="text-[11px] font-mono text-slate-400">{r.slug}</div>
                 </div>
               ),
             },
-            { key: 'venueType', label: 'Venue', sortable: true, render: (r) => <span className="text-xs">{r.venueType}</span> },
+            {
+              key: 'venueType',
+              label: 'Venue',
+              sortable: true,
+              render: r => <span className="text-xs">{r.venueType}</span>,
+            },
             {
               key: 'subscriptionPlan',
               label: 'Plan & Quotas',
               sortable: true,
-              render: (r) => (
+              render: r => (
                 <div>
                   <div className="text-xs font-medium">{r.subscriptionPlan}</div>
                   <div className="text-[11px] font-mono text-slate-500">
-                    {r.branchCount ?? 0}/{r.maxBranches ?? 5} branches · {r.userCount ?? 0}/{r.maxUsers ?? 60} users
+                    {r.branchCount ?? 0}/{r.maxBranches ?? 5} branches · {r.userCount ?? 0}/
+                    {r.maxUsers ?? 60} users
                   </div>
                 </div>
               ),
@@ -762,9 +844,10 @@ export function PlatformTenantsPage() {
               key: 'currency',
               label: 'Currency / Tax',
               sortable: true,
-              render: (r) => (
+              render: r => (
                 <span className="font-mono text-xs">
-                  {r.currency} ({resolveCurrencySymbol(r.currency, r.currencySymbol)}) · {r.taxRate}%
+                  {r.currency} ({resolveCurrencySymbol(r.currency, r.currencySymbol)}) · {r.taxRate}
+                  %
                 </span>
               ),
             },
@@ -772,21 +855,15 @@ export function PlatformTenantsPage() {
               key: 'status',
               label: 'Status',
               sortable: true,
-              render: (r) => (
-                <span
-                  className={`text-xs font-medium ${
-                    r.status === 'Active' ? 'text-emerald-600' : r.status === 'Trial' ? 'text-amber-600' : 'text-rose-600'
-                  }`}
-                >
-                  {r.status}
-                </span>
+              render: r => (
+                <span className={`text-xs font-medium ${getTextColor(r)}`}>{r.status}</span>
               ),
             },
             {
               key: 'actions',
               label: 'Actions',
               align: 'right',
-              render: (r) => {
+              render: r => {
                 const isCurrent = r._id === activeTenant?._id;
                 return (
                   <div className="inline-flex items-center gap-2">
@@ -803,17 +880,30 @@ export function PlatformTenantsPage() {
                       </button>
                     )}
                     {canManageTenant && (
-                      <button type="button" onClick={() => openEditTenant(r)} className="text-xs font-medium text-accent hover:underline">
+                      <button
+                        type="button"
+                        onClick={() => openEditTenant(r)}
+                        className="text-xs font-medium text-accent hover:underline"
+                      >
                         Edit
                       </button>
                     )}
                     {isPlatformAdmin && r.slug !== 'saffron-hearth' && (
                       <>
-                        <button type="button" onClick={() => toggleTenantStatus(r)} className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline inline-flex items-center gap-0.5">
-                          <ShieldAlert className="w-3 h-3" /> {r.status === 'Suspended' ? 'Activate' : 'Suspend'}
+                        <button
+                          type="button"
+                          onClick={() => toggleTenantStatus(r)}
+                          className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:underline inline-flex items-center gap-0.5"
+                        >
+                          <ShieldAlert className="w-3 h-3" />{' '}
+                          {r.status === 'Suspended' ? 'Activate' : 'Suspend'}
                         </button>
                         {!isCurrent && (
-                          <button type="button" onClick={() => deleteTenant(r)} className="text-xs font-medium text-rose-600 hover:underline">
+                          <button
+                            type="button"
+                            onClick={() => deleteTenant(r)}
+                            className="text-xs font-medium text-rose-600 hover:underline"
+                          >
                             Delete
                           </button>
                         )}
@@ -830,62 +920,96 @@ export function PlatformTenantsPage() {
       {tab === 'branches' && (
         <DataTable
           rows={branchRows}
-          rowKey={(r) => r._id}
+          rowKey={r => r._id}
           loading={loading}
           search={search}
-          onSearchChange={(v) => { setSearch(v); setPage(1); }}
+          onSearchChange={v => {
+            setSearch(v);
+            setPage(1);
+          }}
           searchPlaceholder="Search branch name, code, address, manager..."
           filterOptions={['All', 'Open', 'Closed', 'Maintenance']}
           activeFilter={statusFilter}
-          onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          onFilterChange={v => {
+            setStatusFilter(v);
+            setPage(1);
+          }}
           sortBy={sortBy}
           sortOrder={sortOrder}
           onSortChange={handleSort}
           meta={meta}
           onPageChange={setPage}
           columns={[
-            { key: 'code', label: 'Code', sortable: true, render: (r) => <span className="font-mono text-xs font-semibold text-accent">{r.code}</span> },
+            {
+              key: 'code',
+              label: 'Code',
+              sortable: true,
+              render: r => (
+                <span className="font-mono text-xs font-semibold text-accent">{r.code}</span>
+              ),
+            },
             {
               key: 'name',
               label: 'Branch Location',
               sortable: true,
-              render: (r) => (
+              render: r => (
                 <div>
                   <div className="font-medium">{r.name}</div>
                   <div className="text-xs text-slate-500">{r.address}</div>
                 </div>
               ),
             },
-            { key: 'managerName', label: 'Manager', sortable: true, render: (r) => <span>{r.managerName || 'Unassigned'}</span> },
-            { key: 'seatingCapacity', label: 'Seats', align: 'right', sortable: true, render: (r) => <span className="font-mono">{r.seatingCapacity}</span> },
+            {
+              key: 'managerName',
+              label: 'Manager',
+              sortable: true,
+              render: r => <span>{r.managerName || 'Unassigned'}</span>,
+            },
+            {
+              key: 'seatingCapacity',
+              label: 'Seats',
+              align: 'right',
+              sortable: true,
+              render: r => <span className="font-mono">{r.seatingCapacity}</span>,
+            },
             {
               key: 'isFlagship',
               label: 'Tier',
               sortable: true,
-              render: (r) => <span className="text-xs font-medium">{r.isFlagship ? 'Flagship' : 'Standard'}</span>,
+              render: r => (
+                <span className="text-xs font-medium">
+                  {r.isFlagship ? 'Flagship' : 'Standard'}
+                </span>
+              ),
             },
             {
               key: 'status',
               label: 'Status',
               sortable: true,
-              render: (r) => (
-                <span className={`text-xs font-medium ${r.status === 'Open' ? 'text-emerald-600' : r.status === 'Maintenance' ? 'text-amber-600' : 'text-rose-600'}`}>
-                  {r.status}
-                </span>
+              render: r => (
+                <span className={`text-xs font-medium ${getTextColor(r)}`}>{r.status}</span>
               ),
             },
             {
               key: 'actions',
               label: 'Actions',
               align: 'right',
-              render: (r) => (
+              render: r => (
                 <div className="inline-flex items-center gap-2">
                   {canManageBranches && (
                     <>
-                      <button type="button" onClick={() => openEditBranch(r)} className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditBranch(r)}
+                        className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1"
+                      >
                         <Edit2 className="w-3.5 h-3.5" /> Edit
                       </button>
-                      <button type="button" onClick={() => deleteBranch(r)} className="text-xs font-medium text-rose-600 hover:underline inline-flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => deleteBranch(r)}
+                        className="text-xs font-medium text-rose-600 hover:underline inline-flex items-center gap-1"
+                      >
                         <Trash2 className="w-3.5 h-3.5" /> Delete
                       </button>
                     </>
@@ -903,52 +1027,69 @@ export function PlatformTenantsPage() {
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Active Workspace Branch Quota</span>
-                <span className="font-mono font-semibold">{usage.branchesUsed} / {activeSub?.maxBranches ?? 5}</span>
+                <span className="font-mono font-semibold">
+                  {usage.branchesUsed} / {activeSub?.maxBranches ?? 5}
+                </span>
               </div>
               <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                 <div
                   className="h-full bg-emerald-600 rounded-full"
-                  style={{ width: `${Math.min(100, Math.round((usage.branchesUsed / Math.max(1, activeSub?.maxBranches ?? 5)) * 100))}%` }}
+                  style={{
+                    width: `${Math.min(100, Math.round((usage.branchesUsed / Math.max(1, activeSub?.maxBranches ?? 5)) * 100))}%`,
+                  }}
                 />
               </div>
-              <div className="text-[11px] text-slate-500">{activeSub?.planName ?? 'Growth Multi-Branch'} plan capacity</div>
+              <div className="text-[11px] text-slate-500">
+                {activeSub?.planName ?? 'Growth Multi-Branch'} plan capacity
+              </div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-2">
               <div className="flex items-center justify-between text-xs text-slate-500">
                 <span>Active Workspace Licensed Users</span>
-                <span className="font-mono font-semibold">{usage.usersUsed} / {activeSub?.maxUsers ?? 60}</span>
+                <span className="font-mono font-semibold">
+                  {usage.usersUsed} / {activeSub?.maxUsers ?? 60}
+                </span>
               </div>
               <div className="h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                 <div
                   className="h-full bg-blue-600 rounded-full"
-                  style={{ width: `${Math.min(100, Math.round((usage.usersUsed / Math.max(1, activeSub?.maxUsers ?? 60)) * 100))}%` }}
+                  style={{
+                    width: `${Math.min(100, Math.round((usage.usersUsed / Math.max(1, activeSub?.maxUsers ?? 60)) * 100))}%`,
+                  }}
                 />
               </div>
-              <div className="text-[11px] text-slate-500">Status: {activeSub?.status ?? 'Active'} · Renews {activeSub?.renewalDate ?? '—'}</div>
+              <div className="text-[11px] text-slate-500">
+                Status: {activeSub?.status ?? 'Active'} · Renews {activeSub?.renewalDate ?? '—'}
+              </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-            {SUBSCRIPTION_PLANS.map((plan) => {
+            {SUBSCRIPTION_PLANS.map(plan => {
               const isCurrent = activeSub?.planName === plan.name;
               return (
                 <div
                   key={plan.id}
                   className={`bg-white dark:bg-slate-900 border rounded-xl p-4 flex flex-col justify-between gap-3 ${
-                    isCurrent ? 'border-emerald-600 ring-1 ring-emerald-600/30' : 'border-slate-200 dark:border-slate-800'
+                    isCurrent
+                      ? 'border-emerald-600 ring-1 ring-emerald-600/30'
+                      : 'border-slate-200 dark:border-slate-800'
                   }`}
                 >
                   <div>
                     <div className="flex items-center justify-between">
                       <span className="text-sm font-semibold">{plan.name}</span>
-                      {isCurrent && <span className="text-[10px] font-semibold text-emerald-600">CURRENT</span>}
+                      {isCurrent && (
+                        <span className="text-[10px] font-semibold text-emerald-600">CURRENT</span>
+                      )}
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">{plan.tagline}</p>
                     <div className="mt-2 font-mono text-lg font-semibold">
-                      {formatMoney(plan.monthlyPrice)}<span className="text-xs font-normal text-slate-500">/mo</span>
+                      {formatMoney(plan.monthlyPrice)}
+                      <span className="text-xs font-normal text-slate-500">/mo</span>
                     </div>
                     <ul className="mt-2 space-y-1 text-[11px] text-slate-600 dark:text-slate-400">
-                      {plan.features.map((f) => (
+                      {plan.features.map(f => (
                         <li key={f}>• {f}</li>
                       ))}
                     </ul>
@@ -965,12 +1106,20 @@ export function PlatformTenantsPage() {
                             maxUsers: plan.maxUsers,
                           })
                           .then(() => {
-                            setBanner({ type: 'success', text: `Switched workspace to ${plan.name}.` });
+                            setBanner({
+                              type: 'success',
+                              text: `Switched workspace to ${plan.name}.`,
+                            });
                             dispatch(fetchWorkspaceContext() as never);
                             loadOverview();
                             loadTabData();
                           })
-                          .catch((err) => setBanner({ type: 'error', text: getApiError(err, 'Failed to switch plan.') }));
+                          .catch(err =>
+                            setBanner({
+                              type: 'error',
+                              text: getApiError(err, 'Failed to switch plan.'),
+                            })
+                          );
                       }}
                       className="w-full py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
                     >
@@ -984,14 +1133,20 @@ export function PlatformTenantsPage() {
 
           <DataTable
             rows={subs}
-            rowKey={(r) => r._id}
+            rowKey={r => r._id}
             loading={loading}
             search={search}
-            onSearchChange={(v) => { setSearch(v); setPage(1); }}
+            onSearchChange={v => {
+              setSearch(v);
+              setPage(1);
+            }}
             searchPlaceholder="Search tenant, plan, billing email..."
             filterOptions={['All', 'Active', 'Trial', 'Past Due', 'Cancelled']}
             activeFilter={statusFilter}
-            onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+            onFilterChange={v => {
+              setStatusFilter(v);
+              setPage(1);
+            }}
             sortBy={sortBy}
             sortOrder={sortOrder}
             onSortChange={handleSort}
@@ -1000,7 +1155,10 @@ export function PlatformTenantsPage() {
             toolbarExtra={
               <select
                 value={categoryFilter}
-                onChange={(e) => { setCategoryFilter(e.target.value); setPage(1); }}
+                onChange={e => {
+                  setCategoryFilter(e.target.value);
+                  setPage(1);
+                }}
                 className="px-3 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
                 <option value="All">All Billing Cycles</option>
@@ -1013,10 +1171,12 @@ export function PlatformTenantsPage() {
                 key: 'tenantName',
                 label: 'Tenant',
                 sortable: true,
-                render: (r) => (
+                render: r => (
                   <div>
                     <div className="font-medium">{r.tenantName || 'Workspace'}</div>
-                    <div className="text-[11px] text-slate-500">{r.billingEmail || r.venueType || 'No billing email'}</div>
+                    <div className="text-[11px] text-slate-500">
+                      {r.billingEmail || r.venueType || 'No billing email'}
+                    </div>
                   </div>
                 ),
               },
@@ -1024,49 +1184,76 @@ export function PlatformTenantsPage() {
                 key: 'planName',
                 label: 'Subscription Plan',
                 sortable: true,
-                render: (r) => (
+                render: r => (
                   <div>
                     <div className="font-medium">{r.planName}</div>
-                    <div className="text-[11px] font-mono text-slate-400">Card •••• {r.paymentMethodLast4 || '4242'} · {r.autoRenew === false ? 'Manual' : 'Auto-renew'}</div>
+                    <div className="text-[11px] font-mono text-slate-400">
+                      Card •••• {r.paymentMethodLast4 || '4242'} ·{' '}
+                      {r.autoRenew === false ? 'Manual' : 'Auto-renew'}
+                    </div>
                   </div>
                 ),
               },
-              { key: 'billingCycle', label: 'Cycle', sortable: true, render: (r) => <span className="text-xs">{r.billingCycle}</span> },
-              { key: 'monthlyPrice', label: 'Monthly Rate', align: 'right', sortable: true, render: (r) => <span className="font-mono font-semibold">{formatMoney(r.monthlyPrice)}</span> },
+              {
+                key: 'billingCycle',
+                label: 'Cycle',
+                sortable: true,
+                render: r => <span className="text-xs">{r.billingCycle}</span>,
+              },
+              {
+                key: 'monthlyPrice',
+                label: 'Monthly Rate',
+                align: 'right',
+                sortable: true,
+                render: r => (
+                  <span className="font-mono font-semibold">{formatMoney(r.monthlyPrice)}</span>
+                ),
+              },
               {
                 key: 'maxBranches',
                 label: 'Quotas',
                 align: 'right',
                 sortable: true,
-                render: (r) => (
+                render: r => (
                   <span className="font-mono text-xs">
                     {r.branchesUsed ?? 0}/{r.maxBranches} br · {r.usersUsed ?? 0}/{r.maxUsers} usr
                   </span>
                 ),
               },
-              { key: 'renewalDate', label: 'Renewal', sortable: true, render: (r) => <span className="font-mono text-xs">{r.renewalDate}</span> },
+              {
+                key: 'renewalDate',
+                label: 'Renewal',
+                sortable: true,
+                render: r => <span className="font-mono text-xs">{r.renewalDate}</span>,
+              },
               {
                 key: 'status',
                 label: 'Status',
                 sortable: true,
-                render: (r) => (
-                  <span className={`text-xs font-medium ${r.status === 'Active' ? 'text-emerald-600' : r.status === 'Trial' ? 'text-blue-600' : 'text-rose-600'}`}>
-                    {r.status}
-                  </span>
+                render: r => (
+                  <span className={`text-xs font-medium ${getTextColor(r, 's')}`}>{r.status}</span>
                 ),
               },
               {
                 key: 'actions',
                 label: 'Billing',
                 align: 'right',
-                render: (r) => (
+                render: r => (
                   <div className="inline-flex items-center gap-2">
                     {canManageSubs && (
                       <>
-                        <button type="button" onClick={() => openEditSub(r)} className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => openEditSub(r)}
+                          className="text-xs font-medium text-accent hover:underline inline-flex items-center gap-1"
+                        >
                           <CreditCard className="w-3.5 h-3.5" /> Manage
                         </button>
-                        <button type="button" onClick={() => renewSub(r)} className="text-xs font-medium text-emerald-600 hover:underline inline-flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => renewSub(r)}
+                          className="text-xs font-medium text-emerald-600 hover:underline inline-flex items-center gap-1"
+                        >
                           <RefreshCw className="w-3.5 h-3.5" /> Renew
                         </button>
                       </>
@@ -1083,16 +1270,21 @@ export function PlatformTenantsPage() {
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-6 max-w-2xl">
           <div>
             <h3 className="text-base font-semibold">Tenant Brand Palette ({activeTenant?.name})</h3>
-            <p className="text-xs text-slate-500 mt-0.5">Persisted per tenant in MongoDB and applied live across the UI.</p>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Persisted per tenant in MongoDB and applied live across the UI.
+            </p>
           </div>
 
           <div className="space-y-2">
-            <label className="block text-xs font-medium">Workspace Brand Tagline</label>
+            <label htmlFor="brandTagline" className="block text-xs font-medium">
+              Workspace Brand Tagline
+            </label>
             <div className="flex items-center gap-2">
               <input
+                id="brandTagline"
                 type="text"
                 value={brandTagline}
-                onChange={(e) => setBrandTagline(e.target.value)}
+                onChange={e => setBrandTagline(e.target.value)}
                 placeholder="Hospitality Operations Suite"
                 className="flex-1 px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               />
@@ -1123,10 +1315,15 @@ export function PlatformTenantsPage() {
                     })
                   }
                   className={`p-3.5 text-left border rounded-xl transition-colors ${
-                    selected ? 'border-slate-900 dark:border-slate-100 bg-slate-50 dark:bg-slate-800/70' : 'border-slate-200 dark:border-slate-800'
+                    selected
+                      ? 'border-slate-900 dark:border-slate-100 bg-slate-50 dark:bg-slate-800/70'
+                      : 'border-slate-200 dark:border-slate-800'
                   }`}
                 >
-                  <div className="w-6 h-6 rounded-md mb-2" style={{ backgroundColor: preset.accentPrimary }} />
+                  <div
+                    className="w-6 h-6 rounded-md mb-2"
+                    style={{ backgroundColor: preset.accentPrimary }}
+                  />
                   <div className="text-xs font-semibold">{preset.label}</div>
                   <div className="text-[11px] font-mono text-slate-500">{preset.accentPrimary}</div>
                 </button>
@@ -1138,13 +1335,15 @@ export function PlatformTenantsPage() {
             <div>
               <div className="text-xs font-medium mb-2">Surface Mode</div>
               <div className="flex items-center gap-2">
-                {(['light', 'dark'] as const).map((mode) => (
+                {(['light', 'dark'] as const).map(mode => (
                   <button
                     key={mode}
                     type="button"
                     onClick={() => saveTheme({ mode })}
                     className={`px-4 py-2 text-xs font-medium rounded-lg border capitalize ${
-                      theme.mode === mode ? 'btn-accent border-transparent' : 'border-slate-200 dark:border-slate-700'
+                      theme.mode === mode
+                        ? 'btn-accent border-transparent'
+                        : 'border-slate-200 dark:border-slate-700'
                     }`}
                   >
                     {mode} Mode
@@ -1155,13 +1354,15 @@ export function PlatformTenantsPage() {
             <div>
               <div className="text-xs font-medium mb-2">Data Grid Density</div>
               <div className="flex items-center gap-2">
-                {(['comfortable', 'compact'] as const).map((density) => (
+                {(['comfortable', 'compact'] as const).map(density => (
                   <button
                     key={density}
                     type="button"
                     onClick={() => saveTheme({ density })}
                     className={`px-4 py-2 text-xs font-medium rounded-lg border capitalize ${
-                      theme.density === density ? 'btn-accent border-transparent' : 'border-slate-200 dark:border-slate-700'
+                      theme.density === density
+                        ? 'btn-accent border-transparent'
+                        : 'border-slate-200 dark:border-slate-700'
                     }`}
                   >
                     {density}
@@ -1174,22 +1375,38 @@ export function PlatformTenantsPage() {
       )}
 
       {tab === 'ird' && (
-        <form onSubmit={saveIrdConfig} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5 max-w-2xl">
+        <form
+          onSubmit={saveIrdConfig}
+          className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5 max-w-2xl"
+        >
           <div>
-            <h3 className="text-base font-semibold">Customizable Currency &amp; IRD Tax Billing ({activeTenant?.name})</h3>
+            <h3 className="text-base font-semibold">
+              Customizable Currency &amp; IRD Tax Billing ({activeTenant?.name})
+            </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Customize workspace currency &amp; display symbol alongside Seller Legal Name, PAN/VAT registration, and CBMS invoice rules.
+              Customize workspace currency &amp; display symbol alongside Seller Legal Name, PAN/VAT
+              registration, and CBMS invoice rules.
             </p>
           </div>
 
           <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3">
-            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">Workspace Currency &amp; Symbol</div>
+            <div className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+              Workspace Currency &amp; Symbol
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400">Currency Preset</label>
+                <label
+                  htmlFor="curr"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  Currency Preset
+                </label>
                 <select
-                  value={CURRENCY_PRESETS.some((p) => p.code === currencyCode) ? currencyCode : 'CUSTOM'}
-                  onChange={(e) => {
+                  id="curr"
+                  value={
+                    CURRENCY_PRESETS.some(p => p.code === currencyCode) ? currencyCode : 'CUSTOM'
+                  }
+                  onChange={e => {
                     const nextCode = e.target.value;
                     if (nextCode === 'CUSTOM') return;
                     setCurrencyCode(nextCode);
@@ -1197,19 +1414,27 @@ export function PlatformTenantsPage() {
                   }}
                   className="w-full px-3 py-2 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
                 >
-                  {CURRENCY_PRESETS.map((p) => (
-                    <option key={p.code} value={p.code}>{p.code} — {p.name} ({p.symbol})</option>
+                  {CURRENCY_PRESETS.map(p => (
+                    <option key={p.code} value={p.code}>
+                      {p.code} — {p.name} ({p.symbol})
+                    </option>
                   ))}
                   <option value="CUSTOM">Custom Currency...</option>
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400">Currency Code</label>
+                <label
+                  htmlFor="curr_code"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  Currency Code
+                </label>
                 <input
+                  id="curr_code"
                   type="text"
                   required
                   value={currencyCode}
-                  onChange={(e) => {
+                  onChange={e => {
                     const code = e.target.value.toUpperCase();
                     setCurrencyCode(code);
                     if (code === 'NPR') setCurrencySymbol('Rs.');
@@ -1218,12 +1443,18 @@ export function PlatformTenantsPage() {
                 />
               </div>
               <div>
-                <label className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400">Currency Symbol</label>
+                <label
+                  htmlFor="currencySymbol"
+                  className="block text-[11px] font-medium mb-1 text-slate-600 dark:text-slate-400"
+                >
+                  Currency Symbol
+                </label>
                 <input
+                  id="currencySymbol"
                   type="text"
                   required
                   value={currencySymbol}
-                  onChange={(e) => setCurrencySymbol(e.target.value)}
+                  onChange={e => setCurrencySymbol(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
               </div>
@@ -1232,40 +1463,119 @@ export function PlatformTenantsPage() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-medium mb-1">Registered Legal Entity Name</label>
-              <input type="text" required value={irdLegalName} onChange={(e) => setIrdLegalName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="irdLegalName" className="block text-xs font-medium mb-1">
+                Registered Legal Entity Name
+              </label>
+              <input
+                id="irdLegalName"
+                type="text"
+                required
+                value={irdLegalName}
+                onChange={e => setIrdLegalName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">IRD PAN Number</label>
-              <input type="text" required value={irdPan} onChange={(e) => setIrdPan(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="irdPan" className="block text-xs font-medium mb-1">
+                IRD PAN Number
+              </label>
+              <input
+                id="irdPan"
+                type="text"
+                required
+                value={irdPan}
+                onChange={e => setIrdPan(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">VAT Registration No.</label>
-              <input type="text" value={irdVatNo} onChange={(e) => setIrdVatNo(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="irdVatNo" className="block text-xs font-medium mb-1">
+                VAT Registration No.
+              </label>
+              <input
+                id="irdVatNo"
+                type="text"
+                value={irdVatNo}
+                onChange={e => setIrdVatNo(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Active Fiscal Year</label>
-              <input type="text" required value={irdFiscalYear} onChange={(e) => setIrdFiscalYear(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="irdFiscalYear" className="block text-xs font-medium mb-1">
+                Active Fiscal Year
+              </label>
+              <input
+                id="irdFiscalYear"
+                type="text"
+                required
+                value={irdFiscalYear}
+                onChange={e => setIrdFiscalYear(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Invoice Number Prefix</label>
-              <input type="text" required value={irdPrefix} onChange={(e) => setIrdPrefix(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="irdPrefix" className="block text-xs font-medium mb-1">
+                Invoice Number Prefix
+              </label>
+              <input
+                id="irdPrefix"
+                type="text"
+                required
+                value={irdPrefix}
+                onChange={e => setIrdPrefix(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Standard VAT Rate (%)</label>
-              <input type="number" step="0.1" min={0} max={50} value={irdVatRate} onChange={(e) => setIrdVatRate(Number(e.target.value))} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="irdVatRate" className="block text-xs font-medium mb-1">
+                Standard VAT Rate (%)
+              </label>
+              <input
+                id="irdVatRate"
+                type="number"
+                step="0.1"
+                min={0}
+                max={50}
+                value={irdVatRate}
+                onChange={e => setIrdVatRate(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Service Charge (%)</label>
-              <input type="number" step="0.1" min={0} max={25} value={irdServiceCharge} onChange={(e) => setIrdServiceCharge(Number(e.target.value))} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="irdServiceCharge" className="block text-xs font-medium mb-1">
+                Service Charge (%)
+              </label>
+              <input
+                id="irdServiceCharge"
+                type="number"
+                step="0.1"
+                min={0}
+                max={25}
+                value={irdServiceCharge}
+                onChange={e => setIrdServiceCharge(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
-          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
-            <input type="checkbox" checked={irdCbms} onChange={(e) => setIrdCbms(e.target.checked)} className="rounded" />
+          <label
+            htmlFor="irdCbms"
+            className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300"
+          >
+            <input
+              id="irdCbms"
+              type="checkbox"
+              checked={irdCbms}
+              onChange={e => setIrdCbms(e.target.checked)}
+              className="rounded"
+            />
             <span>Enable real-time IRD CBMS invoice verification &amp; reprint tracking</span>
           </label>
           <div className="flex justify-end pt-2 border-t border-slate-100 dark:border-slate-800">
-            <button type="submit" disabled={irdSaving} className="btn-accent px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-50">
+            <button
+              type="submit"
+              disabled={irdSaving}
+              className="btn-accent px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-50"
+            >
               {irdSaving ? 'Saving...' : 'Save Currency & IRD Settings'}
             </button>
           </div>
@@ -1275,7 +1585,11 @@ export function PlatformTenantsPage() {
       {tab === 'health' && health && (
         <div className="space-y-4">
           <div className="flex justify-end">
-            <button type="button" onClick={loadTabData} className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">
+            <button
+              type="button"
+              onClick={loadTabData}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
               <RefreshCw className="w-3.5 h-3.5" /> Refresh Telemetry
             </button>
           </div>
@@ -1283,7 +1597,9 @@ export function PlatformTenantsPage() {
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
               <div className="text-xs text-slate-500">Runtime Status</div>
               <div className="mt-1 text-xl font-semibold text-emerald-600">{health.status}</div>
-              <div className="mt-1 text-xs font-mono text-slate-500">Node {health.nodeVersion} · {health.uptimeSeconds}s uptime</div>
+              <div className="mt-1 text-xs font-mono text-slate-500">
+                Node {health.nodeVersion} · {health.uptimeSeconds}s uptime
+              </div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
               <div className="text-xs text-slate-500">Database Connectivity</div>
@@ -1292,45 +1608,94 @@ export function PlatformTenantsPage() {
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
               <div className="text-xs text-slate-500">Memory Footprint</div>
-              <div className="mt-1 text-xl font-semibold font-mono tabular-nums">{health.memoryMb.heapUsed} MB</div>
-              <div className="mt-1 text-xs font-mono text-slate-500">RSS {health.memoryMb.rss} MB · {health.storageProvider}</div>
+              <div className="mt-1 text-xl font-semibold font-mono tabular-nums">
+                {health.memoryMb.heapUsed} MB
+              </div>
+              <div className="mt-1 text-xs font-mono text-slate-500">
+                RSS {health.memoryMb.rss} MB · {health.storageProvider}
+              </div>
             </div>
             <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-5">
               <div className="text-xs text-slate-500">Live Collection Counts</div>
-              <div className="mt-1 text-xl font-semibold font-mono tabular-nums">{health.counts.orders} Orders</div>
-              <div className="mt-1 text-xs font-mono text-slate-500">{health.counts.tenants} tenants · {health.counts.branches} branches · {health.counts.users} users</div>
+              <div className="mt-1 text-xl font-semibold font-mono tabular-nums">
+                {health.counts.orders} Orders
+              </div>
+              <div className="mt-1 text-xs font-mono text-slate-500">
+                {health.counts.tenants} tenants · {health.counts.branches} branches ·{' '}
+                {health.counts.users} users
+              </div>
             </div>
           </div>
         </div>
       )}
 
       {/* Tenant Modal */}
-      <Modal isOpen={tenantModal} onClose={() => setTenantModal(false)} title={editingTenantId ? 'Edit Hospitality Tenant' : 'Provision Hospitality Tenant'}>
+      <Modal
+        isOpen={tenantModal}
+        onClose={() => setTenantModal(false)}
+        title={editingTenantId ? 'Edit Hospitality Tenant' : 'Provision Hospitality Tenant'}
+      >
         <form onSubmit={saveTenant} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium mb-1">Brand / Tenant Name</label>
-            <input type="text" required value={tName} onChange={(e) => setTName(e.target.value)} placeholder="Aurora Rooftop Lounge & Grill" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="tName" className="block text-xs font-medium mb-1">
+              Brand / Tenant Name
+            </label>
+            <input
+              id="tName"
+              type="text"
+              required
+              value={tName}
+              onChange={e => setTName(e.target.value)}
+              placeholder="Aurora Rooftop Lounge & Grill"
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           {editingTenantId && (
             <div>
-              <label className="block text-xs font-medium mb-1">Registered Legal Name</label>
-              <input type="text" value={tLegalName} onChange={(e) => setTLegalName(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="tLegalName" className="block text-xs font-medium mb-1">
+                Registered Legal Name
+              </label>
+              <input
+                id="tLegalName"
+                type="text"
+                value={tLegalName}
+                onChange={e => setTLegalName(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Venue Concept</label>
-              <select value={tVenueType} onChange={(e) => setTVenueType(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {Object.values(VenueType).map((v) => (
-                  <option key={v} value={v}>{v}</option>
+              <label htmlFor="tVenueType" className="block text-xs font-medium mb-1">
+                Venue Concept
+              </label>
+              <select
+                id="tVenueType"
+                value={tVenueType}
+                onChange={e => setTVenueType(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {Object.values(VenueType).map(v => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Subscription Tier</label>
-              <select value={tPlan} onChange={(e) => setTPlan(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {SUBSCRIPTION_PLANS.map((p) => (
-                  <option key={p.id} value={p.name}>{p.name}</option>
+              <label htmlFor="tPlan" className="block text-xs font-medium mb-1">
+                Subscription Tier
+              </label>
+              <select
+                id="tPlan"
+                value={tPlan}
+                onChange={e => setTPlan(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {SUBSCRIPTION_PLANS.map(p => (
+                  <option key={p.id} value={p.name}>
+                    {p.name}
+                  </option>
                 ))}
               </select>
             </div>
@@ -1338,48 +1703,96 @@ export function PlatformTenantsPage() {
           {!editingTenantId && (
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-xs font-medium mb-1">Billing Cycle</label>
-                <select value={tCycle} onChange={(e) => setTCycle(e.target.value as 'Monthly' | 'Annual')} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+                <label htmlFor="tCycle" className="block text-xs font-medium mb-1">
+                  Billing Cycle
+                </label>
+                <select
+                  id="tCycle"
+                  value={tCycle}
+                  onChange={e => setTCycle(e.target.value as 'Monthly' | 'Annual')}
+                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                >
                   <option value="Monthly">Monthly</option>
                   <option value="Annual">Annual</option>
                 </select>
               </div>
               <div>
-                <label className="block text-xs font-medium mb-1">Billing Email</label>
-                <input type="email" value={tBillingEmail} onChange={(e) => setTBillingEmail(e.target.value)} placeholder="finance@venue.io" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+                <label htmlFor="tBillingEmail" className="block text-xs font-medium mb-1">
+                  Billing Email
+                </label>
+                <input
+                  id="tBillingEmail"
+                  type="email"
+                  value={tBillingEmail}
+                  onChange={e => setTBillingEmail(e.target.value)}
+                  placeholder="finance@venue.io"
+                  className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                />
               </div>
             </div>
           )}
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Currency</label>
+              <label htmlFor="tCurrency" className="block text-xs font-medium mb-1">
+                Currency
+              </label>
               <select
+                id="tCurrency"
                 value={tCurrency}
-                onChange={(e) => {
+                onChange={e => {
                   const code = e.target.value;
                   setTCurrency(code);
                   setTCurrencySymbol(resolveCurrencySymbol(code));
                 }}
                 className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
               >
-                {CURRENCY_PRESETS.map((p) => (
-                  <option key={p.code} value={p.code}>{p.code} ({p.symbol})</option>
+                {CURRENCY_PRESETS.map(p => (
+                  <option key={p.code} value={p.code}>
+                    {p.code} ({p.symbol})
+                  </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Symbol</label>
-              <input type="text" required value={tCurrencySymbol} onChange={(e) => setTCurrencySymbol(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="tCurrencySymbol" className="block text-xs font-medium mb-1">
+                Symbol
+              </label>
+              <input
+                id="tCurrencySymbol"
+                type="text"
+                required
+                value={tCurrencySymbol}
+                onChange={e => setTCurrencySymbol(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Tax Rate (%)</label>
-              <input type="number" step="0.1" min={0} max={50} value={tTaxRate} onChange={(e) => setTTaxRate(Number(e.target.value))} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+              <label htmlFor="tTaxRate" className="block text-xs font-medium mb-1">
+                Tax Rate (%)
+              </label>
+              <input
+                id="tTaxRate"
+                type="number"
+                step="0.1"
+                min={0}
+                max={50}
+                value={tTaxRate}
+                onChange={e => setTTaxRate(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
             </div>
           </div>
           {isPlatformAdmin && (
             <div>
-              <label className="block text-xs font-medium mb-1">Lifecycle Status</label>
-              <select value={tStatus} onChange={(e) => setTStatus(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="tStatus" className="block text-xs font-medium mb-1">
+                Lifecycle Status
+              </label>
+              <select
+                id="tStatus"
+                value={tStatus}
+                onChange={e => setTStatus(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Active">Active</option>
                 <option value="Trial">Trial</option>
                 {editingTenantId && <option value="Suspended">Suspended</option>}
@@ -1387,108 +1800,341 @@ export function PlatformTenantsPage() {
             </div>
           )}
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setTenantModal(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">{editingTenantId ? 'Save Changes' : 'Provision Tenant'}</button>
+            <button
+              type="button"
+              onClick={() => setTenantModal(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              {editingTenantId ? 'Save Changes' : 'Provision Tenant'}
+            </button>
           </div>
         </form>
       </Modal>
 
       {/* Branch Modal */}
-      <Modal isOpen={branchModal} onClose={() => setBranchModal(false)} title={editingBranchId ? 'Edit Branch Location' : 'Create Branch Location'}>
+      <Modal
+        isOpen={branchModal}
+        onClose={() => setBranchModal(false)}
+        title={editingBranchId ? 'Edit Branch Location' : 'Create Branch Location'}
+      >
         <form onSubmit={saveBranch} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="block text-xs font-medium mb-1">Branch Name</label><input type="text" required value={bName} onChange={(e) => setBName(e.target.value)} placeholder="Marina Bay Bistro" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-            <div><label className="block text-xs font-medium mb-1">Branch Code</label><input type="text" value={bCode} onChange={(e) => setBCode(e.target.value)} placeholder="SH-MAR" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-          </div>
-          <div><label className="block text-xs font-medium mb-1">Street Address</label><input type="text" required value={bAddress} onChange={(e) => setBAddress(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className="block text-xs font-medium mb-1">Branch Manager</label><input type="text" value={bManager} onChange={(e) => setBManager(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-            <div><label className="block text-xs font-medium mb-1">Phone</label><input type="text" value={bPhone} onChange={(e) => setBPhone(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <div><label className="block text-xs font-medium mb-1">Seating Capacity</label><input type="number" min={0} value={bSeats} onChange={(e) => setBSeats(Number(e.target.value))} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
             <div>
-              <label className="block text-xs font-medium mb-1">Operational Status</label>
-              <select value={bStatus} onChange={(e) => setBStatus(e.target.value as BranchRow['status'])} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="bName" className="block text-xs font-medium mb-1">
+                Branch Name
+              </label>
+              <input
+                id="bName"
+                type="text"
+                required
+                value={bName}
+                onChange={e => setBName(e.target.value)}
+                placeholder="Marina Bay Bistro"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="bCode" className="block text-xs font-medium mb-1">
+                Branch Code
+              </label>
+              <input
+                id="bCode"
+                type="text"
+                value={bCode}
+                onChange={e => setBCode(e.target.value)}
+                placeholder="SH-MAR"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+          </div>
+          <div>
+            <label htmlFor="bAddress" className="block text-xs font-medium mb-1">
+              Street Address
+            </label>
+            <input
+              id="bAddress"
+              type="text"
+              required
+              value={bAddress}
+              onChange={e => setBAddress(e.target.value)}
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="bManager" className="block text-xs font-medium mb-1">
+                Branch Manager
+              </label>
+              <input
+                id="bManager"
+                type="text"
+                value={bManager}
+                onChange={e => setBManager(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="bPhone" className="block text-xs font-medium mb-1">
+                Phone
+              </label>
+              <input
+                id="bPhone"
+                type="text"
+                value={bPhone}
+                onChange={e => setBPhone(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="bSeats" className="block text-xs font-medium mb-1">
+                Seating Capacity
+              </label>
+              <input
+                id="bSeats"
+                type="number"
+                min={0}
+                value={bSeats}
+                onChange={e => setBSeats(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="bStatus" className="block text-xs font-medium mb-1">
+                Operational Status
+              </label>
+              <select
+                id="bStatus"
+                value={bStatus}
+                onChange={e => setBStatus(e.target.value as BranchRow['status'])}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Open">Open</option>
                 <option value="Closed">Closed</option>
                 <option value="Maintenance">Maintenance</option>
               </select>
             </div>
           </div>
-          <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={bFlagship} onChange={(e) => setBFlagship(e.target.checked)} className="rounded" />
+          <label htmlFor="bFlagship" className="flex items-center gap-2 text-xs">
+            <input
+              id="bFlagship"
+              type="checkbox"
+              checked={bFlagship}
+              onChange={e => setBFlagship(e.target.checked)}
+              className="rounded"
+            />
             <span>Mark as Flagship Location</span>
           </label>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setBranchModal(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Save Branch</button>
+            <button
+              type="button"
+              onClick={() => setBranchModal(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Save Branch
+            </button>
           </div>
         </form>
       </Modal>
 
       {/* Subscription Modal */}
-      <Modal isOpen={subModal} onClose={() => setSubModal(false)} title={editingSubId ? 'Manage Subscription & Quotas' : 'Provision Subscription'}>
+      <Modal
+        isOpen={subModal}
+        onClose={() => setSubModal(false)}
+        title={editingSubId ? 'Manage Subscription & Quotas' : 'Provision Subscription'}
+      >
         <form onSubmit={saveSub} className="space-y-4">
           {!editingSubId && subTenantsList.length > 0 && (
             <div>
-              <label className="block text-xs font-medium mb-1">Tenant Workspace</label>
-              <select value={sTenantId} onChange={(e) => setSTenantId(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {subTenantsList.map((t) => (
-                  <option key={t._id} value={t._id}>{t.name}</option>
+              <label htmlFor="sTenantId" className="block text-xs font-medium mb-1">
+                Tenant Workspace
+              </label>
+              <select
+                id="sTenantId"
+                value={sTenantId}
+                onChange={e => setSTenantId(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {subTenantsList.map(t => (
+                  <option key={t._id} value={t._id}>
+                    {t.name}
+                  </option>
                 ))}
               </select>
             </div>
           )}
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Plan Tier</label>
-              <select value={sPlanName} onChange={(e) => applyPlanPreset(e.target.value)} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
-                {SUBSCRIPTION_PLANS.map((p) => (
-                  <option key={p.id} value={p.name}>{p.name}</option>
+              <label htmlFor="sPlanName" className="block text-xs font-medium mb-1">
+                Plan Tier
+              </label>
+              <select
+                id="sPlanName"
+                value={sPlanName}
+                onChange={e => applyPlanPreset(e.target.value)}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
+                {SUBSCRIPTION_PLANS.map(p => (
+                  <option key={p.id} value={p.name}>
+                    {p.name}
+                  </option>
                 ))}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1">Billing Cycle</label>
-              <select value={sCycle} onChange={(e) => setSCycle(e.target.value as 'Monthly' | 'Annual')} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="sCycle" className="block text-xs font-medium mb-1">
+                Billing Cycle
+              </label>
+              <select
+                id="sCycle"
+                value={sCycle}
+                onChange={e => setSCycle(e.target.value as 'Monthly' | 'Annual')}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Monthly">Monthly</option>
                 <option value="Annual">Annual</option>
               </select>
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">
-            <div><label className="block text-xs font-medium mb-1">Monthly Rate</label><input type="number" min={0} value={sPrice} onChange={(e) => setSPrice(Number(e.target.value))} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-            <div><label className="block text-xs font-medium mb-1">Max Branches</label><input type="number" min={1} value={sMaxBranches} onChange={(e) => setSMaxBranches(Number(e.target.value))} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-            <div><label className="block text-xs font-medium mb-1">Max Users</label><input type="number" min={1} value={sMaxUsers} onChange={(e) => setSMaxUsers(Number(e.target.value))} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
+            <div>
+              <label htmlFor="sPrice" className="block text-xs font-medium mb-1">
+                Monthly Rate
+              </label>
+              <input
+                id="sPrice"
+                type="number"
+                min={0}
+                value={sPrice}
+                onChange={e => setSPrice(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="sMaxBranches" className="block text-xs font-medium mb-1">
+                Max Branches
+              </label>
+              <input
+                id="sMaxBranches"
+                type="number"
+                min={1}
+                value={sMaxBranches}
+                onChange={e => setSMaxBranches(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="sMaxUsers" className="block text-xs font-medium mb-1">
+                Max Users
+              </label>
+              <input
+                id="sMaxUsers"
+                type="number"
+                min={1}
+                value={sMaxUsers}
+                onChange={e => setSMaxUsers(Number(e.target.value))}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-xs font-medium mb-1">Billing Status</label>
-              <select value={sStatus} onChange={(e) => setSStatus(e.target.value as SubscriptionRow['status'])} className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+              <label htmlFor="ssStatus" className="block text-xs font-medium mb-1">
+                Billing Status
+              </label>
+              <select
+                id="ssStatus"
+                value={sStatus}
+                onChange={e => setSStatus(e.target.value as SubscriptionRow['status'])}
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              >
                 <option value="Active">Active</option>
                 <option value="Trial">Trial</option>
                 <option value="Past Due">Past Due</option>
                 <option value="Cancelled">Cancelled</option>
               </select>
             </div>
-            <div><label className="block text-xs font-medium mb-1">Next Renewal Date</label><input type="date" value={sRenewalDate} onChange={(e) => setSRenewalDate(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
+            <div>
+              <label htmlFor="sRenewalDate" className="block text-xs font-medium mb-1">
+                Next Renewal Date
+              </label>
+              <input
+                id="sRenewalDate"
+                type="date"
+                value={sRenewalDate}
+                onChange={e => setSRenewalDate(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
           </div>
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="block text-xs font-medium mb-1">Billing Contact Email</label><input type="email" value={sBillingEmail} onChange={(e) => setSBillingEmail(e.target.value)} placeholder="billing@company.com" className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
-            <div><label className="block text-xs font-medium mb-1">Card Last 4 Digits</label><input type="text" maxLength={4} value={sLast4} onChange={(e) => setSLast4(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" /></div>
+            <div>
+              <label htmlFor="ssBillingEmail" className="block text-xs font-medium mb-1">
+                Billing Contact Email
+              </label>
+              <input
+                id="ssBillingEmail"
+                type="email"
+                value={sBillingEmail}
+                onChange={e => setSBillingEmail(e.target.value)}
+                placeholder="billing@company.com"
+                className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
+            <div>
+              <label htmlFor="sLast4" className="block text-xs font-medium mb-1">
+                Card Last 4 Digits
+              </label>
+              <input
+                id="sLast4"
+                type="text"
+                maxLength={4}
+                value={sLast4}
+                onChange={e => setSLast4(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+              />
+            </div>
           </div>
           <div>
-            <label className="block text-xs font-medium mb-1">Billing Notes</label>
-            <input type="text" value={sNotes} onChange={(e) => setSNotes(e.target.value)} placeholder="Enterprise SLA discount or PO reference..." className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg" />
+            <label htmlFor="sNotes" className="block text-xs font-medium mb-1">
+              Billing Notes
+            </label>
+            <input
+              id="sNotes"
+              type="text"
+              value={sNotes}
+              onChange={e => setSNotes(e.target.value)}
+              placeholder="Enterprise SLA discount or PO reference..."
+              className="w-full px-3 py-2 text-sm bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            />
           </div>
           <label className="flex items-center gap-2 text-xs">
-            <input type="checkbox" checked={sAutoRenew} onChange={(e) => setSAutoRenew(e.target.checked)} className="rounded" />
+            <input
+              type="checkbox"
+              checked={sAutoRenew}
+              onChange={e => setSAutoRenew(e.target.checked)}
+              className="rounded"
+            />
             <span>Enable automatic subscription renewal on due date</span>
           </label>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setSubModal(false)} className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg">Cancel</button>
-            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">Save Subscription</button>
+            <button
+              type="button"
+              onClick={() => setSubModal(false)}
+              className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
+            >
+              Cancel
+            </button>
+            <button type="submit" className="btn-accent px-4 py-2 text-xs font-medium rounded-lg">
+              Save Subscription
+            </button>
           </div>
         </form>
       </Modal>
