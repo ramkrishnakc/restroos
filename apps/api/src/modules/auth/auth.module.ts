@@ -18,11 +18,11 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ALL_BRANCH_ROLES, ALL_PERMISSIONS, RoleKey } from '@restro/shared';
 import type { Request } from 'express';
-import { Model, Types } from 'mongoose';
+import { Connection, Model, Types } from 'mongoose';
 import path from 'node:path';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -39,6 +39,7 @@ import {
   verifyAuthToken,
   verifyPassword,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import { isGmailMailerConfigured, sendEmail } from '../../common/mailer.ts';
 import {
   passwordResetSuccessTemplate,
@@ -105,6 +106,7 @@ function resolveAppBaseUrl(req?: HeaderRequest): string {
 @Controller('api/auth')
 export class AuthController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(User.name)) private readonly userModel: Model<User>,
     @Inject(getModelToken(Tenant.name)) private readonly tenantModel: Model<Tenant>,
     @Inject(getModelToken(Branch.name)) private readonly branchModel: Model<Branch>,
@@ -195,26 +197,31 @@ export class AuthController {
       throw new BadRequestException('Platform Super Admin seed record missing.');
     }
 
+    const passwordHash = hashPassword(password);
+    const refreshToken = crypto.randomBytes(32).toString('hex');
+
+    await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      if (settings) {
+        settings.isBootstrapped = true;
+        const appName = asCleanString(body?.workspaceName, 100);
+        if (appName) settings.appName = appName;
+        await settings.save(opts);
+      }
+      if (ownerTenant) {
+        ownerTenant.isClaimed = true;
+        await ownerTenant.save(opts);
+      }
+
+      // SUPER_ADMIN record can only update password & session metadata
+      superAdmin.passwordHash = passwordHash;
+      superAdmin.lastLoginAt = new Date();
+      superAdmin.refreshToken = refreshToken;
+      await superAdmin.save(opts);
+    });
     if (settings) {
-      settings.isBootstrapped = true;
-      const appName = asCleanString(body?.workspaceName, 100);
-      if (appName) settings.appName = appName;
-      await settings.save();
       await this.redisService?.del('cache:global_settings');
     }
-    if (ownerTenant) {
-      ownerTenant.isClaimed = true;
-      await ownerTenant.save();
-    }
-
-    const passwordHash = hashPassword(password);
-
-    // SUPER_ADMIN record can only update password & session metadata
-    superAdmin.passwordHash = passwordHash;
-    superAdmin.lastLoginAt = new Date();
-    const refreshToken = crypto.randomBytes(32).toString('hex');
-    superAdmin.refreshToken = refreshToken;
-    await superAdmin.save();
 
     const { roleName, permissions } = await this.resolveRoleAndPermissions(superAdmin);
     const token = signAuthToken(

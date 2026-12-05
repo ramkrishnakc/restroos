@@ -229,7 +229,7 @@ export function BillSplitModal({
           paymentMethod: r.paymentMethod || 'Pay Later',
         };
         if (mode === 'custom_amount') {
-          return { ...base, amount: Number(r.customAmount) || 0 };
+          return { ...base, amountDue: Number(r.customAmount) || 0 };
         }
         if (mode === 'by_items') {
           const itemsForSplit = order.items

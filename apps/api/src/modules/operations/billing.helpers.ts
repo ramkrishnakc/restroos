@@ -39,6 +39,7 @@ export interface RawSplitInput {
   cashTendered?: number;
   paymentReference?: string;
   amountDue?: number;
+  amount?: number;
   items?: Array<{
     menuItemId?: string;
     name?: string;
@@ -251,7 +252,9 @@ export function computeBillSplits(params: {
   }
 
   if (splitMode === 'custom_amount') {
-    const requestedAmounts = rawSplits.map((s) => round2(asPositiveNumber(s.amountDue, 0)));
+    const requestedAmounts = rawSplits.map((s) =>
+      round2(asPositiveNumber(s.amountDue ?? s.amount, 0))
+    );
     if (requestedAmounts.some((a) => a <= 0)) {
       throw new BadRequestException('Every custom bill split must be greater than zero.');
     }

@@ -12,8 +12,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
+import { Connection, Model, Types } from 'mongoose';
 import {
   AuthGuard,
   type AuthenticatedContext,
@@ -27,6 +27,7 @@ import {
   escapeRegExp,
   parsePaginationAndSort,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   MenuItem,
   PosOrder,
@@ -45,6 +46,7 @@ import { GovernanceService } from '../governance/governance.module.ts';
 @UseGuards(AuthGuard)
 export class RetailController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(MenuItem.name)) private readonly menuModel: Model<MenuItem>,
     @Inject(getModelToken(RetailBrand.name)) private readonly brandModel: Model<RetailBrand>,
     @Inject(getModelToken(RetailBundle.name)) private readonly bundleModel: Model<RetailBundle>,
@@ -648,50 +650,50 @@ export class RetailController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid return id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const doc = await this.returnModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
-      .exec();
-    if (!doc) throw new NotFoundException('Return record not found');
 
-    const prevStatus = doc.status;
-    if (body.status) doc.status = body.status;
-    doc.processedBy = auth.name;
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const doc = await this.returnModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, undefined, opts)
+        .exec();
+      if (!doc) throw new NotFoundException('Return record not found');
 
-    if (
-      doc.status === 'Completed' &&
-      prevStatus !== 'Completed' &&
-      body.restockItems &&
-      !doc.restocked
-    ) {
-      const restockOperations: Promise<unknown>[] = [];
-      for (const it of doc.items) {
-        if (it.menuItemId && Types.ObjectId.isValid(it.menuItemId)) {
-          restockOperations.push(
-            this.menuModel
+      const prevStatus = doc.status;
+      if (body.status) doc.status = body.status;
+      doc.processedBy = auth.name;
+
+      if (
+        doc.status === 'Completed' &&
+        prevStatus !== 'Completed' &&
+        body.restockItems &&
+        !doc.restocked
+      ) {
+        for (const it of doc.items) {
+          if (it.menuItemId && Types.ObjectId.isValid(it.menuItemId)) {
+            await this.menuModel
               .updateOne(
                 { _id: new Types.ObjectId(it.menuItemId), tenantId: tenantObj },
-                { $inc: { stockQty: it.qty } }
+                { $inc: { stockQty: it.qty } },
+                opts
               )
-              .exec()
-          );
-        }
-        if (it.serialNumber) {
-          restockOperations.push(
-            this.serialModel
+              .exec();
+          }
+          if (it.serialNumber) {
+            await this.serialModel
               .updateOne(
                 { tenantId: tenantObj, serialNumber: it.serialNumber },
-                { $set: { status: doc.condition === 'Defective' ? 'Defective' : 'Returned' } }
+                { $set: { status: doc.condition === 'Defective' ? 'Defective' : 'Returned' } },
+                opts
               )
-              .exec()
-          );
+              .exec();
+          }
         }
+        doc.restocked = true;
       }
-      await Promise.all(restockOperations);
-      doc.restocked = true;
-    }
 
-    await doc.save();
-    return doc.toObject();
+      await doc.save(opts);
+      return doc.toObject();
+    });
   }
 
   // --- RETAIL SERVICES ---

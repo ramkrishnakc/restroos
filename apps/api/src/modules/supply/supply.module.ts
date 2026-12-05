@@ -17,11 +17,11 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ALL_PERMISSIONS, PERMISSION_CATALOG, RoleKey } from '@restro/shared';
 import type { Response } from 'express';
-import { Model, Types } from 'mongoose';
+import { type ClientSession, Connection, Model, Types } from 'mongoose';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -40,6 +40,7 @@ import {
   escapeRegExp,
   parsePaginationAndSort,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   Branch,
   FinancialAccount,
@@ -158,6 +159,7 @@ function computeBatchStatus(
 @UseGuards(AuthGuard)
 export class SupplyController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(InventoryItem.name)) private readonly invModel: Model<InventoryItem>,
     @Inject(getModelToken(Warehouse.name)) private readonly warehouseModel: Model<Warehouse>,
     @Inject(getModelToken(InventoryBatch.name)) private readonly batchModel: Model<InventoryBatch>,
@@ -257,48 +259,56 @@ export class SupplyController {
     return whs.map((w) => w._id as Types.ObjectId);
   }
 
-  private async appendLedger(params: {
-    tenantId: Types.ObjectId;
-    warehouseId?: Types.ObjectId;
-    warehouseName?: string;
-    inventoryItemId: string;
-    itemName: string;
-    sku: string;
-    movementType:
-      | 'Receipt'
-      | 'Issue'
-      | 'Adjustment'
-      | 'Count Variance'
-      | 'Transfer In'
-      | 'Transfer Out'
-      | 'Reservation'
-      | 'Release'
-      | 'Batch Waste';
-    referenceNo: string;
-    qtyChange: number;
-    balanceAfter: number;
-    unit: string;
-    unitCost: number;
-    reason: string;
-    performedBy: string;
-  }) {
-    await this.ledgerModel.create({
-      tenantId: params.tenantId,
-      warehouseId: params.warehouseId,
-      warehouseName: params.warehouseName || 'Main Walk-In Cooler',
-      inventoryItemId: params.inventoryItemId,
-      itemName: params.itemName,
-      sku: params.sku,
-      movementType: params.movementType,
-      referenceNo: params.referenceNo,
-      qtyChange: Number(params.qtyChange.toFixed(2)),
-      balanceAfter: Number(params.balanceAfter.toFixed(2)),
-      unit: params.unit,
-      unitCost: params.unitCost,
-      totalValue: Number((Math.abs(params.qtyChange) * params.unitCost).toFixed(2)),
-      reason: params.reason,
-      performedBy: params.performedBy,
-    });
+  private async appendLedger(
+    params: {
+      tenantId: Types.ObjectId;
+      warehouseId?: Types.ObjectId;
+      warehouseName?: string;
+      inventoryItemId: string;
+      itemName: string;
+      sku: string;
+      movementType:
+        | 'Receipt'
+        | 'Issue'
+        | 'Adjustment'
+        | 'Count Variance'
+        | 'Transfer In'
+        | 'Transfer Out'
+        | 'Reservation'
+        | 'Release'
+        | 'Batch Waste';
+      referenceNo: string;
+      qtyChange: number;
+      balanceAfter: number;
+      unit: string;
+      unitCost: number;
+      reason: string;
+      performedBy: string;
+    },
+    dbSession?: ClientSession
+  ) {
+    await this.ledgerModel.create(
+      [
+        {
+          tenantId: params.tenantId,
+          warehouseId: params.warehouseId,
+          warehouseName: params.warehouseName || 'Main Walk-In Cooler',
+          inventoryItemId: params.inventoryItemId,
+          itemName: params.itemName,
+          sku: params.sku,
+          movementType: params.movementType,
+          referenceNo: params.referenceNo,
+          qtyChange: Number(params.qtyChange.toFixed(2)),
+          balanceAfter: Number(params.balanceAfter.toFixed(2)),
+          unit: params.unit,
+          unitCost: params.unitCost,
+          totalValue: Number((Math.abs(params.qtyChange) * params.unitCost).toFixed(2)),
+          reason: params.reason,
+          performedBy: params.performedBy,
+        },
+      ],
+      sessionOpts(dbSession)
+    );
   }
 
   // =========================================================================
@@ -594,32 +604,41 @@ export class SupplyController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid inventory id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const item = await this.invModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) })
-      .exec();
-    if (!item) throw new NotFoundException('Inventory item not found');
-
     const delta = Number(body?.delta) || 0;
-    item.currentStock = Math.max(0, Number((item.currentStock + delta).toFixed(2)));
-    item.status = item.currentStock <= item.reorderLevel ? 'Low Stock' : 'In Stock';
-    await item.save();
-
     const reason = asCleanString(body?.reason, 80) || 'Quick count adjustment';
-    await this.appendLedger({
-      tenantId: tenantObj,
-      warehouseId: item.warehouseId,
-      warehouseName: item.warehouseName,
-      inventoryItemId: String(item._id),
-      itemName: item.name,
-      sku: item.sku,
-      movementType: 'Adjustment',
-      referenceNo: `ADJ-${Date.now().toString().slice(-5)}`,
-      qtyChange: delta,
-      balanceAfter: item.currentStock,
-      unit: item.unit,
-      unitCost: item.unitCost,
-      reason,
-      performedBy: auth.name,
+    const branchMatch = this.branchScope(auth);
+
+    const item = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const doc = await this.invModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj, ...branchMatch }, undefined, opts)
+        .exec();
+      if (!doc) throw new NotFoundException('Inventory item not found');
+
+      doc.currentStock = Math.max(0, Number((doc.currentStock + delta).toFixed(2)));
+      doc.status = doc.currentStock <= doc.reorderLevel ? 'Low Stock' : 'In Stock';
+      await doc.save(opts);
+
+      await this.appendLedger(
+        {
+          tenantId: tenantObj,
+          warehouseId: doc.warehouseId,
+          warehouseName: doc.warehouseName,
+          inventoryItemId: String(doc._id),
+          itemName: doc.name,
+          sku: doc.sku,
+          movementType: 'Adjustment',
+          referenceNo: `ADJ-${Date.now().toString().slice(-5)}`,
+          qtyChange: delta,
+          balanceAfter: doc.currentStock,
+          unit: doc.unit,
+          unitCost: doc.unitCost,
+          reason,
+          performedBy: auth.name,
+        },
+        dbSession
+      );
+      return doc.toObject();
     });
 
     if (item.status === 'Low Stock') {
@@ -918,58 +937,68 @@ export class SupplyController {
   async writeOffBatch(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid batch id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const batch = await this.batchModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
-      .exec();
-    if (!batch) throw new NotFoundException('Batch not found');
     const whIds = await this.getBranchWarehouseIds(auth);
-    if (whIds && batch.warehouseId && !whIds.some((w) => String(w) === String(batch.warehouseId))) {
-      throw new ForbiddenException('Batch belongs to another branch.');
-    }
-    const wasteQty = batch.remainingQty;
-    if (wasteQty <= 0) return batch;
 
-    batch.remainingQty = 0;
-    batch.status = 'Depleted';
-    await batch.save();
-
-    if (Types.ObjectId.isValid(batch.inventoryItemId)) {
-      const inv = await this.invModel
-        .findOne({ _id: new Types.ObjectId(batch.inventoryItemId), tenantId: tenantObj })
+    const { batch, wasteQty } = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const batchDoc = await this.batchModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, undefined, opts)
         .exec();
-      if (inv) {
-        inv.currentStock = Math.max(0, Number((inv.currentStock - wasteQty).toFixed(2)));
-        inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-        await inv.save();
-
-        await this.appendLedger({
-          tenantId: tenantObj,
-          warehouseId: batch.warehouseId,
-          warehouseName: batch.warehouseName,
-          inventoryItemId: String(inv._id),
-          itemName: inv.name,
-          sku: inv.sku,
-          movementType: 'Batch Waste',
-          referenceNo: batch.batchNumber,
-          qtyChange: -wasteQty,
-          balanceAfter: inv.currentStock,
-          unit: inv.unit,
-          unitCost: inv.unitCost,
-          reason: `Expired/spoiled batch write-off (${batch.expiryDate})`,
-          performedBy: auth.name,
-        });
+      if (!batchDoc) throw new NotFoundException('Batch not found');
+      if (whIds && batchDoc.warehouseId && !whIds.some((w) => String(w) === String(batchDoc.warehouseId))) {
+        throw new ForbiddenException('Batch belongs to another branch.');
       }
-    }
+      const wasted = batchDoc.remainingQty;
+      if (wasted <= 0) return { batch: batchDoc.toObject(), wasteQty: 0 };
 
-    await this.governanceService.recordAudit({
-      tenantId: auth.activeTenantId,
-      actorName: auth.name,
-      actorRole: auth.roleName,
-      action: 'WRITE_OFF',
-      resource: 'InventoryBatch',
-      resourceId: batch.batchNumber,
-      summary: `Wrote off ${wasteQty} ${batch.unit} of ${batch.itemName} (Batch ${batch.batchNumber})`,
+      batchDoc.remainingQty = 0;
+      batchDoc.status = 'Depleted';
+      await batchDoc.save(opts);
+
+      if (Types.ObjectId.isValid(batchDoc.inventoryItemId)) {
+        const inv = await this.invModel
+          .findOne({ _id: new Types.ObjectId(batchDoc.inventoryItemId), tenantId: tenantObj }, undefined, opts)
+          .exec();
+        if (inv) {
+          inv.currentStock = Math.max(0, Number((inv.currentStock - wasted).toFixed(2)));
+          inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
+          await inv.save(opts);
+
+          await this.appendLedger(
+            {
+              tenantId: tenantObj,
+              warehouseId: batchDoc.warehouseId,
+              warehouseName: batchDoc.warehouseName,
+              inventoryItemId: String(inv._id),
+              itemName: inv.name,
+              sku: inv.sku,
+              movementType: 'Batch Waste',
+              referenceNo: batchDoc.batchNumber,
+              qtyChange: -wasted,
+              balanceAfter: inv.currentStock,
+              unit: inv.unit,
+              unitCost: inv.unitCost,
+              reason: `Expired/spoiled batch write-off (${batchDoc.expiryDate})`,
+              performedBy: auth.name,
+            },
+            dbSession
+          );
+        }
+      }
+      return { batch: batchDoc.toObject(), wasteQty: wasted };
     });
+
+    if (wasteQty > 0) {
+      await this.governanceService.recordAudit({
+        tenantId: auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'WRITE_OFF',
+        resource: 'InventoryBatch',
+        resourceId: batch.batchNumber,
+        summary: `Wrote off ${wasteQty} ${batch.unit} of ${batch.itemName} (Batch ${batch.batchNumber})`,
+      });
+    }
     return batch;
   }
 
@@ -1061,61 +1090,73 @@ export class SupplyController {
   ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const invId = asCleanString(body?.inventoryItemId, 64);
-    const inv = Types.ObjectId.isValid(invId)
-      ? await this.invModel
-          .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
-          .exec()
-      : null;
-    if (!inv) throw new BadRequestException('Select a valid inventory item.');
-
     const qtyChange = Number(body?.qtyChange) || 0;
     if (qtyChange === 0) throw new BadRequestException('Adjustment quantity cannot be zero.');
     const allowed = ['Damage', 'Spoilage', 'Shrinkage', 'Correction', 'Found Stock'] as const;
     const adjustmentType = allowed.includes(body?.adjustmentType as (typeof allowed)[number])
       ? (body.adjustmentType as (typeof allowed)[number])
       : 'Correction';
-
-    inv.currentStock = Math.max(0, Number((inv.currentStock + qtyChange).toFixed(2)));
-    inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-    await inv.save();
-
     const adjustmentNumber = `ADJ-2026-${Math.floor(100 + Math.random() * 899)}`;
     const reason = asCleanString(body?.reason, 160) || adjustmentType;
-    const created = await this.adjModel.create({
-      tenantId: tenantObj,
-      warehouseId: inv.warehouseId,
-      warehouseName: inv.warehouseName,
-      adjustmentNumber,
-      inventoryItemId: String(inv._id),
-      itemName: inv.name,
-      sku: inv.sku,
-      adjustmentType,
-      qtyChange,
-      unit: inv.unit,
-      unitCost: inv.unitCost,
-      reason,
-      approvedBy: auth.name,
-      status: 'Completed',
-    });
+    const branchMatch = this.branchScope(auth);
 
-    await this.appendLedger({
-      tenantId: tenantObj,
-      warehouseId: inv.warehouseId,
-      warehouseName: inv.warehouseName,
-      inventoryItemId: String(inv._id),
-      itemName: inv.name,
-      sku: inv.sku,
-      movementType: 'Adjustment',
-      referenceNo: adjustmentNumber,
-      qtyChange,
-      balanceAfter: inv.currentStock,
-      unit: inv.unit,
-      unitCost: inv.unitCost,
-      reason: `${adjustmentType}: ${reason}`,
-      performedBy: auth.name,
-    });
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const inv = Types.ObjectId.isValid(invId)
+        ? await this.invModel
+            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...branchMatch }, undefined, opts)
+            .exec()
+        : null;
+      if (!inv) throw new BadRequestException('Select a valid inventory item.');
 
-    return created;
+      inv.currentStock = Math.max(0, Number((inv.currentStock + qtyChange).toFixed(2)));
+      inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
+      await inv.save(opts);
+
+      const [created] = await this.adjModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            warehouseId: inv.warehouseId,
+            warehouseName: inv.warehouseName,
+            adjustmentNumber,
+            inventoryItemId: String(inv._id),
+            itemName: inv.name,
+            sku: inv.sku,
+            adjustmentType,
+            qtyChange,
+            unit: inv.unit,
+            unitCost: inv.unitCost,
+            reason,
+            approvedBy: auth.name,
+            status: 'Completed',
+          },
+        ],
+        opts
+      );
+
+      await this.appendLedger(
+        {
+          tenantId: tenantObj,
+          warehouseId: inv.warehouseId,
+          warehouseName: inv.warehouseName,
+          inventoryItemId: String(inv._id),
+          itemName: inv.name,
+          sku: inv.sku,
+          movementType: 'Adjustment',
+          referenceNo: adjustmentNumber,
+          qtyChange,
+          balanceAfter: inv.currentStock,
+          unit: inv.unit,
+          unitCost: inv.unitCost,
+          reason: `${adjustmentType}: ${reason}`,
+          performedBy: auth.name,
+        },
+        dbSession
+      );
+
+      return created!.toObject();
+    });
   }
 
   // =========================================================================
@@ -1165,41 +1206,6 @@ export class SupplyController {
     if (rawItems.length === 0)
       throw new BadRequestException('Count must include at least one item.');
 
-    let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
-    let warehouseId: Types.ObjectId | undefined;
-    if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
-      const wh = await this.warehouseModel.findById(String(body.warehouseId)).lean().exec();
-      if (wh) {
-        warehouseId = wh._id as Types.ObjectId;
-        warehouseName = wh.name;
-      }
-    }
-
-    const lines = [];
-    let totalVarianceValue = 0;
-    for (const raw of rawItems) {
-      const r = raw as Record<string, unknown>;
-      const invId = asCleanString(r.inventoryItemId, 64);
-      const inv = Types.ObjectId.isValid(invId)
-        ? await this.invModel.findById(invId).lean().exec()
-        : null;
-      const systemQty = inv ? inv.currentStock : asPositiveNumber(r.systemQty, 0);
-      const countedQty = asPositiveNumber(r.countedQty, systemQty);
-      const variance = Number((countedQty - systemQty).toFixed(2));
-      const unitCost = inv ? inv.unitCost : asPositiveNumber(r.unitCost, 0);
-      totalVarianceValue += variance * unitCost;
-      lines.push({
-        inventoryItemId: inv ? String(inv._id) : invId,
-        itemName: inv ? inv.name : asCleanString(r.itemName, 100),
-        sku: inv ? inv.sku : asCleanString(r.sku, 40),
-        unit: inv ? inv.unit : asCleanString(r.unit, 20) || 'kg',
-        systemQty,
-        countedQty,
-        variance,
-        unitCost,
-      });
-    }
-
     const countType =
       body?.countType === 'Full Physical' || body?.countType === 'Spot Check'
         ? body.countType
@@ -1207,24 +1213,67 @@ export class SupplyController {
     const postImmediately = body?.status === 'Posted';
     const countNumber = `CNT-2026-${Math.floor(100 + Math.random() * 899)}`;
 
-    const doc = await this.countModel.create({
-      tenantId: tenantObj,
-      warehouseId,
-      warehouseName,
-      countNumber,
-      countDate: asCleanString(body?.countDate, 20) || new Date().toISOString().slice(0, 10),
-      countType,
-      countedBy: auth.name,
-      items: lines,
-      totalVarianceValue: Number(totalVarianceValue.toFixed(2)),
-      status: postImmediately ? 'Posted' : 'Draft',
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
+      let warehouseId: Types.ObjectId | undefined;
+      if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
+        const wh = await this.warehouseModel.findById(String(body.warehouseId), undefined, opts).lean().exec();
+        if (wh) {
+          warehouseId = wh._id as Types.ObjectId;
+          warehouseName = wh.name;
+        }
+      }
+
+      const lines = [];
+      let totalVarianceValue = 0;
+      for (const raw of rawItems) {
+        const r = raw as Record<string, unknown>;
+        const invId = asCleanString(r.inventoryItemId, 64);
+        const inv = Types.ObjectId.isValid(invId)
+          ? await this.invModel.findById(invId, undefined, opts).lean().exec()
+          : null;
+        const systemQty = inv ? inv.currentStock : asPositiveNumber(r.systemQty, 0);
+        const countedQty = asPositiveNumber(r.countedQty, systemQty);
+        const variance = Number((countedQty - systemQty).toFixed(2));
+        const unitCost = inv ? inv.unitCost : asPositiveNumber(r.unitCost, 0);
+        totalVarianceValue += variance * unitCost;
+        lines.push({
+          inventoryItemId: inv ? String(inv._id) : invId,
+          itemName: inv ? inv.name : asCleanString(r.itemName, 100),
+          sku: inv ? inv.sku : asCleanString(r.sku, 40),
+          unit: inv ? inv.unit : asCleanString(r.unit, 20) || 'kg',
+          systemQty,
+          countedQty,
+          variance,
+          unitCost,
+        });
+      }
+
+      const [doc] = await this.countModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            warehouseId,
+            warehouseName,
+            countNumber,
+            countDate: asCleanString(body?.countDate, 20) || new Date().toISOString().slice(0, 10),
+            countType,
+            countedBy: auth.name,
+            items: lines,
+            totalVarianceValue: Number(totalVarianceValue.toFixed(2)),
+            status: postImmediately ? 'Posted' : 'Draft',
+          },
+        ],
+        opts
+      );
+
+      if (postImmediately && doc) {
+        await this.applyStockCountVariances(tenantObj, doc, auth.name, dbSession);
+      }
+
+      return doc!.toObject();
     });
-
-    if (postImmediately) {
-      await this.applyStockCountVariances(tenantObj, doc, auth.name);
-    }
-
-    return doc;
   }
 
   @Patch('counts/:id/post')
@@ -1232,55 +1281,64 @@ export class SupplyController {
   async postCount(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid count id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const doc = await this.countModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
-      .exec();
-    if (!doc) throw new NotFoundException('Stock count not found');
     const whIds = await this.getBranchWarehouseIds(auth);
-    if (whIds && doc.warehouseId && !whIds.some((w) => String(w) === String(doc.warehouseId))) {
-      throw new ForbiddenException('Stock count belongs to another branch.');
-    }
-    if (doc.status === 'Posted') return doc;
-    doc.status = 'Posted';
-    await doc.save();
-    await this.applyStockCountVariances(tenantObj, doc, auth.name);
-    return doc;
+
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const doc = await this.countModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, undefined, opts)
+        .exec();
+      if (!doc) throw new NotFoundException('Stock count not found');
+      if (whIds && doc.warehouseId && !whIds.some((w) => String(w) === String(doc.warehouseId))) {
+        throw new ForbiddenException('Stock count belongs to another branch.');
+      }
+      if (doc.status === 'Posted') return doc.toObject();
+      doc.status = 'Posted';
+      await doc.save(opts);
+      await this.applyStockCountVariances(tenantObj, doc, auth.name, dbSession);
+      return doc.toObject();
+    });
   }
 
   private async applyStockCountVariances(
     tenantObj: Types.ObjectId,
     doc: StockCount,
-    actorName: string
+    actorName: string,
+    dbSession?: ClientSession
   ) {
+    const opts = sessionOpts(dbSession);
     for (const line of doc.items) {
       if (!Types.ObjectId.isValid(line.inventoryItemId)) continue;
       const inv = await this.invModel
-        .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: tenantObj })
+        .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: tenantObj }, undefined, opts)
         .exec();
       if (!inv) continue;
       const variance = Number((line.countedQty - inv.currentStock).toFixed(2));
       inv.currentStock = Math.max(0, line.countedQty);
       inv.lastCountedAt = new Date();
       inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-      await inv.save();
+      await inv.save(opts);
 
       if (variance !== 0) {
-        await this.appendLedger({
-          tenantId: tenantObj,
-          warehouseId: doc.warehouseId ?? inv.warehouseId,
-          warehouseName: doc.warehouseName || inv.warehouseName,
-          inventoryItemId: String(inv._id),
-          itemName: inv.name,
-          sku: inv.sku,
-          movementType: 'Count Variance',
-          referenceNo: doc.countNumber,
-          qtyChange: variance,
-          balanceAfter: inv.currentStock,
-          unit: inv.unit,
-          unitCost: inv.unitCost,
-          reason: `${doc.countType} variance reconciliation`,
-          performedBy: actorName,
-        });
+        await this.appendLedger(
+          {
+            tenantId: tenantObj,
+            warehouseId: doc.warehouseId ?? inv.warehouseId,
+            warehouseName: doc.warehouseName || inv.warehouseName,
+            inventoryItemId: String(inv._id),
+            itemName: inv.name,
+            sku: inv.sku,
+            movementType: 'Count Variance',
+            referenceNo: doc.countNumber,
+            qtyChange: variance,
+            balanceAfter: inv.currentStock,
+            unit: inv.unit,
+            unitCost: inv.unitCost,
+            reason: `${doc.countType} variance reconciliation`,
+            performedBy: actorName,
+          },
+          dbSession
+        );
       }
     }
   }
@@ -1331,67 +1389,81 @@ export class SupplyController {
     if (rawItems.length === 0) throw new BadRequestException('Select at least one item to issue.');
 
     const issueNumber = `ISS-2026-${Math.floor(100 + Math.random() * 899)}`;
-    const lines = [];
-    let totalValue = 0;
-    let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
-    let warehouseId: Types.ObjectId | undefined;
+    const branchMatch = this.branchScope(auth);
 
-    for (const raw of rawItems) {
-      const r = raw as Record<string, unknown>;
-      const invId = asCleanString(r.inventoryItemId, 64);
-      const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
-      const inv = Types.ObjectId.isValid(invId)
-        ? await this.invModel
-            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
-            .exec()
-        : null;
-      if (!inv) continue;
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const lines = [];
+      let totalValue = 0;
+      let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
+      let warehouseId: Types.ObjectId | undefined;
 
-      warehouseId = warehouseId ?? inv.warehouseId;
-      warehouseName = inv.warehouseName || warehouseName;
-      inv.currentStock = Math.max(0, Number((inv.currentStock - qty).toFixed(2)));
-      inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-      await inv.save();
+      for (const raw of rawItems) {
+        const r = raw as Record<string, unknown>;
+        const invId = asCleanString(r.inventoryItemId, 64);
+        const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
+        const inv = Types.ObjectId.isValid(invId)
+          ? await this.invModel
+              .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...branchMatch }, undefined, opts)
+              .exec()
+          : null;
+        if (!inv) continue;
 
-      totalValue += qty * inv.unitCost;
-      lines.push({
-        inventoryItemId: String(inv._id),
-        itemName: inv.name,
-        sku: inv.sku,
-        qty,
-        unit: inv.unit,
-        unitCost: inv.unitCost,
-      });
+        warehouseId = warehouseId ?? inv.warehouseId;
+        warehouseName = inv.warehouseName || warehouseName;
+        inv.currentStock = Math.max(0, Number((inv.currentStock - qty).toFixed(2)));
+        inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
+        await inv.save(opts);
 
-      await this.appendLedger({
-        tenantId: tenantObj,
-        warehouseId: inv.warehouseId,
-        warehouseName: inv.warehouseName,
-        inventoryItemId: String(inv._id),
-        itemName: inv.name,
-        sku: inv.sku,
-        movementType: 'Issue',
-        referenceNo: issueNumber,
-        qtyChange: -qty,
-        balanceAfter: inv.currentStock,
-        unit: inv.unit,
-        unitCost: inv.unitCost,
-        reason: `Issued to ${dept}`,
-        performedBy: auth.name,
-      });
-    }
+        totalValue += qty * inv.unitCost;
+        lines.push({
+          inventoryItemId: String(inv._id),
+          itemName: inv.name,
+          sku: inv.sku,
+          qty,
+          unit: inv.unit,
+          unitCost: inv.unitCost,
+        });
 
-    return this.issueModel.create({
-      tenantId: tenantObj,
-      warehouseId,
-      warehouseName,
-      issueNumber,
-      issuedToDepartment: dept,
-      issuedToPerson: asCleanString(body?.issuedToPerson, 80) || auth.name,
-      items: lines,
-      totalValue: Number(totalValue.toFixed(2)),
-      notes: asCleanString(body?.notes, 200),
-      status: 'Issued',
+        await this.appendLedger(
+          {
+            tenantId: tenantObj,
+            warehouseId: inv.warehouseId,
+            warehouseName: inv.warehouseName,
+            inventoryItemId: String(inv._id),
+            itemName: inv.name,
+            sku: inv.sku,
+            movementType: 'Issue',
+            referenceNo: issueNumber,
+            qtyChange: -qty,
+            balanceAfter: inv.currentStock,
+            unit: inv.unit,
+            unitCost: inv.unitCost,
+            reason: `Issued to ${dept}`,
+            performedBy: auth.name,
+          },
+          dbSession
+        );
+      }
+
+      const [created] = await this.issueModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            warehouseId,
+            warehouseName,
+            issueNumber,
+            issuedToDepartment: dept,
+            issuedToPerson: asCleanString(body?.issuedToPerson, 80) || auth.name,
+            items: lines,
+            totalValue: Number(totalValue.toFixed(2)),
+            notes: asCleanString(body?.notes, 200),
+            status: 'Issued',
+          },
+        ],
+        opts
+      );
+      return created!.toObject();
     });
   }
 
@@ -1445,101 +1517,120 @@ export class SupplyController {
     const receiptNumber = `GRN-2026-${Math.floor(100 + Math.random() * 899)}`;
     const receivedDate =
       asCleanString(body?.receivedDate, 20) || new Date().toISOString().slice(0, 10);
-    let warehouseId: Types.ObjectId | undefined;
-    let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
-    if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
-      const wh = await this.warehouseModel.findById(String(body.warehouseId)).lean().exec();
-      if (wh) {
-        warehouseId = wh._id as Types.ObjectId;
-        warehouseName = wh.name;
+    const branchMatch = this.branchScope(auth);
+
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      let warehouseId: Types.ObjectId | undefined;
+      let warehouseName = asCleanString(body?.warehouseName, 80) || 'Main Walk-In Cooler';
+      if (body.warehouseId && Types.ObjectId.isValid(String(body.warehouseId))) {
+        const wh = await this.warehouseModel.findById(String(body.warehouseId), undefined, opts).lean().exec();
+        if (wh) {
+          warehouseId = wh._id as Types.ObjectId;
+          warehouseName = wh.name;
+        }
       }
-    }
 
-    const lines = [];
-    let totalValue = 0;
-    for (const raw of rawItems) {
-      const r = raw as Record<string, unknown>;
-      const invId = asCleanString(r.inventoryItemId, 64);
-      const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
-      const inv = Types.ObjectId.isValid(invId)
-        ? await this.invModel
-            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
-            .exec()
-        : null;
-      if (!inv) continue;
+      const lines = [];
+      let totalValue = 0;
+      for (const raw of rawItems) {
+        const r = raw as Record<string, unknown>;
+        const invId = asCleanString(r.inventoryItemId, 64);
+        const qty = Math.max(0.1, asPositiveNumber(r.qty, 1));
+        const inv = Types.ObjectId.isValid(invId)
+          ? await this.invModel
+              .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...branchMatch }, undefined, opts)
+              .exec()
+          : null;
+        if (!inv) continue;
 
-      const unitCost =
-        r.unitCost !== undefined ? asPositiveNumber(r.unitCost, inv.unitCost) : inv.unitCost;
-      inv.currentStock = Number((inv.currentStock + qty).toFixed(2));
-      inv.unitCost = unitCost;
-      inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-      await inv.save();
+        const unitCost =
+          r.unitCost !== undefined ? asPositiveNumber(r.unitCost, inv.unitCost) : inv.unitCost;
+        inv.currentStock = Number((inv.currentStock + qty).toFixed(2));
+        inv.unitCost = unitCost;
+        inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
+        await inv.save(opts);
 
-      const batchNumber = asCleanString(r.batchNumber, 40);
-      const expiryDate = asCleanString(r.expiryDate, 20);
-      if (batchNumber && expiryDate) {
-        await this.batchModel.create({
-          tenantId: tenantObj,
-          warehouseId: warehouseId ?? inv.warehouseId,
-          warehouseName: warehouseName || inv.warehouseName,
+        const batchNumber = asCleanString(r.batchNumber, 40);
+        const expiryDate = asCleanString(r.expiryDate, 20);
+        if (batchNumber && expiryDate) {
+          await this.batchModel.create(
+            [
+              {
+                tenantId: tenantObj,
+                warehouseId: warehouseId ?? inv.warehouseId,
+                warehouseName: warehouseName || inv.warehouseName,
+                inventoryItemId: String(inv._id),
+                itemName: inv.name,
+                sku: inv.sku,
+                batchNumber,
+                quantity: qty,
+                remainingQty: qty,
+                unit: inv.unit,
+                unitCost,
+                manufacturedDate: receivedDate,
+                expiryDate,
+                supplierName,
+                status: computeBatchStatus(expiryDate, qty),
+              },
+            ],
+            opts
+          );
+        }
+
+        totalValue += qty * unitCost;
+        lines.push({
           inventoryItemId: String(inv._id),
           itemName: inv.name,
           sku: inv.sku,
-          batchNumber,
-          quantity: qty,
-          remainingQty: qty,
+          qty,
           unit: inv.unit,
           unitCost,
-          manufacturedDate: receivedDate,
+          batchNumber,
           expiryDate,
-          supplierName,
-          status: computeBatchStatus(expiryDate, qty),
         });
+
+        await this.appendLedger(
+          {
+            tenantId: tenantObj,
+            warehouseId: warehouseId ?? inv.warehouseId,
+            warehouseName: warehouseName || inv.warehouseName,
+            inventoryItemId: String(inv._id),
+            itemName: inv.name,
+            sku: inv.sku,
+            movementType: 'Receipt',
+            referenceNo: receiptNumber,
+            qtyChange: qty,
+            balanceAfter: inv.currentStock,
+            unit: inv.unit,
+            unitCost,
+            reason: `Goods receipt from ${supplierName}`,
+            performedBy: auth.name,
+          },
+          dbSession
+        );
       }
 
-      totalValue += qty * unitCost;
-      lines.push({
-        inventoryItemId: String(inv._id),
-        itemName: inv.name,
-        sku: inv.sku,
-        qty,
-        unit: inv.unit,
-        unitCost,
-        batchNumber,
-        expiryDate,
-      });
-
-      await this.appendLedger({
-        tenantId: tenantObj,
-        warehouseId: warehouseId ?? inv.warehouseId,
-        warehouseName: warehouseName || inv.warehouseName,
-        inventoryItemId: String(inv._id),
-        itemName: inv.name,
-        sku: inv.sku,
-        movementType: 'Receipt',
-        referenceNo: receiptNumber,
-        qtyChange: qty,
-        balanceAfter: inv.currentStock,
-        unit: inv.unit,
-        unitCost,
-        reason: `Goods receipt from ${supplierName}`,
-        performedBy: auth.name,
-      });
-    }
-
-    return this.receiptModel.create({
-      tenantId: tenantObj,
-      warehouseId,
-      warehouseName,
-      receiptNumber,
-      poNumber: asCleanString(body?.poNumber, 40),
-      supplierName,
-      receivedDate,
-      items: lines,
-      totalValue: Number(totalValue.toFixed(2)),
-      receivedBy: auth.name,
-      notes: asCleanString(body?.notes, 200),
-      status: 'Received',
+      const [created] = await this.receiptModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            warehouseId,
+            warehouseName,
+            receiptNumber,
+            poNumber: asCleanString(body?.poNumber, 40),
+            supplierName,
+            receivedDate,
+            items: lines,
+            totalValue: Number(totalValue.toFixed(2)),
+            receivedBy: auth.name,
+            notes: asCleanString(body?.notes, 200),
+            status: 'Received',
+          },
+        ],
+        opts
+      );
+      return created!.toObject();
     });
   }
 
@@ -1592,21 +1683,7 @@ export class SupplyController {
   ) {
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const invId = asCleanString(body?.inventoryItemId, 64);
-    const inv = Types.ObjectId.isValid(invId)
-      ? await this.invModel
-          .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...this.branchScope(auth) })
-          .exec()
-      : null;
-    if (!inv) throw new BadRequestException('Select a valid inventory item.');
     const qty = Math.max(0.1, asPositiveNumber(body?.reservedQty, 1));
-    const available = Math.max(0, inv.currentStock - (inv.reservedQty || 0));
-    if (qty > available) {
-      throw new BadRequestException(`Only ${available} ${inv.unit} available to reserve.`);
-    }
-
-    inv.reservedQty = Number(((inv.reservedQty || 0) + qty).toFixed(2));
-    await inv.save();
-
     const reservationNumber = `RSV-2026-${Math.floor(100 + Math.random() * 899)}`;
     const allowedPurpose = [
       'Catering Event',
@@ -1617,41 +1694,67 @@ export class SupplyController {
     const purpose = allowedPurpose.includes(body?.purpose as (typeof allowedPurpose)[number])
       ? (body.purpose as (typeof allowedPurpose)[number])
       : 'Catering Event';
+    const branchMatch = this.branchScope(auth);
 
-    const created = await this.reservationModel.create({
-      tenantId: tenantObj,
-      warehouseId: inv.warehouseId,
-      warehouseName: inv.warehouseName,
-      reservationNumber,
-      inventoryItemId: String(inv._id),
-      itemName: inv.name,
-      sku: inv.sku,
-      reservedQty: qty,
-      unit: inv.unit,
-      purpose,
-      referenceLabel: asCleanString(body?.referenceLabel, 120) || 'Scheduled Banquet',
-      neededByDate: asCleanString(body?.neededByDate, 20) || new Date().toISOString().slice(0, 10),
-      status: 'Active',
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const inv = Types.ObjectId.isValid(invId)
+        ? await this.invModel
+            .findOne({ _id: new Types.ObjectId(invId), tenantId: tenantObj, ...branchMatch }, undefined, opts)
+            .exec()
+        : null;
+      if (!inv) throw new BadRequestException('Select a valid inventory item.');
+      const available = Math.max(0, inv.currentStock - (inv.reservedQty || 0));
+      if (qty > available) {
+        throw new BadRequestException(`Only ${available} ${inv.unit} available to reserve.`);
+      }
+
+      inv.reservedQty = Number(((inv.reservedQty || 0) + qty).toFixed(2));
+      await inv.save(opts);
+
+      const [created] = await this.reservationModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            warehouseId: inv.warehouseId,
+            warehouseName: inv.warehouseName,
+            reservationNumber,
+            inventoryItemId: String(inv._id),
+            itemName: inv.name,
+            sku: inv.sku,
+            reservedQty: qty,
+            unit: inv.unit,
+            purpose,
+            referenceLabel: asCleanString(body?.referenceLabel, 120) || 'Scheduled Banquet',
+            neededByDate: asCleanString(body?.neededByDate, 20) || new Date().toISOString().slice(0, 10),
+            status: 'Active',
+          },
+        ],
+        opts
+      );
+
+      await this.appendLedger(
+        {
+          tenantId: tenantObj,
+          warehouseId: inv.warehouseId,
+          warehouseName: inv.warehouseName,
+          inventoryItemId: String(inv._id),
+          itemName: inv.name,
+          sku: inv.sku,
+          movementType: 'Reservation',
+          referenceNo: reservationNumber,
+          qtyChange: 0,
+          balanceAfter: inv.currentStock,
+          unit: inv.unit,
+          unitCost: inv.unitCost,
+          reason: `Reserved ${qty} ${inv.unit} for ${purpose}: ${created!.referenceLabel}`,
+          performedBy: auth.name,
+        },
+        dbSession
+      );
+
+      return created!.toObject();
     });
-
-    await this.appendLedger({
-      tenantId: tenantObj,
-      warehouseId: inv.warehouseId,
-      warehouseName: inv.warehouseName,
-      inventoryItemId: String(inv._id),
-      itemName: inv.name,
-      sku: inv.sku,
-      movementType: 'Reservation',
-      referenceNo: reservationNumber,
-      qtyChange: 0,
-      balanceAfter: inv.currentStock,
-      unit: inv.unit,
-      unitCost: inv.unitCost,
-      reason: `Reserved ${qty} ${inv.unit} for ${purpose}: ${created.referenceLabel}`,
-      performedBy: auth.name,
-    });
-
-    return created;
   }
 
   @Patch('reservations/:id')
@@ -1663,57 +1766,64 @@ export class SupplyController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid reservation id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const resDoc = await this.reservationModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
-      .exec();
-    if (!resDoc) throw new NotFoundException('Reservation not found');
     const whIds = await this.getBranchWarehouseIds(auth);
-    if (whIds && resDoc.warehouseId && !whIds.some((w) => String(w) === String(resDoc.warehouseId))) {
-      throw new ForbiddenException('Stock reservation belongs to another branch.');
-    }
-    if (resDoc.status !== 'Active') return resDoc;
-
     const nextStatus = body?.status === 'Fulfilled' ? 'Fulfilled' : 'Released';
-    resDoc.status = nextStatus;
-    await resDoc.save();
 
-    if (Types.ObjectId.isValid(resDoc.inventoryItemId)) {
-      const inv = await this.invModel
-        .findOne({ _id: new Types.ObjectId(resDoc.inventoryItemId), tenantId: tenantObj })
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const resDoc = await this.reservationModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, undefined, opts)
         .exec();
-      if (inv) {
-        inv.reservedQty = Math.max(
-          0,
-          Number(((inv.reservedQty || 0) - resDoc.reservedQty).toFixed(2))
-        );
-        if (nextStatus === 'Fulfilled') {
-          inv.currentStock = Math.max(
-            0,
-            Number((inv.currentStock - resDoc.reservedQty).toFixed(2))
-          );
-          inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-        }
-        await inv.save();
-
-        await this.appendLedger({
-          tenantId: tenantObj,
-          warehouseId: inv.warehouseId,
-          warehouseName: inv.warehouseName,
-          inventoryItemId: String(inv._id),
-          itemName: inv.name,
-          sku: inv.sku,
-          movementType: nextStatus === 'Fulfilled' ? 'Issue' : 'Release',
-          referenceNo: resDoc.reservationNumber,
-          qtyChange: nextStatus === 'Fulfilled' ? -resDoc.reservedQty : 0,
-          balanceAfter: inv.currentStock,
-          unit: inv.unit,
-          unitCost: inv.unitCost,
-          reason: `${nextStatus} stock reservation (${resDoc.referenceLabel})`,
-          performedBy: auth.name,
-        });
+      if (!resDoc) throw new NotFoundException('Reservation not found');
+      if (whIds && resDoc.warehouseId && !whIds.some((w) => String(w) === String(resDoc.warehouseId))) {
+        throw new ForbiddenException('Stock reservation belongs to another branch.');
       }
-    }
-    return resDoc;
+      if (resDoc.status !== 'Active') return resDoc.toObject();
+
+      resDoc.status = nextStatus;
+      await resDoc.save(opts);
+
+      if (Types.ObjectId.isValid(resDoc.inventoryItemId)) {
+        const inv = await this.invModel
+          .findOne({ _id: new Types.ObjectId(resDoc.inventoryItemId), tenantId: tenantObj }, undefined, opts)
+          .exec();
+        if (inv) {
+          inv.reservedQty = Math.max(
+            0,
+            Number(((inv.reservedQty || 0) - resDoc.reservedQty).toFixed(2))
+          );
+          if (nextStatus === 'Fulfilled') {
+            inv.currentStock = Math.max(
+              0,
+              Number((inv.currentStock - resDoc.reservedQty).toFixed(2))
+            );
+            inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
+          }
+          await inv.save(opts);
+
+          await this.appendLedger(
+            {
+              tenantId: tenantObj,
+              warehouseId: inv.warehouseId,
+              warehouseName: inv.warehouseName,
+              inventoryItemId: String(inv._id),
+              itemName: inv.name,
+              sku: inv.sku,
+              movementType: nextStatus === 'Fulfilled' ? 'Issue' : 'Release',
+              referenceNo: resDoc.reservationNumber,
+              qtyChange: nextStatus === 'Fulfilled' ? -resDoc.reservedQty : 0,
+              balanceAfter: inv.currentStock,
+              unit: inv.unit,
+              unitCost: inv.unitCost,
+              reason: `${nextStatus} stock reservation (${resDoc.referenceLabel})`,
+              performedBy: auth.name,
+            },
+            dbSession
+          );
+        }
+      }
+      return resDoc.toObject();
+    });
   }
 
   // =========================================================================
@@ -1822,64 +1932,72 @@ export class SupplyController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid transfer id');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const trf = await this.transferModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj })
-      .exec();
-    if (!trf) throw new NotFoundException('Transfer not found');
-
     const nextStatus = body?.status ?? 'In Transit';
-    if (trf.status === 'Completed' || trf.status === 'Cancelled') return trf;
 
-    trf.status = nextStatus;
-    await trf.save();
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const trf = await this.transferModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, undefined, opts)
+        .exec();
+      if (!trf) throw new NotFoundException('Transfer not found');
+      if (trf.status === 'Completed' || trf.status === 'Cancelled') return trf.toObject();
 
-    if (nextStatus === 'Completed') {
-      for (const line of trf.items) {
-        if (!Types.ObjectId.isValid(line.inventoryItemId)) continue;
-        const inv = await this.invModel
-          .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: tenantObj })
-          .exec();
-        if (!inv) continue;
-        inv.warehouseId = new Types.ObjectId(trf.toWarehouseId);
-        inv.warehouseName = trf.toWarehouseName;
-        await inv.save();
+      trf.status = nextStatus;
+      await trf.save(opts);
 
-        await this.appendLedger({
-          tenantId: tenantObj,
-          warehouseId: new Types.ObjectId(trf.fromWarehouseId),
-          warehouseName: trf.fromWarehouseName,
-          inventoryItemId: String(inv._id),
-          itemName: inv.name,
-          sku: inv.sku,
-          movementType: 'Transfer Out',
-          referenceNo: trf.transferNumber,
-          qtyChange: -line.qty,
-          balanceAfter: inv.currentStock,
-          unit: inv.unit,
-          unitCost: inv.unitCost,
-          reason: `Transferred to ${trf.toWarehouseName}`,
-          performedBy: auth.name,
-        });
-        await this.appendLedger({
-          tenantId: tenantObj,
-          warehouseId: new Types.ObjectId(trf.toWarehouseId),
-          warehouseName: trf.toWarehouseName,
-          inventoryItemId: String(inv._id),
-          itemName: inv.name,
-          sku: inv.sku,
-          movementType: 'Transfer In',
-          referenceNo: trf.transferNumber,
-          qtyChange: line.qty,
-          balanceAfter: inv.currentStock,
-          unit: inv.unit,
-          unitCost: inv.unitCost,
-          reason: `Received from ${trf.fromWarehouseName}`,
-          performedBy: auth.name,
-        });
+      if (nextStatus === 'Completed') {
+        for (const line of trf.items) {
+          if (!Types.ObjectId.isValid(line.inventoryItemId)) continue;
+          const inv = await this.invModel
+            .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: tenantObj }, undefined, opts)
+            .exec();
+          if (!inv) continue;
+          inv.warehouseId = new Types.ObjectId(trf.toWarehouseId);
+          inv.warehouseName = trf.toWarehouseName;
+          await inv.save(opts);
+
+          await this.appendLedger(
+            {
+              tenantId: tenantObj,
+              warehouseId: new Types.ObjectId(trf.fromWarehouseId),
+              warehouseName: trf.fromWarehouseName,
+              inventoryItemId: String(inv._id),
+              itemName: inv.name,
+              sku: inv.sku,
+              movementType: 'Transfer Out',
+              referenceNo: trf.transferNumber,
+              qtyChange: -line.qty,
+              balanceAfter: inv.currentStock,
+              unit: inv.unit,
+              unitCost: inv.unitCost,
+              reason: `Transferred to ${trf.toWarehouseName}`,
+              performedBy: auth.name,
+            },
+            dbSession
+          );
+          await this.appendLedger(
+            {
+              tenantId: tenantObj,
+              warehouseId: new Types.ObjectId(trf.toWarehouseId),
+              warehouseName: trf.toWarehouseName,
+              inventoryItemId: String(inv._id),
+              itemName: inv.name,
+              sku: inv.sku,
+              movementType: 'Transfer In',
+              referenceNo: trf.transferNumber,
+              qtyChange: line.qty,
+              balanceAfter: inv.currentStock,
+              unit: inv.unit,
+              unitCost: inv.unitCost,
+              reason: `Received from ${trf.fromWarehouseName}`,
+              performedBy: auth.name,
+            },
+            dbSession
+          );
+        }
       }
-    }
-
-    return trf;
+      return trf.toObject();
+    });
   }
 
   // =========================================================================
@@ -1986,93 +2104,120 @@ export class SupplyController {
       !auth.hasAllBranchAccess && auth.enforcedBranchId
         ? auth.enforcedBranchId
         : asCleanString(body.branchId, 64);
-    const po = await this.poModel.create({
-      tenantId: new Types.ObjectId(auth.activeTenantId),
-      branchId:
-        effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
-          ? new Types.ObjectId(effectiveBranchId)
-          : undefined,
-      poNumber,
-      supplierName,
-      lines,
-      totalAmount,
-      expectedDate: asCleanString(body?.expectedDate, 30) || '2026-12-05',
-      status: 'Ordered',
+
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const [po] = await this.poModel.create(
+        [
+          {
+            tenantId: new Types.ObjectId(auth.activeTenantId),
+            branchId:
+              effectiveBranchId && Types.ObjectId.isValid(effectiveBranchId)
+                ? new Types.ObjectId(effectiveBranchId)
+                : undefined,
+            poNumber,
+            supplierName,
+            lines,
+            totalAmount,
+            expectedDate: asCleanString(body?.expectedDate, 30) || '2026-12-05',
+            status: 'Ordered',
+          },
+        ],
+        opts
+      );
+
+      await this.accountModel
+        .findOneAndUpdate(
+          { tenantId: new Types.ObjectId(auth.activeTenantId), code: '2010' },
+          { $inc: { balance: totalAmount } },
+          opts
+        )
+        .exec();
+
+      return po!.toObject();
     });
-
-    await this.accountModel
-      .findOneAndUpdate(
-        { tenantId: new Types.ObjectId(auth.activeTenantId), code: '2010' },
-        { $inc: { balance: totalAmount } }
-      )
-      .exec();
-
-    return po;
   }
 
   @Patch('purchase-orders/:id/receive')
   @RequirePermissions('procurement:write')
   async receivePurchaseOrder(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid PO id');
-    const po = await this.poModel
-      .findOne({
-        _id: new Types.ObjectId(id),
-        tenantId: new Types.ObjectId(auth.activeTenantId),
-        ...this.branchScope(auth),
-      })
-      .exec();
-    if (!po) throw new NotFoundException('Purchase order not found');
-    if (po.status === 'Received') return po;
+    const branchMatch = this.branchScope(auth);
 
-    po.status = 'Received';
-    await po.save();
+    const { po, wasAlreadyReceived } = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const poDoc = await this.poModel
+        .findOne(
+          {
+            _id: new Types.ObjectId(id),
+            tenantId: new Types.ObjectId(auth.activeTenantId),
+            ...branchMatch,
+          },
+          undefined,
+          opts
+        )
+        .exec();
+      if (!poDoc) throw new NotFoundException('Purchase order not found');
+      if (poDoc.status === 'Received') return { po: poDoc.toObject(), wasAlreadyReceived: true };
 
-    for (const line of po.lines) {
-      if (line.inventoryItemId && Types.ObjectId.isValid(line.inventoryItemId)) {
-        const inv = await this.invModel
-          .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: po.tenantId })
-          .exec();
-        if (inv) {
-          inv.currentStock = Number((inv.currentStock + line.qty).toFixed(2));
-          inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
-          await inv.save();
+      poDoc.status = 'Received';
+      await poDoc.save(opts);
 
-          await this.appendLedger({
-            tenantId: po.tenantId,
-            warehouseId: inv.warehouseId,
-            warehouseName: inv.warehouseName,
-            inventoryItemId: String(inv._id),
-            itemName: inv.name,
-            sku: inv.sku,
-            movementType: 'Receipt',
-            referenceNo: po.poNumber,
-            qtyChange: line.qty,
-            balanceAfter: inv.currentStock,
-            unit: inv.unit,
-            unitCost: line.unitCost,
-            reason: `PO receipt from ${po.supplierName}`,
-            performedBy: auth.name,
-          });
+      for (const line of poDoc.lines) {
+        if (line.inventoryItemId && Types.ObjectId.isValid(line.inventoryItemId)) {
+          const inv = await this.invModel
+            .findOne({ _id: new Types.ObjectId(line.inventoryItemId), tenantId: poDoc.tenantId }, undefined, opts)
+            .exec();
+          if (inv) {
+            inv.currentStock = Number((inv.currentStock + line.qty).toFixed(2));
+            inv.status = inv.currentStock <= inv.reorderLevel ? 'Low Stock' : 'In Stock';
+            await inv.save(opts);
+
+            await this.appendLedger(
+              {
+                tenantId: poDoc.tenantId,
+                warehouseId: inv.warehouseId,
+                warehouseName: inv.warehouseName,
+                inventoryItemId: String(inv._id),
+                itemName: inv.name,
+                sku: inv.sku,
+                movementType: 'Receipt',
+                referenceNo: poDoc.poNumber,
+                qtyChange: line.qty,
+                balanceAfter: inv.currentStock,
+                unit: inv.unit,
+                unitCost: line.unitCost,
+                reason: `PO receipt from ${poDoc.supplierName}`,
+                performedBy: auth.name,
+              },
+              dbSession
+            );
+          }
         }
       }
-    }
 
-    await this.accountModel
-      .findOneAndUpdate(
-        { tenantId: po.tenantId, code: '5000' },
-        { $inc: { balance: po.totalAmount } }
-      )
-      .exec();
+      await this.accountModel
+        .findOneAndUpdate(
+          { tenantId: poDoc.tenantId, code: '5000' },
+          { $inc: { balance: poDoc.totalAmount } },
+          opts
+        )
+        .exec();
 
-    await this.governanceService.recordAudit({
-      tenantId: auth.activeTenantId,
-      actorName: auth.name,
-      actorRole: auth.roleName,
-      action: 'RECEIVE',
-      resource: 'PurchaseOrder',
-      resourceId: po.poNumber,
-      summary: `Received ${po.poNumber} from ${po.supplierName} and updated inventory stock`,
+      return { po: poDoc.toObject(), wasAlreadyReceived: false };
     });
+
+    if (!wasAlreadyReceived) {
+      await this.governanceService.recordAudit({
+        tenantId: auth.activeTenantId,
+        actorName: auth.name,
+        actorRole: auth.roleName,
+        action: 'RECEIVE',
+        resource: 'PurchaseOrder',
+        resourceId: po.poNumber,
+        summary: `Received ${po.poNumber} from ${po.supplierName} and updated inventory stock`,
+      });
+    }
 
     return po;
   }

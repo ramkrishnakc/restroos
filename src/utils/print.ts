@@ -43,6 +43,10 @@ function getPrintStyles(format: PrintFormat): string {
       .grand { font-size: 13px; font-weight: 700; padding-top: 4px; border-top: 1px solid #0f172a; margin-top: 3px; }
       .qr-box { text-align: center; margin-top: 6px; padding: 6px; border: 1px dashed #94a3b8; }
       .qr-box img { width: 112px; height: 112px; display: block; margin: 4px auto; }
+      .tabnum { font-variant-numeric: tabular-nums; }
+      .split-table { width: 100%; border-collapse: collapse; margin-top: 6px; font-size: 9.5px; }
+      .split-table th { border-bottom: 1px solid #64748b; padding: 2px 0; text-align: left; }
+      .split-table td { border-bottom: 1px dotted #cbd5e1; padding: 2px 0; }
       .footer { text-align: center; font-size: 9.5px; color: #475569; margin-top: 8px; }
       .reprint { font-size: 10px; font-weight: 700; border: 1px solid #0f172a; padding: 2px 4px; display: inline-block; margin-top: 4px; }
     `;
@@ -84,14 +88,15 @@ function getPrintStyles(format: PrintFormat): string {
       padding: 0;
       background: #ffffff;
       color: #0f172a;
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      font-family: 'Inter', 'Poppins', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       font-size: 12px;
       line-height: 1.45;
       -webkit-print-color-adjust: exact;
       print-color-adjust: exact;
     }
     .doc { width: 100%; max-width: 186mm; margin: 0 auto; }
-    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-variant-numeric: tabular-nums; }
+    .tabnum { font-variant-numeric: tabular-nums; }
     .center { text-align: center; }
     .right { text-align: right; }
     .left { text-align: left; }
@@ -117,8 +122,31 @@ function getPrintStyles(format: PrintFormat): string {
     .divider { border-top: 1px dashed #cbd5e1; margin: 8px 0; }
     .qr-box { margin-top: 10px; padding: 8px; border: 1px dashed #94a3b8; border-radius: 6px; display: inline-flex; align-items: center; gap: 10px; }
     .qr-box img { width: 84px; height: 84px; }
+    .split-table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 11px; }
+    .split-table th { background: #f8fafc; border-top: 1px solid #94a3b8; border-bottom: 1px solid #94a3b8; padding: 5px 6px; }
+    .split-table td { padding: 5px 6px; border-bottom: 1px solid #e2e8f0; }
     .footer { margin-top: 22px; padding-top: 10px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; font-size: 10.5px; color: #475569; }
   `;
+}
+
+async function waitForPrintAssets(doc: Document): Promise<void> {
+  const fontPromise = (doc.fonts?.ready ?? Promise.resolve()).catch(() => undefined);
+  const images = Array.from(doc.images);
+  const imagePromises = images.map((img) => {
+    if (img.complete) {
+      return typeof img.decode === 'function' ? img.decode().catch(() => undefined) : Promise.resolve();
+    }
+    return new Promise<void>((resolve) => {
+      const done = () => resolve();
+      img.addEventListener('load', done, { once: true });
+      img.addEventListener('error', done, { once: true });
+    });
+  });
+
+  await Promise.race([
+    Promise.all([fontPromise, ...imagePromises]),
+    new Promise<void>((resolve) => window.setTimeout(resolve, 1500)),
+  ]);
 }
 
 export function printReactDocument({
@@ -168,8 +196,9 @@ export function printReactDocument({
     }, 300);
   };
 
-  iframe.onload = () => {
+  iframe.onload = async () => {
     const win = iframe.contentWindow;
+    const doc = iframe.contentDocument;
     if (!win) {
       cleanup();
       return;
@@ -179,6 +208,10 @@ export function printReactDocument({
       cleanup();
     };
     win.addEventListener('afterprint', handleAfterPrint);
+
+    if (doc) {
+      await waitForPrintAssets(doc);
+    }
     window.setTimeout(() => {
       try {
         win.focus();
@@ -187,7 +220,7 @@ export function printReactDocument({
         window.print();
       }
       window.setTimeout(cleanup, 60000);
-    }, 80);
+    }, 40);
   };
 
   iframe.srcdoc = fullHtml;

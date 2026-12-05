@@ -4,15 +4,21 @@ import {
   type PaymentQrSessionDTO,
 } from '@restro/shared';
 import {
+  Check,
   CheckCircle2,
   ChefHat,
+  Copy,
   CreditCard,
+  ExternalLink,
   FileText,
+  Lock,
   Printer,
+  QrCode,
   Receipt,
   Split,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiClient } from '../../services/api';
 import { printReactDocument } from '../../utils/print';
 import { Modal } from '../ui/Modal';
@@ -182,6 +188,8 @@ export function IrdBillModal({
 
   const [splitModalOpen, setSplitModalOpen] = useState(false);
   const [settleModalOpen, setSettleModalOpen] = useState(false);
+  const [generatingQr, setGeneratingQr] = useState(false);
+  const [copiedQrLink, setCopiedQrLink] = useState(false);
 
   const loadBill = async (targetOrderId: string) => {
     setLoading(true);
@@ -296,6 +304,38 @@ export function IrdBillModal({
   const printCount = activeSplit ? (activeSplit.printCount ?? 0) : (order?.printCount ?? 0);
   const isReprint = printCount > 1;
   const matchingQr = activeQrSessions.find((q) => (activeSplit ? q.splitId === activeSplit.splitId : !q.splitId));
+
+  const handleGenerateBillQr = async () => {
+    if (!order?._id || order.offlineQueued) return;
+    setGeneratingQr(true);
+    try {
+      const res = await apiClient.post(`/operations/orders/${order._id}/qr-session`, {
+        splitId: activeSplit?.splitId || undefined,
+      });
+      const created = res.data as PaymentQrSessionDTO;
+      setActiveQrSessions((prev) => {
+        const filtered = prev.filter((q) => (activeSplit ? q.splitId !== activeSplit.splitId : Boolean(q.splitId)));
+        return [created, ...filtered];
+      });
+    } finally {
+      setGeneratingQr(false);
+    }
+  };
+
+  const handleCopyBillQrUrl = async (qr: PaymentQrSessionDTO) => {
+    const pathOrUri = qr.scanUrl || (qr.token ? `/pay-qr/${qr.token}` : qr.payloadUri || '');
+    if (!pathOrUri) return;
+    const absoluteUrl = pathOrUri.startsWith('http')
+      ? pathOrUri
+      : `${window.location.origin}${pathOrUri.startsWith('/') ? pathOrUri : `/${pathOrUri}`}`;
+    try {
+      await navigator.clipboard.writeText(absoluteUrl);
+      setCopiedQrLink(true);
+      window.setTimeout(() => setCopiedQrLink(false), 2000);
+    } catch {
+      setCopiedQrLink(false);
+    }
+  };
 
   const buildPrintableInvoice = (printedOrder: IrdOrderData, nextPrintCount: number) => {
     const splitForPrint = activeSplit
@@ -430,6 +470,7 @@ export function IrdBillModal({
                   <div>
                     <div className="bold">Scan to Pay Fixed Balance: {sym}{balanceDue.toFixed(2)}</div>
                     <div className="mono">A/C: {matchingQr.accountNumber} ({matchingQr.bankName})</div>
+                    <div className="subtitle">Merchant QR: {matchingQr.qrMerchantCode} · Fixed &amp; Locked</div>
                   </div>
                 </div>
               )}
@@ -497,6 +538,31 @@ export function IrdBillModal({
               )}
             </div>
           </div>
+
+          {!splitForPrint && printedOrder.isSplitBill && printedOrder.billSplits && printedOrder.billSplits.length > 0 && (
+            <table className="split-table">
+              <thead>
+                <tr>
+                  <th className="left">Split Guest</th>
+                  <th className="left">Method</th>
+                  <th className="left">Status</th>
+                  <th className="right">Amount Due</th>
+                  <th className="right">Paid</th>
+                </tr>
+              </thead>
+              <tbody>
+                {printedOrder.billSplits.map((sp) => (
+                  <tr key={sp.splitId}>
+                    <td className="semi">{sp.label}</td>
+                    <td>{sp.paymentMethod}</td>
+                    <td>{sp.paymentStatus}</td>
+                    <td className="right mono">{sym}{sp.amountDue.toFixed(2)}</td>
+                    <td className="right mono">{sym}{(sp.paidAmount ?? (sp.paymentStatus === 'Paid' ? sp.amountDue : 0)).toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
 
           <div className="footer">
             <span>E. &amp; O.E. · (E) denotes Tax-Exempt item</span>
@@ -667,11 +733,39 @@ export function IrdBillModal({
           </div>
         )}
 
+        {!splitForPrint && printedOrder.isSplitBill && printedOrder.billSplits && printedOrder.billSplits.length > 0 && (
+          <>
+            <div className="divider" />
+            <div className="subtitle bold upper">Split Bill Summary</div>
+            <table className="split-table">
+              <thead>
+                <tr>
+                  <th>Split</th>
+                  <th>Method</th>
+                  <th>Sts</th>
+                  <th className="right">Due</th>
+                </tr>
+              </thead>
+              <tbody>
+                {printedOrder.billSplits.map((sp) => (
+                  <tr key={sp.splitId}>
+                    <td>{sp.label}</td>
+                    <td>{sp.paymentMethod}</td>
+                    <td>{sp.paymentStatus}</td>
+                    <td className="right">{sym}{sp.amountDue.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
+
         {matchingQr && balanceDue > 0.01 && (
           <div className="qr-box">
             <div className="bold">SCAN TO PAY ({sym}{balanceDue.toFixed(2)})</div>
             {matchingQr.qrDataUrl && <img src={matchingQr.qrDataUrl} alt="Scan to pay QR" />}
-            <div className="subtitle">A/C: {matchingQr.accountNumber}</div>
+            <div className="subtitle">A/C: {matchingQr.accountNumber} ({matchingQr.bankName})</div>
+            <div className="subtitle">QR Code: {matchingQr.qrMerchantCode} · Amount Locked</div>
           </div>
         )}
 
@@ -709,6 +803,7 @@ export function IrdBillModal({
         setOrder(printedOrder);
         if (res.data.seller) setSeller(res.data.seller);
         if (res.data.branch) setBranch(res.data.branch);
+        if (Array.isArray(res.data.qrSessions)) setActiveQrSessions(res.data.qrSessions);
         nextCount = activeSplit
           ? (printedOrder.billSplits?.find((s) => s.splitId === activeSplit.splitId)?.printCount ?? nextCount)
           : (printedOrder.printCount ?? nextCount);
@@ -1082,6 +1177,82 @@ export function IrdBillModal({
                   )}
                 </div>
               </div>
+
+              {!activeSplit && order.isSplitBill && order.billSplits && order.billSplits.length > 0 && (
+                <div className="py-2.5 border-b border-dashed border-slate-300 space-y-1.5 text-[11px]">
+                  <div className="font-semibold uppercase tracking-wide text-slate-700">
+                    Split Bill Summary ({order.billSplits.length} Checks)
+                  </div>
+                  <div className="space-y-1">
+                    {order.billSplits.map((sp) => (
+                      <div key={sp.splitId} className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="truncate">
+                          <strong>{sp.label}</strong> · {sp.paymentMethod} ({sp.paymentStatus})
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold shrink-0">
+                          {sym}{sp.amountDue.toFixed(2)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {matchingQr && balanceDue > 0.01 ? (
+                <div className="mt-3 p-3 border border-dashed border-slate-300 rounded-lg bg-slate-50/70 text-center space-y-2">
+                  <div className="flex items-center justify-center gap-1 text-[11px] font-bold text-slate-900">
+                    <Lock className="w-3 h-3 text-emerald-600" />
+                    <span>SCAN TO PAY FIXED BALANCE: {sym}{balanceDue.toFixed(2)}</span>
+                  </div>
+                  {matchingQr.qrDataUrl && (
+                    <img
+                      src={matchingQr.qrDataUrl}
+                      alt="Scan to pay QR"
+                      className="w-32 h-32 mx-auto bg-white p-1.5 rounded border border-slate-200"
+                    />
+                  )}
+                  <div className="text-[10px] font-mono text-slate-600">
+                    A/C: <strong>{matchingQr.accountNumber}</strong> · {matchingQr.bankName} · {matchingQr.qrMerchantCode}
+                  </div>
+                  <div className="no-print flex items-center justify-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() => handleCopyBillQrUrl(matchingQr)}
+                      className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-sans font-medium border border-slate-300 rounded bg-white hover:bg-slate-100 text-slate-700"
+                    >
+                      {copiedQrLink ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      <span>{copiedQrLink ? 'Copied' : 'Copy QR Link'}</span>
+                    </button>
+                    {matchingQr.token && (
+                      <Link
+                        to={`/pay-qr/${matchingQr.token}`}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-sans font-medium border border-slate-300 rounded bg-white hover:bg-slate-100 text-slate-800"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                        <span>Open Scan Screen</span>
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                balanceDue > 0.01 &&
+                !order.offlineQueued &&
+                order._id &&
+                order.orderStatus !== 'Cancelled' &&
+                order.orderStatus !== 'Refunded' && (
+                  <div className="no-print mt-3 text-center">
+                    <button
+                      type="button"
+                      disabled={generatingQr}
+                      onClick={handleGenerateBillQr}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-sans font-medium border border-slate-300 rounded-lg bg-slate-50 hover:bg-slate-100 text-slate-700 disabled:opacity-50"
+                    >
+                      <QrCode className="w-3.5 h-3.5" />
+                      <span>{generatingQr ? 'Generating Payment QR...' : 'Embed Scan-to-Pay QR on Bill'}</span>
+                    </button>
+                  </div>
+                )
+              )}
 
               <div className="pt-2.5 space-y-1.5 text-[10px] text-slate-600">
                 <div>

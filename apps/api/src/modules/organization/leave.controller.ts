@@ -13,8 +13,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
+import { type ClientSession, Connection, Model, Types } from 'mongoose';
 import {
   AuthGuard,
   type AuthenticatedContext,
@@ -29,6 +29,7 @@ import {
   escapeRegExp,
   parsePaginationAndSort,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   Employee,
   LeaveBalance,
@@ -52,6 +53,7 @@ function computeInclusiveDays(startDate: string, endDate: string, isHalfDay: boo
 @UseGuards(AuthGuard)
 export class LeaveController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(LeaveRequest.name)) private readonly leaveModel: Model<LeaveRequest>,
     @Inject(getModelToken(LeaveType.name)) private readonly leaveTypeModel: Model<LeaveType>,
     @Inject(getModelToken(LeavePolicy.name)) private readonly leavePolicyModel: Model<LeavePolicy>,
@@ -63,7 +65,7 @@ export class LeaveController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
-  private async recalcBalance(bal: LeaveBalance) {
+  private async recalcBalance(bal: LeaveBalance, dbSession?: ClientSession) {
     bal.remainingDays = Math.max(
       0,
       Number(
@@ -75,7 +77,7 @@ export class LeaveController {
         ).toFixed(2)
       )
     );
-    await bal.save();
+    await bal.save(sessionOpts(dbSession));
   }
 
   private async adjustEmployeeLeaveBalance(
@@ -84,52 +86,64 @@ export class LeaveController {
     employeeName: string,
     leaveTypeName: string,
     deltaPending: number,
-    deltaUsed: number
+    deltaUsed: number,
+    dbSession?: ClientSession
   ) {
+    const opts = sessionOpts(dbSession);
     const year = new Date().getFullYear();
     let bal = await this.leaveBalanceModel
-      .findOne({
-        tenantId: tenantObjectId,
-        year,
-        leaveTypeName,
-        ...(employeeId ? { employeeId } : { employeeName }),
-      })
+      .findOne(
+        {
+          tenantId: tenantObjectId,
+          year,
+          leaveTypeName,
+          ...(employeeId ? { employeeId } : { employeeName }),
+        },
+        undefined,
+        opts
+      )
       .exec();
 
     if (!bal && employeeId) {
       const emp = await this.empModel
-        .findOne({ _id: employeeId, tenantId: tenantObjectId })
+        .findOne({ _id: employeeId, tenantId: tenantObjectId }, undefined, opts)
         .lean()
         .exec()
         .catch(() => null);
       const lt = await this.leaveTypeModel
-        .findOne({ tenantId: tenantObjectId, name: leaveTypeName })
+        .findOne({ tenantId: tenantObjectId, name: leaveTypeName }, undefined, opts)
         .lean()
         .exec();
       if (emp && lt) {
-        bal = await this.leaveBalanceModel.create({
-          tenantId: tenantObjectId,
-          employeeId: String(emp._id),
-          employeeName: emp.fullName,
-          employeeCode: emp.employeeCode,
-          departmentName: emp.departmentName,
-          leaveTypeId: String(lt._id),
-          leaveTypeName: lt.name,
-          leaveTypeCode: lt.code,
-          year,
-          allocatedDays: lt.annualAllowanceDays,
-          carriedForwardDays: 0,
-          usedDays: 0,
-          pendingDays: 0,
-          remainingDays: lt.annualAllowanceDays,
-        });
+        const [createdBal] = await this.leaveBalanceModel.create(
+          [
+            {
+              tenantId: tenantObjectId,
+              employeeId: String(emp._id),
+              employeeName: emp.fullName,
+              employeeCode: emp.employeeCode,
+              departmentName: emp.departmentName,
+              leaveTypeId: String(lt._id),
+              leaveTypeName: lt.name,
+              leaveTypeCode: lt.code,
+              year,
+              allocatedDays: lt.annualAllowanceDays,
+              carriedForwardDays: 0,
+              usedDays: 0,
+              pendingDays: 0,
+              remainingDays: lt.annualAllowanceDays,
+            },
+          ],
+          opts
+        );
+        bal = createdBal ?? null;
       }
     }
 
     if (!bal) return;
     bal.pendingDays = Math.max(0, Number(((bal.pendingDays || 0) + deltaPending).toFixed(2)));
     bal.usedDays = Math.max(0, Number(((bal.usedDays || 0) + deltaUsed).toFixed(2)));
-    await this.recalcBalance(bal);
+    await this.recalcBalance(bal, dbSession);
   }
 
   private branchScope(auth: AuthenticatedContext, queryBranchId?: unknown): Record<string, unknown> {
@@ -394,26 +408,36 @@ export class LeaveController {
     if (!name) throw new BadRequestException('Leave policy name is required.');
     const tenantObjectId = new Types.ObjectId(auth.activeTenantId);
     const isDefault = Boolean(body?.isDefault);
-    if (isDefault) {
-      await this.leavePolicyModel
-        .updateMany({ tenantId: tenantObjectId }, { $set: { isDefault: false } })
-        .exec();
-    }
-    return this.leavePolicyModel.create({
-      tenantId: tenantObjectId,
-      name,
-      policyCode: asCleanString(body?.policyCode, 24) || `LP-${Date.now().toString().slice(-4)}`,
-      appliesToEmploymentTypes: asCleanString(body?.appliesToEmploymentTypes, 80) || 'Full-Time',
-      carryForwardEnabled: body?.carryForwardEnabled !== false,
-      maxCarryForwardDays: asPositiveNumber(body?.maxCarryForwardDays, 10),
-      encashmentAllowed: Boolean(body?.encashmentAllowed),
-      probationEligibleDays: asPositiveNumber(body?.probationEligibleDays, 90),
-      approvalLevels: Math.max(1, Math.min(3, asPositiveNumber(body?.approvalLevels, 1))),
-      sandwichRuleEnabled: Boolean(body?.sandwichRuleEnabled),
-      autoApproveWithinDays: asPositiveNumber(body?.autoApproveWithinDays, 0),
-      notes: asCleanString(body?.notes, 300),
-      isDefault,
-      isActive: body?.isActive !== false,
+
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      if (isDefault) {
+        await this.leavePolicyModel
+          .updateMany({ tenantId: tenantObjectId }, { $set: { isDefault: false } }, opts)
+          .exec();
+      }
+      const [created] = await this.leavePolicyModel.create(
+        [
+          {
+            tenantId: tenantObjectId,
+            name,
+            policyCode: asCleanString(body?.policyCode, 24) || `LP-${Date.now().toString().slice(-4)}`,
+            appliesToEmploymentTypes: asCleanString(body?.appliesToEmploymentTypes, 80) || 'Full-Time',
+            carryForwardEnabled: body?.carryForwardEnabled !== false,
+            maxCarryForwardDays: asPositiveNumber(body?.maxCarryForwardDays, 10),
+            encashmentAllowed: Boolean(body?.encashmentAllowed),
+            probationEligibleDays: asPositiveNumber(body?.probationEligibleDays, 90),
+            approvalLevels: Math.max(1, Math.min(3, asPositiveNumber(body?.approvalLevels, 1))),
+            sandwichRuleEnabled: Boolean(body?.sandwichRuleEnabled),
+            autoApproveWithinDays: asPositiveNumber(body?.autoApproveWithinDays, 0),
+            notes: asCleanString(body?.notes, 300),
+            isDefault,
+            isActive: body?.isActive !== false,
+          },
+        ],
+        opts
+      );
+      return created!.toObject();
     });
   }
 
@@ -426,52 +450,56 @@ export class LeaveController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid policy id');
     const tenantObjectId = new Types.ObjectId(auth.activeTenantId);
-    if (body.isDefault === true) {
-      await this.leavePolicyModel
-        .updateMany({ tenantId: tenantObjectId }, { $set: { isDefault: false } })
-        .exec();
-    }
-    return this.leavePolicyModel
-      .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: tenantObjectId },
-        {
-          $set: {
-            ...(body.name ? { name: asCleanString(body.name, 100) } : {}),
-            ...(body.appliesToEmploymentTypes !== undefined
-              ? { appliesToEmploymentTypes: asCleanString(body.appliesToEmploymentTypes, 80) }
-              : {}),
-            ...(body.carryForwardEnabled !== undefined
-              ? { carryForwardEnabled: Boolean(body.carryForwardEnabled) }
-              : {}),
-            ...(body.maxCarryForwardDays !== undefined
-              ? { maxCarryForwardDays: asPositiveNumber(body.maxCarryForwardDays, 0) }
-              : {}),
-            ...(body.encashmentAllowed !== undefined
-              ? { encashmentAllowed: Boolean(body.encashmentAllowed) }
-              : {}),
-            ...(body.probationEligibleDays !== undefined
-              ? { probationEligibleDays: asPositiveNumber(body.probationEligibleDays, 0) }
-              : {}),
-            ...(body.approvalLevels !== undefined
-              ? {
-                  approvalLevels: Math.max(
-                    1,
-                    Math.min(3, asPositiveNumber(body.approvalLevels, 1))
-                  ),
-                }
-              : {}),
-            ...(body.sandwichRuleEnabled !== undefined
-              ? { sandwichRuleEnabled: Boolean(body.sandwichRuleEnabled) }
-              : {}),
-            ...(body.notes !== undefined ? { notes: asCleanString(body.notes, 300) } : {}),
-            ...(body.isDefault !== undefined ? { isDefault: Boolean(body.isDefault) } : {}),
-            ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
+
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      if (body.isDefault === true) {
+        await this.leavePolicyModel
+          .updateMany({ tenantId: tenantObjectId }, { $set: { isDefault: false } }, opts)
+          .exec();
+      }
+      return this.leavePolicyModel
+        .findOneAndUpdate(
+          { _id: new Types.ObjectId(id), tenantId: tenantObjectId },
+          {
+            $set: {
+              ...(body.name ? { name: asCleanString(body.name, 100) } : {}),
+              ...(body.appliesToEmploymentTypes !== undefined
+                ? { appliesToEmploymentTypes: asCleanString(body.appliesToEmploymentTypes, 80) }
+                : {}),
+              ...(body.carryForwardEnabled !== undefined
+                ? { carryForwardEnabled: Boolean(body.carryForwardEnabled) }
+                : {}),
+              ...(body.maxCarryForwardDays !== undefined
+                ? { maxCarryForwardDays: asPositiveNumber(body.maxCarryForwardDays, 0) }
+                : {}),
+              ...(body.encashmentAllowed !== undefined
+                ? { encashmentAllowed: Boolean(body.encashmentAllowed) }
+                : {}),
+              ...(body.probationEligibleDays !== undefined
+                ? { probationEligibleDays: asPositiveNumber(body.probationEligibleDays, 0) }
+                : {}),
+              ...(body.approvalLevels !== undefined
+                ? {
+                    approvalLevels: Math.max(
+                      1,
+                      Math.min(3, asPositiveNumber(body.approvalLevels, 1))
+                    ),
+                  }
+                : {}),
+              ...(body.sandwichRuleEnabled !== undefined
+                ? { sandwichRuleEnabled: Boolean(body.sandwichRuleEnabled) }
+                : {}),
+              ...(body.notes !== undefined ? { notes: asCleanString(body.notes, 300) } : {}),
+              ...(body.isDefault !== undefined ? { isDefault: Boolean(body.isDefault) } : {}),
+              ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
+            },
           },
-        },
-        { returnDocument: 'after' }
-      )
-      .lean()
-      .exec();
+          { ...opts, returnDocument: 'after' }
+        )
+        .lean()
+        .exec();
+    });
   }
 
   @Delete('policies/:id')
@@ -818,36 +846,47 @@ export class LeaveController {
         ? new Types.ObjectId(auth.enforcedBranchId)
         : emp?.branchId;
 
-    const created = await this.leaveModel.create({
-      tenantId,
-      branchId: resolvedBranchId,
-      employeeId: emp ? String(emp._id) : '',
-      employeeCode: emp?.employeeCode ?? '',
-      departmentName: emp?.departmentName ?? '',
-      employeeName,
-      leaveTypeId: lt ? String(lt._id) : '',
-      leaveType: leaveTypeName,
-      startDate,
-      endDate: isHalfDay ? startDate : endDate,
-      daysCount: computedDays,
-      isHalfDay,
-      halfDaySession: isHalfDay
-        ? body?.halfDaySession === 'Second Half'
-          ? 'Second Half'
-          : 'First Half'
-        : '',
-      reason: asCleanString(body?.reason, 240),
-      status: 'Pending',
-    });
+    const created = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const [doc] = await this.leaveModel.create(
+        [
+          {
+            tenantId,
+            branchId: resolvedBranchId,
+            employeeId: emp ? String(emp._id) : '',
+            employeeCode: emp?.employeeCode ?? '',
+            departmentName: emp?.departmentName ?? '',
+            employeeName,
+            leaveTypeId: lt ? String(lt._id) : '',
+            leaveType: leaveTypeName,
+            startDate,
+            endDate: isHalfDay ? startDate : endDate,
+            daysCount: computedDays,
+            isHalfDay,
+            halfDaySession: isHalfDay
+              ? body?.halfDaySession === 'Second Half'
+                ? 'Second Half'
+                : 'First Half'
+              : '',
+            reason: asCleanString(body?.reason, 240),
+            status: 'Pending',
+          },
+        ],
+        opts
+      );
 
-    await this.adjustEmployeeLeaveBalance(
-      tenantId,
-      emp ? String(emp._id) : '',
-      employeeName,
-      leaveTypeName,
-      computedDays,
-      0
-    );
+      await this.adjustEmployeeLeaveBalance(
+        tenantId,
+        emp ? String(emp._id) : '',
+        employeeName,
+        leaveTypeName,
+        computedDays,
+        0,
+        dbSession
+      );
+
+      return doc!.toObject();
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -870,59 +909,68 @@ export class LeaveController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave request id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const existing = await this.leaveModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
-      .exec();
-    if (!existing) throw new NotFoundException('Leave request not found.');
-
     const nextStatus = body?.status === 'Rejected' ? 'Rejected' : 'Approved';
-    const prevStatus = existing.status;
+    const branchMatch = this.branchScope(auth);
 
-    existing.status = nextStatus;
-    existing.reviewedBy = auth.name;
-    existing.reviewNotes = asCleanString(body?.reviewNotes, 240);
-    existing.reviewedAt = new Date();
-    await existing.save();
+    const existing = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const doc = await this.leaveModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId, ...branchMatch }, undefined, opts)
+        .exec();
+      if (!doc) throw new NotFoundException('Leave request not found.');
 
-    if (prevStatus === 'Pending') {
-      if (nextStatus === 'Approved') {
+      const prevStatus = doc.status;
+      doc.status = nextStatus;
+      doc.reviewedBy = auth.name;
+      doc.reviewNotes = asCleanString(body?.reviewNotes, 240);
+      doc.reviewedAt = new Date();
+      await doc.save(opts);
+
+      if (prevStatus === 'Pending') {
+        if (nextStatus === 'Approved') {
+          await this.adjustEmployeeLeaveBalance(
+            tenantId,
+            doc.employeeId,
+            doc.employeeName,
+            doc.leaveType,
+            -doc.daysCount,
+            doc.daysCount,
+            dbSession
+          );
+        } else {
+          await this.adjustEmployeeLeaveBalance(
+            tenantId,
+            doc.employeeId,
+            doc.employeeName,
+            doc.leaveType,
+            -doc.daysCount,
+            0,
+            dbSession
+          );
+        }
+      } else if (prevStatus === 'Approved' && nextStatus === 'Rejected') {
         await this.adjustEmployeeLeaveBalance(
           tenantId,
-          existing.employeeId,
-          existing.employeeName,
-          existing.leaveType,
-          -existing.daysCount,
-          existing.daysCount
+          doc.employeeId,
+          doc.employeeName,
+          doc.leaveType,
+          0,
+          -doc.daysCount,
+          dbSession
         );
-      } else {
+      } else if (prevStatus === 'Rejected' && nextStatus === 'Approved') {
         await this.adjustEmployeeLeaveBalance(
           tenantId,
-          existing.employeeId,
-          existing.employeeName,
-          existing.leaveType,
-          -existing.daysCount,
-          0
+          doc.employeeId,
+          doc.employeeName,
+          doc.leaveType,
+          0,
+          doc.daysCount,
+          dbSession
         );
       }
-    } else if (prevStatus === 'Approved' && nextStatus === 'Rejected') {
-      await this.adjustEmployeeLeaveBalance(
-        tenantId,
-        existing.employeeId,
-        existing.employeeName,
-        existing.leaveType,
-        0,
-        -existing.daysCount
-      );
-    } else if (prevStatus === 'Rejected' && nextStatus === 'Approved') {
-      await this.adjustEmployeeLeaveBalance(
-        tenantId,
-        existing.employeeId,
-        existing.employeeName,
-        existing.leaveType,
-        0,
-        existing.daysCount
-      );
-    }
+      return doc.toObject();
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -941,35 +989,42 @@ export class LeaveController {
   async cancelRequest(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid leave request id');
     const tenantId = new Types.ObjectId(auth.activeTenantId);
-    const existing = await this.leaveModel
-      .findOne({ _id: new Types.ObjectId(id), tenantId, ...this.branchScope(auth) })
-      .exec();
-    if (!existing) throw new NotFoundException('Leave request not found.');
-    if (existing.status === 'Cancelled') return existing;
+    const branchMatch = this.branchScope(auth);
 
-    const prevStatus = existing.status;
-    existing.status = 'Cancelled';
-    await existing.save();
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const existing = await this.leaveModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId, ...branchMatch }, undefined, opts)
+        .exec();
+      if (!existing) throw new NotFoundException('Leave request not found.');
+      if (existing.status === 'Cancelled') return existing.toObject();
 
-    if (prevStatus === 'Pending') {
-      await this.adjustEmployeeLeaveBalance(
-        tenantId,
-        existing.employeeId,
-        existing.employeeName,
-        existing.leaveType,
-        -existing.daysCount,
-        0
-      );
-    } else if (prevStatus === 'Approved') {
-      await this.adjustEmployeeLeaveBalance(
-        tenantId,
-        existing.employeeId,
-        existing.employeeName,
-        existing.leaveType,
-        0,
-        -existing.daysCount
-      );
-    }
-    return existing;
+      const prevStatus = existing.status;
+      existing.status = 'Cancelled';
+      await existing.save(opts);
+
+      if (prevStatus === 'Pending') {
+        await this.adjustEmployeeLeaveBalance(
+          tenantId,
+          existing.employeeId,
+          existing.employeeName,
+          existing.leaveType,
+          -existing.daysCount,
+          0,
+          dbSession
+        );
+      } else if (prevStatus === 'Approved') {
+        await this.adjustEmployeeLeaveBalance(
+          tenantId,
+          existing.employeeId,
+          existing.employeeName,
+          existing.leaveType,
+          0,
+          -existing.daysCount,
+          dbSession
+        );
+      }
+      return existing.toObject();
+    });
   }
 }

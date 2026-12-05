@@ -545,7 +545,7 @@ export class ProcurementController {
     const rawLines = Array.isArray(body?.lines) ? body.lines : [];
     if (rawLines.length === 0) throw new BadRequestException('Add at least one requisition line item.');
 
-    const lines: PurchaseOrder['lines'] = [];
+    const lines: PurchaseRequisition['lines'] = [];
     for (const raw of rawLines) {
       const r = raw as Record<string, unknown>;
       const invId = asCleanString(r.inventoryItemId, 64);
@@ -799,7 +799,7 @@ export class ProcurementController {
     const rawLines = Array.isArray(body?.lines) ? body.lines : [];
     if (rawLines.length === 0) throw new BadRequestException('Add at least one line item.');
 
-    const lines = [];
+    const lines: PurchaseOrder['lines'] = [];
     for (const raw of rawLines) {
       const l = raw as Record<string, unknown>;
       const invId = asCleanString(l.inventoryItemId, 64);
@@ -1669,10 +1669,8 @@ export class ProcurementController {
       if (doc.status === 'Paid') doc.balanceDue = 0;
       await doc.save(sOpts);
 
-      await Promise.all([
-        this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: -amount } }, sOpts).exec(),
-        this.accountModel.findOneAndUpdate({ tenantId, code: '1010' }, { $inc: { balance: -amount } }, sOpts).exec(),
-      ]);
+      await this.accountModel.findOneAndUpdate({ tenantId, code: '2010' }, { $inc: { balance: -amount } }, sOpts).exec();
+      await this.accountModel.findOneAndUpdate({ tenantId, code: '1010' }, { $inc: { balance: -amount } }, sOpts).exec();
 
       return { inv: doc.toObject(), payAmount: amount };
     });

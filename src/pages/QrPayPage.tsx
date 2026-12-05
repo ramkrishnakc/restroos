@@ -218,10 +218,26 @@ export function QrPayPage() {
                   })}
                 </div>
 
+                {method === 'QR Payment' && (
+                  <div className="px-3 py-2 text-[11px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-between">
+                    <span className="text-slate-500">QR Merchant Code</span>
+                    <span className="font-mono font-semibold">
+                      {session.qrMerchantCode} · {session.accountNumber}
+                    </span>
+                  </div>
+                )}
                 {method === 'Mobile Banking' && (
                   <div className="px-3 py-2 text-[11px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-between">
                     <span className="text-slate-500">{session.mobileBankingProvider}</span>
                     <span className="font-mono font-semibold">{session.mobileBankingNumber}</span>
+                  </div>
+                )}
+                {method === 'Bank Transfer' && (
+                  <div className="px-3 py-2 text-[11px] bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg flex items-center justify-between gap-2">
+                    <span className="text-slate-500 truncate">
+                      {session.bankName} ({session.accountTitle})
+                    </span>
+                    <span className="font-mono font-semibold shrink-0">{session.accountNumber}</span>
                   </div>
                 )}
               </div>

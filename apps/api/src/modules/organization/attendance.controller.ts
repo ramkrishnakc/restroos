@@ -13,8 +13,8 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
-import { Model, Types } from 'mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
+import { Connection, Model, Types } from 'mongoose';
 import {
   AuthGuard,
   type AuthenticatedContext,
@@ -28,6 +28,7 @@ import {
   escapeRegExp,
   parsePaginationAndSort,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   AttendanceCorrection,
   AttendanceDevice,
@@ -121,6 +122,7 @@ function computeAttendanceMetrics(params: {
 @UseGuards(AuthGuard)
 export class AttendanceController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(AttendanceShift.name))
     private readonly shiftModel: Model<AttendanceShift>,
     @Inject(getModelToken(AttendanceSchedule.name))
@@ -484,122 +486,138 @@ export class AttendanceController {
       }
     }
 
-    const eventDoc = await this.eventModel.create({
-      tenantId: tenantObj,
-      branchId: employee.branchId,
-      branchName: employee.branchName || 'Flagship',
-      employeeId: String(employee._id),
-      employeeName: employee.fullName,
-      employeeCode: employee.employeeCode,
-      departmentName: employee.departmentName,
-      deviceId: deviceIdStr,
-      deviceName,
-      eventType,
-      verificationMethod,
-      eventDate,
-      eventTimestamp: new Date(),
-      locationNote: asCleanString(body?.notes, 160) || `${deviceName} · Verified`,
-      status: 'Accepted',
-      rawNote: asCleanString(body?.notes, 160),
-    });
+    const { eventDoc, record } = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const [createdEvent] = await this.eventModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            branchId: employee.branchId,
+            branchName: employee.branchName || 'Flagship',
+            employeeId: String(employee._id),
+            employeeName: employee.fullName,
+            employeeCode: employee.employeeCode,
+            departmentName: employee.departmentName,
+            deviceId: deviceIdStr,
+            deviceName,
+            eventType,
+            verificationMethod,
+            eventDate,
+            eventTimestamp: new Date(),
+            locationNote: asCleanString(body?.notes, 160) || `${deviceName} · Verified`,
+            status: 'Accepted',
+            rawNote: asCleanString(body?.notes, 160),
+          },
+        ],
+        opts
+      );
 
-    const [sched, defaultShift] = await Promise.all([
-      this.scheduleModel
-        .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate })
+      const sched = await this.scheduleModel
+        .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate }, undefined, opts)
         .lean()
-        .exec(),
-      this.shiftModel.findOne({ tenantId: tenantObj, isActive: true }).lean().exec(),
-    ]);
-
-    const shiftDoc =
-      sched?.shiftId && Types.ObjectId.isValid(sched.shiftId)
-        ? await this.shiftModel.findById(sched.shiftId).lean().exec()
-        : defaultShift;
-
-    let record =
-      (await this.recordModel
-        .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate })
-        .exec()) ??
-      new this.recordModel({
-        tenantId: tenantObj,
-        branchId: employee.branchId,
-        branchName: employee.branchName || 'Flagship',
-        employeeId: String(employee._id),
-        employeeName: employee.fullName,
-        employeeCode: employee.employeeCode,
-        departmentName: employee.departmentName,
-        date: eventDate,
-        shiftId: shiftDoc ? String(shiftDoc._id) : '',
-        shiftName: sched?.shiftName || shiftDoc?.name || 'Standard Shift',
-        scheduledStart: sched?.startTime || shiftDoc?.startTime || '09:00',
-        scheduledEnd: sched?.endTime || shiftDoc?.endTime || '17:00',
-        breakMinutes: 0,
-        source: verificationMethod,
-      });
-
-    if (eventType === 'Check-In') {
-      record.clockInTime = record.clockInTime || punchTime;
-      record.isLive = true;
-      record.currentState = 'Clocked In';
-      record.source = verificationMethod;
-    } else if (eventType === 'Break-Start') {
-      if (!record.clockInTime) record.clockInTime = punchTime;
-      record.isLive = true;
-      record.currentState = 'On Break';
-    } else if (eventType === 'Break-End') {
-      record.isLive = true;
-      record.currentState = 'Clocked In';
-      record.breakMinutes = (record.breakMinutes || 0) + (shiftDoc?.breakMinutes ?? 30);
-    } else if (eventType === 'Check-Out') {
-      if (!record.clockInTime) record.clockInTime = record.scheduledStart || '09:00';
-      record.clockOutTime = punchTime;
-      record.isLive = false;
-      record.currentState = 'Clocked Out';
-    }
-
-    const metrics = computeAttendanceMetrics({
-      clockInTime: record.clockInTime,
-      clockOutTime: record.clockOutTime,
-      breakMinutes: record.breakMinutes,
-      scheduledStart: record.scheduledStart,
-      scheduledEnd: record.scheduledEnd,
-      graceMinutes: shiftDoc?.graceMinutes ?? 15,
-      overtimeAfterMinutes: shiftDoc?.overtimeAfterMinutes ?? 480,
-    });
-    record.lateMinutes = metrics.lateMinutes;
-    record.workedMinutes = metrics.workedMinutes;
-    record.overtimeMinutes = metrics.overtimeMinutes;
-    record.earlyLeaveMinutes = metrics.earlyLeaveMinutes;
-    record.status = metrics.status;
-
-    await record.save();
-
-    if (eventType === 'Check-Out' && record.overtimeMinutes >= 30) {
-      const otHours = Number((record.overtimeMinutes / 60).toFixed(2));
-      const existingOt = await this.overtimeModel
-        .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate })
         .exec();
-      if (!existingOt) {
-        const hourlyBase = Number(((employee.baseMonthlySalary || 3200) / 176).toFixed(2));
-        await this.overtimeModel.create({
+      const defaultShift = await this.shiftModel
+        .findOne({ tenantId: tenantObj, isActive: true }, undefined, opts)
+        .lean()
+        .exec();
+
+      const shiftDoc =
+        sched?.shiftId && Types.ObjectId.isValid(sched.shiftId)
+          ? await this.shiftModel.findById(sched.shiftId, undefined, opts).lean().exec()
+          : defaultShift;
+
+      let rec =
+        (await this.recordModel
+          .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate }, undefined, opts)
+          .exec()) ??
+        new this.recordModel({
           tenantId: tenantObj,
           branchId: employee.branchId,
           branchName: employee.branchName || 'Flagship',
-          overtimeNumber: `OT-${Date.now().toString().slice(-5)}`,
           employeeId: String(employee._id),
           employeeName: employee.fullName,
           employeeCode: employee.employeeCode,
           departmentName: employee.departmentName,
           date: eventDate,
-          hours: otHours,
-          rateMultiplier: 1.5,
-          estimatedPay: Number((otHours * hourlyBase * 1.5).toFixed(2)),
-          source: 'Auto-Detected',
-          reason: `Auto-detected ${otHours}h beyond ${Math.round((shiftDoc?.overtimeAfterMinutes ?? 480) / 60)}h shift threshold`,
-          status: 'Pending',
+          shiftId: shiftDoc ? String(shiftDoc._id) : '',
+          shiftName: sched?.shiftName || shiftDoc?.name || 'Standard Shift',
+          scheduledStart: sched?.startTime || shiftDoc?.startTime || '09:00',
+          scheduledEnd: sched?.endTime || shiftDoc?.endTime || '17:00',
+          breakMinutes: 0,
+          source: verificationMethod,
         });
+
+      if (eventType === 'Check-In') {
+        rec.clockInTime = rec.clockInTime || punchTime;
+        rec.isLive = true;
+        rec.currentState = 'Clocked In';
+        rec.source = verificationMethod;
+      } else if (eventType === 'Break-Start') {
+        if (!rec.clockInTime) rec.clockInTime = punchTime;
+        rec.isLive = true;
+        rec.currentState = 'On Break';
+      } else if (eventType === 'Break-End') {
+        rec.isLive = true;
+        rec.currentState = 'Clocked In';
+        rec.breakMinutes = (rec.breakMinutes || 0) + (shiftDoc?.breakMinutes ?? 30);
+      } else if (eventType === 'Check-Out') {
+        if (!rec.clockInTime) rec.clockInTime = rec.scheduledStart || '09:00';
+        rec.clockOutTime = punchTime;
+        rec.isLive = false;
+        rec.currentState = 'Clocked Out';
       }
-    }
+
+      const metrics = computeAttendanceMetrics({
+        clockInTime: rec.clockInTime,
+        clockOutTime: rec.clockOutTime,
+        breakMinutes: rec.breakMinutes,
+        scheduledStart: rec.scheduledStart,
+        scheduledEnd: rec.scheduledEnd,
+        graceMinutes: shiftDoc?.graceMinutes ?? 15,
+        overtimeAfterMinutes: shiftDoc?.overtimeAfterMinutes ?? 480,
+      });
+      rec.lateMinutes = metrics.lateMinutes;
+      rec.workedMinutes = metrics.workedMinutes;
+      rec.overtimeMinutes = metrics.overtimeMinutes;
+      rec.earlyLeaveMinutes = metrics.earlyLeaveMinutes;
+      rec.status = metrics.status;
+
+      await rec.save(opts);
+
+      if (eventType === 'Check-Out' && rec.overtimeMinutes >= 30) {
+        const otHours = Number((rec.overtimeMinutes / 60).toFixed(2));
+        const existingOt = await this.overtimeModel
+          .findOne({ tenantId: tenantObj, employeeId: String(employee._id), date: eventDate }, undefined, opts)
+          .exec();
+        if (!existingOt) {
+          const hourlyBase = Number(((employee.baseMonthlySalary || 3200) / 176).toFixed(2));
+          await this.overtimeModel.create(
+            [
+              {
+                tenantId: tenantObj,
+                branchId: employee.branchId,
+                branchName: employee.branchName || 'Flagship',
+                overtimeNumber: `OT-${Date.now().toString().slice(-5)}`,
+                employeeId: String(employee._id),
+                employeeName: employee.fullName,
+                employeeCode: employee.employeeCode,
+                departmentName: employee.departmentName,
+                date: eventDate,
+                hours: otHours,
+                rateMultiplier: 1.5,
+                estimatedPay: Number((otHours * hourlyBase * 1.5).toFixed(2)),
+                source: 'Auto-Detected',
+                reason: `Auto-detected ${otHours}h beyond ${Math.round((shiftDoc?.overtimeAfterMinutes ?? 480) / 60)}h shift threshold`,
+                status: 'Pending',
+              },
+            ],
+            opts
+          );
+        }
+      }
+
+      return { eventDoc: createdEvent!.toObject(), record: rec.toObject() };
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1032,72 +1050,94 @@ export class AttendanceController {
     }
 
     const nextStatus = body?.status === 'Rejected' ? 'Rejected' : 'Approved';
-    correction.status = nextStatus;
-    correction.reviewedBy = auth.name;
-    correction.reviewedAt = new Date();
-    correction.reviewNote = asCleanString(body?.reviewNote, 200);
-    await correction.save();
 
-    if (nextStatus === 'Approved') {
-      let rec =
-        correction.attendanceRecordId && Types.ObjectId.isValid(correction.attendanceRecordId)
-          ? await this.recordModel
-              .findOne({
-                _id: new Types.ObjectId(correction.attendanceRecordId),
-                tenantId: tenantObj,
-              })
-              .exec()
-          : await this.recordModel
-              .findOne({
-                tenantId: tenantObj,
-                employeeId: correction.employeeId,
-                date: correction.date,
-              })
-              .exec();
-
-      if (!rec) {
-        const emp = await this.empModel
-          .findById(correction.employeeId)
-          .lean()
-          .exec()
-          .catch(() => null);
-        rec = new this.recordModel({
-          tenantId: tenantObj,
-          branchId: emp?.branchId,
-          branchName: emp?.branchName || 'Flagship',
-          employeeId: correction.employeeId,
-          employeeName: correction.employeeName,
-          employeeCode: correction.employeeCode,
-          departmentName: correction.departmentName,
-          date: correction.date,
-          shiftName: 'Standard Shift',
-          scheduledStart: '09:00',
-          scheduledEnd: '17:00',
-          source: 'Correction Applied',
-        });
+    const savedCorrection = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const doc = await this.correctionModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, undefined, opts)
+        .exec();
+      if (!doc) throw new NotFoundException('Correction request not found.');
+      if (allowedEmpIds && !allowedEmpIds.has(String(doc.employeeId))) {
+        throw new ForbiddenException('Correction request belongs to another branch.');
       }
 
-      if (correction.requestedClockIn) rec.clockInTime = correction.requestedClockIn;
-      if (correction.requestedClockOut) rec.clockOutTime = correction.requestedClockOut;
-      rec.breakMinutes = correction.requestedBreakMinutes ?? rec.breakMinutes ?? 30;
-      rec.isLive = false;
-      rec.currentState = 'Clocked Out';
-      rec.notes = `Corrected via ${correction.requestNumber}: ${correction.reason}`;
+      doc.status = nextStatus;
+      doc.reviewedBy = auth.name;
+      doc.reviewedAt = new Date();
+      doc.reviewNote = asCleanString(body?.reviewNote, 200);
+      await doc.save(opts);
 
-      const metrics = computeAttendanceMetrics({
-        clockInTime: rec.clockInTime,
-        clockOutTime: rec.clockOutTime,
-        breakMinutes: rec.breakMinutes,
-        scheduledStart: rec.scheduledStart,
-        scheduledEnd: rec.scheduledEnd,
-      });
-      rec.workedMinutes = metrics.workedMinutes;
-      rec.overtimeMinutes = metrics.overtimeMinutes;
-      rec.lateMinutes = metrics.lateMinutes;
-      rec.earlyLeaveMinutes = metrics.earlyLeaveMinutes;
-      rec.status = metrics.status;
-      await rec.save();
-    }
+      if (nextStatus === 'Approved') {
+        let rec =
+          doc.attendanceRecordId && Types.ObjectId.isValid(doc.attendanceRecordId)
+            ? await this.recordModel
+                .findOne(
+                  {
+                    _id: new Types.ObjectId(doc.attendanceRecordId),
+                    tenantId: tenantObj,
+                  },
+                  undefined,
+                  opts
+                )
+                .exec()
+            : await this.recordModel
+                .findOne(
+                  {
+                    tenantId: tenantObj,
+                    employeeId: doc.employeeId,
+                    date: doc.date,
+                  },
+                  undefined,
+                  opts
+                )
+                .exec();
+
+        if (!rec) {
+          const emp = await this.empModel
+            .findById(doc.employeeId, undefined, opts)
+            .lean()
+            .exec()
+            .catch(() => null);
+          rec = new this.recordModel({
+            tenantId: tenantObj,
+            branchId: emp?.branchId,
+            branchName: emp?.branchName || 'Flagship',
+            employeeId: doc.employeeId,
+            employeeName: doc.employeeName,
+            employeeCode: doc.employeeCode,
+            departmentName: doc.departmentName,
+            date: doc.date,
+            shiftName: 'Standard Shift',
+            scheduledStart: '09:00',
+            scheduledEnd: '17:00',
+            source: 'Correction Applied',
+          });
+        }
+
+        if (doc.requestedClockIn) rec.clockInTime = doc.requestedClockIn;
+        if (doc.requestedClockOut) rec.clockOutTime = doc.requestedClockOut;
+        rec.breakMinutes = doc.requestedBreakMinutes ?? rec.breakMinutes ?? 30;
+        rec.isLive = false;
+        rec.currentState = 'Clocked Out';
+        rec.notes = `Corrected via ${doc.requestNumber}: ${doc.reason}`;
+
+        const metrics = computeAttendanceMetrics({
+          clockInTime: rec.clockInTime,
+          clockOutTime: rec.clockOutTime,
+          breakMinutes: rec.breakMinutes,
+          scheduledStart: rec.scheduledStart,
+          scheduledEnd: rec.scheduledEnd,
+        });
+        rec.workedMinutes = metrics.workedMinutes;
+        rec.overtimeMinutes = metrics.overtimeMinutes;
+        rec.lateMinutes = metrics.lateMinutes;
+        rec.earlyLeaveMinutes = metrics.earlyLeaveMinutes;
+        rec.status = metrics.status;
+        await rec.save(opts);
+      }
+
+      return doc.toObject();
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1105,10 +1145,10 @@ export class AttendanceController {
       actorRole: auth.roleName,
       action: 'UPDATE',
       resource: 'AttendanceCorrection',
-      resourceId: correction.requestNumber,
-      summary: `${nextStatus} attendance correction ${correction.requestNumber} for ${correction.employeeName}`,
+      resourceId: savedCorrection.requestNumber,
+      summary: `${nextStatus} attendance correction ${savedCorrection.requestNumber} for ${savedCorrection.employeeName}`,
     });
-    return correction.toObject();
+    return savedCorrection;
   }
 
   // =========================================================================

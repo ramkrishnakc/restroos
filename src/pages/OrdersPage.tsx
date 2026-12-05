@@ -2,6 +2,7 @@ import {
   SUPPORTED_PAYMENT_METHODS,
   type BillSplitDTO,
   type PaginationMeta,
+  type PaymentQrSessionDTO,
 } from '@restro/shared';
 import {
   CheckCircle2,
@@ -9,9 +10,11 @@ import {
   CreditCard,
   Eye,
   Link2,
+  Lock,
   Minus,
   Plus,
   Printer,
+  QrCode,
   RotateCcw,
   Split,
   Trash2,
@@ -224,10 +227,14 @@ export function OrdersPage() {
   const [newInitialStatus, setNewInitialStatus] = useState<'Confirmed' | 'Pending' | 'Completed'>('Confirmed');
   const [newJoinedTables, setNewJoinedTables] = useState<string[]>([]);
   const [newCashTendered, setNewCashTendered] = useState('');
+  const [newSplitEnabled, setNewSplitEnabled] = useState(false);
+  const [newSplitWays, setNewSplitWays] = useState(2);
+  const [newSplitMethod, setNewSplitMethod] = useState('Pay Later');
+  const [createError, setCreateError] = useState('');
   const [creatingOrder, setCreatingOrder] = useState(false);
 
   // Branch tables & join/split/settlement modals
-  const [branchTables, setBranchTables] = useState<Array<{ _id: string; tableNumber: string; seats: number; status: string; isCombinable?: boolean }>>([]);
+  const [branchTables, setBranchTables] = useState<Array<{ _id: string; tableNumber: string; seats: number; status: string; isCombinable?: boolean; combinedWith?: string }>>([]);
   const [joinPickTables, setJoinPickTables] = useState<string[]>([]);
   const [billOrderId, setBillOrderId] = useState<string | null>(null);
   const [billSplitId, setBillSplitId] = useState<string | undefined>(undefined);
@@ -239,6 +246,7 @@ export function OrdersPage() {
     splitId?: string;
     splitLabel?: string;
     initialMethod?: string;
+    initialQrSession?: PaymentQrSessionDTO | null;
     isDineIn?: boolean;
   } | null>(null);
 
@@ -377,6 +385,10 @@ export function OrdersPage() {
     setCatalogSearch('');
     setNewJoinedTables([]);
     setNewCashTendered('');
+    setNewSplitEnabled(false);
+    setNewSplitWays(2);
+    setNewSplitMethod('Pay Later');
+    setCreateError('');
     const res = await apiClient.get('/operations/menu', { params: { limit: 120 } });
     setCatalog(res.data.items ?? []);
   };
@@ -413,15 +425,59 @@ export function OrdersPage() {
   const draftTaxable = draftItems.filter((d) => !d.item.isTaxExempt).reduce((s, d) => s + d.item.price * d.qty, 0);
   const draftVat = Number(((draftTaxable * vatRate) / 100).toFixed(2));
   const draftTotal = Number((draftSubtotal + draftVat).toFixed(2));
+  const newNumericCash = newCashTendered.trim() ? Number(newCashTendered) : draftTotal;
+  const newCashChangeDue = Math.max(0, Number((newNumericCash - draftTotal).toFixed(2)));
+
+  const parsePartnerTables = (tableNum: string): string[] => {
+    const tbl = branchTables.find((t) => t.tableNumber.toLowerCase() === tableNum.trim().toLowerCase());
+    if (!tbl?.combinedWith) return [];
+    return tbl.combinedWith
+      .split(/[,+]/)
+      .map((s) => s.trim())
+      .filter((n) => Boolean(n) && n !== tbl.tableNumber);
+  };
+
+  const handleToggleCreateJoinTable = (tableNumber: string) => {
+    const partners = parsePartnerTables(tableNumber);
+    setNewJoinedTables((prev) => {
+      const exists = prev.includes(tableNumber);
+      if (exists) {
+        const next = prev.filter((n) => n !== tableNumber);
+        if (newTableNumber === tableNumber) setNewTableNumber(next[0] || '');
+        return next;
+      }
+      const next = Array.from(new Set([...prev, tableNumber, ...partners]));
+      if (!newTableNumber.trim()) setNewTableNumber(tableNumber);
+      return next;
+    });
+  };
 
   const handleCreateOrder = async (e: FormEvent) => {
     e.preventDefault();
     if (draftItems.length === 0) return;
+    setCreateError('');
+    if (!newSplitEnabled && newPaymentMethod === 'Cash' && newCashTendered.trim() && newNumericCash < draftTotal - 0.01) {
+      setCreateError(`Cash tendered (${format(newNumericCash)}) cannot be less than ${format(draftTotal)}.`);
+      return;
+    }
+
     setCreatingOrder(true);
     const combinedTables =
       newServiceType === 'Dine-In'
         ? Array.from(new Set([...(newTableNumber.trim() ? [newTableNumber.trim()] : []), ...newJoinedTables]))
         : [];
+    const splitConfig = newSplitEnabled
+      ? {
+          splitMode: 'equal' as const,
+          count: newSplitWays,
+          splits: Array.from({ length: newSplitWays }, (_, idx) => ({
+            label: `Guest ${idx + 1}`,
+            customerName: `Guest ${idx + 1}`,
+            paymentMethod: newSplitMethod,
+          })),
+        }
+      : undefined;
+
     try {
       const res = await apiClient.post('/operations/orders', {
         branchId: newBranchId || effectiveBranchId,
@@ -432,13 +488,14 @@ export function OrdersPage() {
         customerName: newCustomerName || 'Walk-In Guest',
         paymentMethod: newPaymentMethod,
         cashTendered:
-          newPaymentMethod === 'Cash' && newCashTendered.trim()
-            ? Number(newCashTendered)
+          !newSplitEnabled && newPaymentMethod === 'Cash'
+            ? newNumericCash
             : undefined,
         deliveryAddress: newServiceType === 'Delivery' ? newDeliveryAddress : undefined,
         buyerPan: newBuyerPan || undefined,
         orderNotes: newOrderNotes || undefined,
         orderStatus: newInitialStatus,
+        splitConfig,
         items: draftItems.map((d) => ({
           menuItemId: d.item._id,
           name: d.item.name,
@@ -452,10 +509,25 @@ export function OrdersPage() {
       setCreateOpen(false);
       loadData();
       loadTables();
-      if (res.data?._id) {
+      if (res.data?.initialQrSession) {
+        const qrSess = res.data.initialQrSession as PaymentQrSessionDTO;
+        setSettleTarget({
+          orderId: res.data._id,
+          orderNumber: res.data.orderNumber,
+          balanceDue: qrSess.fixedAmount,
+          splitId: qrSess.splitId || undefined,
+          splitLabel: qrSess.splitLabel || undefined,
+          initialMethod: 'QR Payment',
+          initialQrSession: qrSess,
+          isDineIn: res.data.serviceType === 'Dine-In',
+        });
+      } else if (res.data?._id) {
         setBillSplitId(undefined);
         setBillOrderId(res.data._id);
       }
+    } catch (err: unknown) {
+      const msg = (err as { response?: { data?: { message?: string } } })?.response?.data?.message;
+      setCreateError(msg || 'Failed to place order.');
     } finally {
       setCreatingOrder(false);
     }
@@ -1274,11 +1346,29 @@ export function OrdersPage() {
                   <label className="block text-[11px] font-medium text-slate-500 mb-1">Table #</label>
                   <input
                     type="text"
+                    list="orders-table-options"
                     value={newTableNumber}
-                    onChange={(e) => setNewTableNumber(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNewTableNumber(val);
+                      const trimmed = val.trim();
+                      if (trimmed) {
+                        const partners = parsePartnerTables(trimmed);
+                        setNewJoinedTables((prev) =>
+                          Array.from(new Set([trimmed, ...partners, ...prev.filter((n) => n !== newTableNumber.trim())])),
+                        );
+                      }
+                    }}
                     placeholder="e.g. T-05"
                     className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                   />
+                  <datalist id="orders-table-options">
+                    {branchTables.map((t) => (
+                      <option key={t._id} value={t.tableNumber}>
+                        {t.tableNumber} · {t.seats} seats ({t.status})
+                      </option>
+                    ))}
+                  </datalist>
                 </div>
               ) : (
                 <div>
@@ -1308,18 +1398,23 @@ export function OrdersPage() {
               </div>
               <div>
                 <label className="block text-[11px] font-medium text-slate-500 mb-1">
-                  {newPaymentMethod === 'Cash' ? 'Cash Tendered' : 'Order Notes'}
+                  {!newSplitEnabled && newPaymentMethod === 'Cash' ? 'Cash Tendered' : 'Order Notes'}
                 </label>
-                {newPaymentMethod === 'Cash' ? (
-                  <input
-                    type="number"
-                    step="0.01"
-                    min={0}
-                    value={newCashTendered}
-                    onChange={(e) => setNewCashTendered(e.target.value)}
-                    placeholder={draftTotal.toFixed(2)}
-                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-                  />
+                {!newSplitEnabled && newPaymentMethod === 'Cash' ? (
+                  <div className="space-y-1">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min={0}
+                      value={newCashTendered}
+                      onChange={(e) => setNewCashTendered(e.target.value)}
+                      placeholder={draftTotal.toFixed(2)}
+                      className="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                    />
+                    <div className="text-[10px] font-mono text-emerald-600 dark:text-emerald-400">
+                      Change Due: {format(newCashChangeDue)}
+                    </div>
+                  </div>
                 ) : (
                   <input
                     type="text"
@@ -1332,11 +1427,40 @@ export function OrdersPage() {
               </div>
             </div>
 
+            {!newSplitEnabled && (newPaymentMethod === 'Bank Transfer' || newPaymentMethod === 'Mobile Banking' || newPaymentMethod === 'QR Payment') && (
+              <div className="px-2.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-[11px] flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
+                  {newPaymentMethod === 'QR Payment' ? <QrCode className="w-3.5 h-3.5 text-emerald-600" /> : <Lock className="w-3.5 h-3.5 text-emerald-600" />}
+                  <span>
+                    {newPaymentMethod === 'QR Payment'
+                      ? 'Opens dynamic QR checkout with locked amount & account'
+                      : newPaymentMethod === 'Bank Transfer'
+                        ? tenant?.bankName || 'Restro Commercial Bank'
+                        : tenant?.mobileBankingProvider || 'Mobile Banking'}
+                  </span>
+                </span>
+                {newPaymentMethod !== 'QR Payment' && (
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200 shrink-0">
+                    {newPaymentMethod === 'Bank Transfer'
+                      ? tenant?.bankAccountNumber || '0019482710042'
+                      : tenant?.mobileBankingNumber || tenant?.bankAccountNumber || '9800000001'}
+                  </span>
+                )}
+              </div>
+            )}
+
             {newServiceType === 'Dine-In' && branchTables.length > 0 && (
-              <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-1">
-                <div className="text-[11px] font-medium text-slate-500 flex items-center gap-1">
-                  <Link2 className="w-3 h-3" />
-                  <span>Join Multiple Tables (Optional)</span>
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] text-slate-500">
+                  <span className="font-medium flex items-center gap-1">
+                    <Link2 className="w-3 h-3" />
+                    <span>Join Multiple Tables (Optional)</span>
+                  </span>
+                  {newJoinedTables.length > 1 && (
+                    <span className="font-mono font-semibold text-accent">
+                      {newJoinedTables.join(' + ')}
+                    </span>
+                  )}
                 </div>
                 <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
                   {branchTables
@@ -1347,24 +1471,67 @@ export function OrdersPage() {
                         <button
                           key={t._id}
                           type="button"
-                          onClick={() =>
-                            setNewJoinedTables((prev) =>
-                              active ? prev.filter((n) => n !== t.tableNumber) : [...prev, t.tableNumber],
-                            )
-                          }
+                          onClick={() => handleToggleCreateJoinTable(t.tableNumber)}
                           className={`px-2 py-0.5 text-[11px] font-mono rounded border ${
                             active
                               ? 'border-accent bg-accent-soft font-semibold'
                               : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900'
                           }`}
                         >
-                          {t.tableNumber}
+                          {t.tableNumber} ({t.seats})
                         </button>
                       );
                     })}
                 </div>
               </div>
             )}
+
+            <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-2 text-xs">
+              <label className="flex items-center justify-between cursor-pointer">
+                <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                  <Split className="w-3.5 h-3.5 text-accent" />
+                  <span>Split Bill Equally at Creation</span>
+                </span>
+                <input
+                  type="checkbox"
+                  checked={newSplitEnabled}
+                  onChange={(e) => setNewSplitEnabled(e.target.checked)}
+                />
+              </label>
+              {newSplitEnabled && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Ways</label>
+                    <select
+                      value={newSplitWays}
+                      onChange={(e) => setNewSplitWays(Number(e.target.value))}
+                      className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                    >
+                      {[2, 3, 4, 5, 6, 8].map((n) => (
+                        <option key={n} value={n}>
+                          {n} Ways ({format(draftTotal / n)})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] text-slate-500 mb-0.5">Split Payment</label>
+                    <select
+                      value={newSplitMethod}
+                      onChange={(e) => setNewSplitMethod(e.target.value)}
+                      className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                    >
+                      <option value="Pay Later">Settle Individually</option>
+                      {SUPPORTED_PAYMENT_METHODS.filter((m) => m !== 'Pay Later').map((m) => (
+                        <option key={m} value={m}>
+                          All {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
 
             {newServiceType === 'Delivery' && (
               <div>
@@ -1431,6 +1598,12 @@ export function OrdersPage() {
               </div>
             </div>
 
+            {createError && (
+              <div className="p-2 text-xs text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 rounded-lg">
+                {createError}
+              </div>
+            )}
+
             <div className="flex justify-end gap-2">
               <button
                 type="button"
@@ -1480,13 +1653,22 @@ export function OrdersPage() {
       {settleTarget && (
         <PaymentSettlementModal
           isOpen={Boolean(settleTarget)}
-          onClose={() => setSettleTarget(null)}
+          onClose={() => {
+            const openBillId = settleTarget.orderId;
+            const openSplitId = settleTarget.splitId;
+            setSettleTarget(null);
+            if (!detailOpen) {
+              setBillSplitId(openSplitId);
+              setBillOrderId(openBillId);
+            }
+          }}
           orderId={settleTarget.orderId}
           orderNumber={settleTarget.orderNumber}
           splitId={settleTarget.splitId}
           splitLabel={settleTarget.splitLabel}
           balanceDue={settleTarget.balanceDue}
           initialMethod={settleTarget.initialMethod}
+          initialQrSession={settleTarget.initialQrSession}
           tenant={tenant}
           isDineIn={settleTarget.isDineIn}
           onSettled={() => {

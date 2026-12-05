@@ -214,10 +214,13 @@ export function PaymentSettlementModal({
   };
 
   const handleCopyScanUrl = async () => {
-    if (!qrSession?.scanUrl) return;
-    const absoluteUrl = qrSession.scanUrl.startsWith('http')
-      ? qrSession.scanUrl
-      : `${window.location.origin}${qrSession.scanUrl}`;
+    const pathOrUri =
+      qrSession?.scanUrl ||
+      (qrSession?.token ? `/pay-qr/${qrSession.token}` : qrSession?.payloadUri || '');
+    if (!pathOrUri) return;
+    const absoluteUrl = pathOrUri.startsWith('http')
+      ? pathOrUri
+      : `${window.location.origin}${pathOrUri.startsWith('/') ? pathOrUri : `/${pathOrUri}`}`;
     try {
       await navigator.clipboard.writeText(absoluteUrl);
       setCopiedLink(true);

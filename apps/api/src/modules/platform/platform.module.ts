@@ -47,6 +47,7 @@ import {
   parsePaginationAndSort,
   validatePasswordAgainstPolicy,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   Branch,
   IntegrationConfig,
@@ -617,128 +618,161 @@ export class PlatformController {
       planPreset.featureMatrix ?? settings?.defaultFeatureMatrix ?? DEFAULT_TENANT_FEATURES
     );
 
-    const tenant = await this.tenantModel.create({
-      name,
-      slug,
-      venueType: asCleanString(body?.venueType, 60) || 'Restaurant',
-      currency: currencyCode,
-      currencySymbol,
-      timezone: asCleanString(body?.timezone, 60) || settings?.defaultTimezone || 'Asia/Kathmandu',
-      taxRate: asPositiveNumber(body?.taxRate, settings?.defaultTaxRate ?? 13),
-      vatRate: asPositiveNumber(body?.taxRate, settings?.defaultTaxRate ?? 13),
-      status: tenantStatus,
-      subscriptionPlan: planPreset.name,
-      isClaimed: true,
-      featureMatrix: baseFeatures,
-    });
+    const { tenant, ownerUser, adminUser } = await runInTransaction(
+      this.mongoConnection,
+      async dbSession => {
+        const opts = sessionOpts(dbSession);
+        const [createdTenant] = await this.tenantModel.create(
+          [
+            {
+              name,
+              slug,
+              venueType: asCleanString(body?.venueType, 60) || 'Restaurant',
+              currency: currencyCode,
+              currencySymbol,
+              timezone: asCleanString(body?.timezone, 60) || settings?.defaultTimezone || 'Asia/Kathmandu',
+              taxRate: asPositiveNumber(body?.taxRate, settings?.defaultTaxRate ?? 13),
+              vatRate: asPositiveNumber(body?.taxRate, settings?.defaultTaxRate ?? 13),
+              status: tenantStatus,
+              subscriptionPlan: planPreset.name,
+              isClaimed: true,
+              featureMatrix: baseFeatures,
+            },
+          ],
+          opts
+        );
 
-    const flagshipBranch = await this.branchModel.create({
-      tenantId: tenant._id,
-      name: `${name} — Main Flagship`,
-      code: `${slug.slice(0, 4).toUpperCase()}-01`,
-      address: '100 Main Hospitality Blvd',
-      seatingCapacity: 60,
-      isFlagship: true,
-      status: 'Open',
-    });
+        const [flagshipBranch] = await this.branchModel.create(
+          [
+            {
+              tenantId: createdTenant!._id,
+              name: `${name} — Main Flagship`,
+              code: `${slug.slice(0, 4).toUpperCase()}-01`,
+              address: '100 Main Hospitality Blvd',
+              seatingCapacity: 60,
+              isFlagship: true,
+              status: 'Open',
+            },
+          ],
+          opts
+        );
 
-    await this.roleModel.create([
-      {
-        tenantId: tenant._id,
-        key: RoleKey.TENANT_OWNER,
-        name: 'Hospitality Owner',
-        description: 'Complete tenant operations, finance, theme, payroll, and all-branch control.',
-        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.TENANT_OWNER]],
-        isSystem: true,
-      },
-      {
-        tenantId: tenant._id,
-        key: RoleKey.TENANT_ADMIN,
-        name: 'Tenant Administrator',
-        description: 'Manages tenant settings, branches, users, roles, and operational settings.',
-        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.TENANT_ADMIN]],
-        isSystem: true,
-      },
-      {
-        tenantId: tenant._id,
-        key: RoleKey.GENERAL_MANAGER,
-        name: 'General Manager',
-        description: 'Branch operations, staff scheduling, inventory, reservations, and reconciliation.',
-        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.GENERAL_MANAGER]],
-        isSystem: true,
-      },
-      {
-        tenantId: tenant._id,
-        key: RoleKey.CHEF_KITCHEN,
-        name: 'Executive Chef / KDS Lead',
-        description: 'Kitchen display queue, production batches, catering, procurement, and inventory.',
-        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.CHEF_KITCHEN]],
-        isSystem: true,
-      },
-      {
-        tenantId: tenant._id,
-        key: RoleKey.CASHIER_POS,
-        name: 'Cashier & POS Specialist',
-        description: 'Front-of-house POS terminal, retail, tables, payments, and customer loyalty.',
-        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.CASHIER_POS]],
-        isSystem: true,
-      },
-      {
-        tenantId: tenant._id,
-        key: RoleKey.HR_PAYROLL,
-        name: 'HR & Payroll Director',
-        description: 'Employees, departments, leave approvals, finance, and payroll runs.',
-        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.HR_PAYROLL]],
-        isSystem: true,
-      },
-      {
-        tenantId: tenant._id,
-        key: RoleKey.DELIVERY_LEAD,
-        name: 'Online & Delivery Dispatcher',
-        description: 'Online aggregator orders, rider dispatch, and delivery tracking.',
-        permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.DELIVERY_LEAD]],
-        isSystem: true,
-      },
-    ]);
+        await this.roleModel.create(
+          [
+            {
+              tenantId: createdTenant!._id,
+              key: RoleKey.TENANT_OWNER,
+              name: 'Hospitality Owner',
+              description: 'Complete tenant operations, finance, theme, payroll, and all-branch control.',
+              permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.TENANT_OWNER]],
+              isSystem: true,
+            },
+            {
+              tenantId: createdTenant!._id,
+              key: RoleKey.TENANT_ADMIN,
+              name: 'Tenant Administrator',
+              description: 'Manages tenant settings, branches, users, roles, and operational settings.',
+              permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.TENANT_ADMIN]],
+              isSystem: true,
+            },
+            {
+              tenantId: createdTenant!._id,
+              key: RoleKey.GENERAL_MANAGER,
+              name: 'General Manager',
+              description: 'Branch operations, staff scheduling, inventory, reservations, and reconciliation.',
+              permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.GENERAL_MANAGER]],
+              isSystem: true,
+            },
+            {
+              tenantId: createdTenant!._id,
+              key: RoleKey.CHEF_KITCHEN,
+              name: 'Executive Chef / KDS Lead',
+              description: 'Kitchen display queue, production batches, catering, procurement, and inventory.',
+              permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.CHEF_KITCHEN]],
+              isSystem: true,
+            },
+            {
+              tenantId: createdTenant!._id,
+              key: RoleKey.CASHIER_POS,
+              name: 'Cashier & POS Specialist',
+              description: 'Front-of-house POS terminal, retail, tables, payments, and customer loyalty.',
+              permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.CASHIER_POS]],
+              isSystem: true,
+            },
+            {
+              tenantId: createdTenant!._id,
+              key: RoleKey.HR_PAYROLL,
+              name: 'HR & Payroll Director',
+              description: 'Employees, departments, leave approvals, finance, and payroll runs.',
+              permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.HR_PAYROLL]],
+              isSystem: true,
+            },
+            {
+              tenantId: createdTenant!._id,
+              key: RoleKey.DELIVERY_LEAD,
+              name: 'Online & Delivery Dispatcher',
+              description: 'Online aggregator orders, rider dispatch, and delivery tracking.',
+              permissions: [...ROLE_DEFAULT_PERMISSIONS[RoleKey.DELIVERY_LEAD]],
+              isSystem: true,
+            },
+          ],
+          opts
+        );
 
-    const [ownerUser, adminUser] = await this.userModel.create([
-      {
-        tenantId: tenant._id,
-        branchId: flagshipBranch._id,
-        name: ownerName,
-        email: ownerEmail,
-        passwordHash: hashPassword(ownerPassword),
-        roleKey: RoleKey.TENANT_OWNER,
-        isActive: true,
-        isOwner: true,
-        isEmailVerified: true,
-      },
-      {
-        tenantId: tenant._id,
-        branchId: flagshipBranch._id,
-        name: adminName,
-        email: adminEmail,
-        passwordHash: hashPassword(adminPassword),
-        roleKey: RoleKey.TENANT_ADMIN,
-        isActive: true,
-        isOwner: false,
-        isEmailVerified: true,
-      },
-    ]);
+        const [createdOwner, createdAdmin] = await this.userModel.create(
+          [
+            {
+              tenantId: createdTenant!._id,
+              branchId: flagshipBranch!._id,
+              name: ownerName,
+              email: ownerEmail,
+              passwordHash: hashPassword(ownerPassword),
+              roleKey: RoleKey.TENANT_OWNER,
+              isActive: true,
+              isOwner: true,
+              isEmailVerified: true,
+            },
+            {
+              tenantId: createdTenant!._id,
+              branchId: flagshipBranch!._id,
+              name: adminName,
+              email: adminEmail,
+              passwordHash: hashPassword(adminPassword),
+              roleKey: RoleKey.TENANT_ADMIN,
+              isActive: true,
+              isOwner: false,
+              isEmailVerified: true,
+            },
+          ],
+          opts
+        );
 
-    await this.subModel.create({
-      tenantId: tenant._id,
-      planName: planPreset.name,
-      billingCycle,
-      monthlyPrice: planPreset.monthlyPrice,
-      maxBranches: planPreset.maxBranches,
-      maxUsers: planPreset.maxUsers,
-      status: tenantStatus === 'Trial' ? 'Trial' : 'Active',
-      renewalDate: nextRenewal.toISOString().slice(0, 10),
-      billingEmail: asCleanString(body?.billingEmail, 120) || ownerEmail,
-      autoRenew: true,
-      features: planPreset.features,
-    });
+        await this.subModel.create(
+          [
+            {
+              tenantId: createdTenant!._id,
+              planName: planPreset.name,
+              billingCycle,
+              monthlyPrice: planPreset.monthlyPrice,
+              maxBranches: planPreset.maxBranches,
+              maxUsers: planPreset.maxUsers,
+              status: tenantStatus === 'Trial' ? 'Trial' : 'Active',
+              renewalDate: nextRenewal.toISOString().slice(0, 10),
+              billingEmail: asCleanString(body?.billingEmail, 120) || ownerEmail,
+              autoRenew: true,
+              features: planPreset.features,
+            },
+          ],
+          opts
+        );
+
+        return {
+          tenant: createdTenant!.toObject(),
+          ownerUser: createdOwner!,
+          adminUser: createdAdmin!,
+        };
+      }
+    );
 
     await this.governanceService.recordAudit({
       tenantId: String(tenant._id),
@@ -751,7 +785,7 @@ export class PlatformController {
     });
 
     return {
-      ...tenant.toObject(),
+      ...tenant,
       ownerUser: { id: String(ownerUser._id), name: ownerUser.name, email: ownerUser.email, roleKey: ownerUser.roleKey },
       adminUser: { id: String(adminUser._id), name: adminUser.name, email: adminUser.email, roleKey: adminUser.roleKey },
     };
@@ -889,14 +923,17 @@ export class PlatformController {
     if (!tenant) throw new NotFoundException('Tenant not found.');
 
     const tenantObj = new Types.ObjectId(id);
-    await Promise.all([
-      this.tenantModel.deleteOne({ _id: tenantObj }).exec(),
-      this.branchModel.deleteMany({ tenantId: tenantObj }).exec(),
-      this.subModel.deleteMany({ tenantId: tenantObj }).exec(),
-      this.roleModel.deleteMany({ tenantId: tenantObj }).exec(),
-      this.userModel.deleteMany({ tenantId: tenantObj, roleKey: { $ne: RoleKey.SUPER_ADMIN } }).exec(),
-      this.supportTicketModel.deleteMany({ tenantId: tenantObj }).exec(),
-    ]);
+    await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      await this.tenantModel.deleteOne({ _id: tenantObj }, opts).exec();
+      await this.branchModel.deleteMany({ tenantId: tenantObj }, opts).exec();
+      await this.subModel.deleteMany({ tenantId: tenantObj }, opts).exec();
+      await this.roleModel.deleteMany({ tenantId: tenantObj }, opts).exec();
+      await this.userModel
+        .deleteMany({ tenantId: tenantObj, roleKey: { $ne: RoleKey.SUPER_ADMIN } }, opts)
+        .exec();
+      await this.supportTicketModel.deleteMany({ tenantId: tenantObj }, opts).exec();
+    });
     await this.invalidateTenantCache(id);
 
     const fallbackTenant = await this.tenantModel.findOne().select('_id').lean().exec();
@@ -1470,42 +1507,51 @@ export class PlatformController {
     const subStatus =
       body?.status && allowedStatuses.includes(body.status) ? body.status : 'Active';
 
-    const created = await this.subModel.create({
-      tenantId: tenantObj,
-      planName: asCleanString(body?.planName, 60) || preset.name,
-      billingCycle,
-      monthlyPrice:
-        body?.monthlyPrice !== undefined
-          ? asPositiveNumber(body.monthlyPrice, preset.monthlyPrice)
-          : preset.monthlyPrice,
-      maxBranches:
-        body?.maxBranches !== undefined
-          ? Math.max(1, asPositiveNumber(body.maxBranches, preset.maxBranches))
-          : preset.maxBranches,
-      maxUsers:
-        body?.maxUsers !== undefined
-          ? Math.max(1, asPositiveNumber(body.maxUsers, preset.maxUsers))
-          : preset.maxUsers,
-      status: subStatus,
-      renewalDate: asCleanString(body?.renewalDate, 20) || nextRenewal.toISOString().slice(0, 10),
-      billingEmail: asCleanString(body?.billingEmail, 120),
-      paymentMethodLast4: asCleanString(body?.paymentMethodLast4, 10) || '4242',
-      autoRenew: body?.autoRenew !== false,
-      features: preset.features ?? [],
-      notes: asCleanString(body?.notes, 240),
-    });
-
-    const tenantUpdate: Record<string, unknown> = { subscriptionPlan: created.planName };
-    if (body?.featureMatrix && typeof body.featureMatrix === 'object') {
-      tenantUpdate.featureMatrix = this.sanitizeFeatureMatrix(
-        body.featureMatrix,
-        tenant.featureMatrix ?? DEFAULT_TENANT_FEATURES
+    const created = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const [subDoc] = await this.subModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            planName: asCleanString(body?.planName, 60) || preset.name,
+            billingCycle,
+            monthlyPrice:
+              body?.monthlyPrice !== undefined
+                ? asPositiveNumber(body.monthlyPrice, preset.monthlyPrice)
+                : preset.monthlyPrice,
+            maxBranches:
+              body?.maxBranches !== undefined
+                ? Math.max(1, asPositiveNumber(body.maxBranches, preset.maxBranches))
+                : preset.maxBranches,
+            maxUsers:
+              body?.maxUsers !== undefined
+                ? Math.max(1, asPositiveNumber(body.maxUsers, preset.maxUsers))
+                : preset.maxUsers,
+            status: subStatus,
+            renewalDate: asCleanString(body?.renewalDate, 20) || nextRenewal.toISOString().slice(0, 10),
+            billingEmail: asCleanString(body?.billingEmail, 120),
+            paymentMethodLast4: asCleanString(body?.paymentMethodLast4, 10) || '4242',
+            autoRenew: body?.autoRenew !== false,
+            features: preset.features ?? [],
+            notes: asCleanString(body?.notes, 240),
+          },
+        ],
+        opts
       );
-    } else if (body?.applyPlanFeatureMatrix !== false && preset.featureMatrix) {
-      tenantUpdate.featureMatrix = this.sanitizeFeatureMatrix(preset.featureMatrix);
-    }
 
-    await this.tenantModel.findByIdAndUpdate(tenantObj, { $set: tenantUpdate }).exec();
+      const tenantUpdate: Record<string, unknown> = { subscriptionPlan: subDoc!.planName };
+      if (body?.featureMatrix && typeof body.featureMatrix === 'object') {
+        tenantUpdate.featureMatrix = this.sanitizeFeatureMatrix(
+          body.featureMatrix,
+          tenant.featureMatrix ?? DEFAULT_TENANT_FEATURES
+        );
+      } else if (body?.applyPlanFeatureMatrix !== false && preset.featureMatrix) {
+        tenantUpdate.featureMatrix = this.sanitizeFeatureMatrix(preset.featureMatrix);
+      }
+
+      await this.tenantModel.findByIdAndUpdate(tenantObj, { $set: tenantUpdate }, opts).exec();
+      return subDoc!.toObject();
+    });
     await this.invalidateTenantCache(targetTenantId);
 
     await this.governanceService.recordAudit({

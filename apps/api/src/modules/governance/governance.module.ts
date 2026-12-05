@@ -14,9 +14,9 @@ import {
   Res,
   UseGuards,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import type { Response } from 'express';
-import { Model, Types } from 'mongoose';
+import { Connection, Model, Types } from 'mongoose';
 import {
   AuthGuard,
   type AuthenticatedContext,
@@ -31,6 +31,7 @@ import {
   escapeRegExp,
   parsePaginationAndSort,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   AppNotification,
   AuditLog,
@@ -45,6 +46,7 @@ import {
 @Injectable()
 export class GovernanceService {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(AuditLog.name)) private readonly auditModel: Model<AuditLog>,
     @Inject(getModelToken(SystemLog.name)) private readonly logModel: Model<SystemLog>,
     @Inject(getModelToken(AppNotification.name))
@@ -423,53 +425,79 @@ export class GovernanceService {
               subtotal + taxAmount + tipAmount - discountAmount
             );
 
-            await this.orderModel.create({
-              tenantId: tenantObj,
-              branchId: branchObj,
-              orderNumber,
-              channel: 'POS (Offline Sync)',
-              serviceType: asCleanString(mut.payload.serviceType, 40) || 'Dine-In',
-              tableNumber: asCleanString(mut.payload.tableNumber, 24),
-              customerName: asCleanString(mut.payload.customerName, 80) || 'Walk-In Guest',
-              items,
-              subtotal,
-              discountAmount,
-              taxAmount,
-              tipAmount,
-              totalAmount,
-              paymentMethod: asCleanString(mut.payload.paymentMethod, 40) || 'Card',
-              status: 'Completed',
-              kitchenStatus: 'Queued',
-              isSyncedFromOffline: true,
-              offlineClientId: clientId,
-              cashierName: auth.name,
-            });
+            const paymentMethod = asCleanString(mut.payload.paymentMethod, 40) || 'Card';
+            const serviceType = asCleanString(mut.payload.serviceType, 40) || 'Dine-In';
+            const tableNumber = asCleanString(mut.payload.tableNumber, 24);
+            const customerName = asCleanString(mut.payload.customerName, 80) || 'Walk-In Guest';
 
-            await this.paymentModel.create({
-              tenantId: tenantObj,
-              branchId: branchObj,
-              referenceNumber: `PAY-${Date.now().toString().slice(-6)}`,
-              orderNumber,
-              amount: totalAmount,
-              tipAmount,
-              method: asCleanString(mut.payload.paymentMethod, 40) || 'Card',
-              gateway: 'Offline Terminal Batch',
-              status: 'Captured',
-            });
+            await runInTransaction(this.mongoConnection, async dbSession => {
+              const opts = sessionOpts(dbSession);
+              await this.orderModel.create(
+                [
+                  {
+                    tenantId: tenantObj,
+                    branchId: branchObj,
+                    orderNumber,
+                    channel: 'POS (Offline Sync)',
+                    serviceType,
+                    tableNumber,
+                    customerName,
+                    items,
+                    subtotal,
+                    discountAmount,
+                    taxAmount,
+                    tipAmount,
+                    totalAmount,
+                    paidAmount: totalAmount,
+                    paymentMethod,
+                    paymentStatus: 'Paid',
+                    status: 'Completed',
+                    orderStatus: 'Completed',
+                    kitchenStatus: 'Queued',
+                    isSyncedFromOffline: true,
+                    offlineClientId: clientId,
+                    cashierName: auth.name,
+                  },
+                ],
+                opts
+              );
 
-            if (items.length > 0) {
-              await this.ticketModel.create({
-                tenantId: tenantObj,
-                branchId: branchObj,
-                orderNumber,
-                station: items[0]?.kitchenStation || 'Hot Line',
-                serviceType: asCleanString(mut.payload.serviceType, 40) || 'Dine-In',
-                tableNumber: asCleanString(mut.payload.tableNumber, 24),
-                items: items.map(i => ({ name: i.name, qty: i.qty, notes: i.notes })),
-                priority: 'Normal',
-                status: 'Queued',
-              });
-            }
+              await this.paymentModel.create(
+                [
+                  {
+                    tenantId: tenantObj,
+                    branchId: branchObj,
+                    referenceNumber: `PAY-${Date.now().toString().slice(-6)}`,
+                    orderNumber,
+                    amount: totalAmount,
+                    tipAmount,
+                    method: paymentMethod,
+                    gateway: 'Offline Terminal Batch',
+                    status: 'Captured',
+                  },
+                ],
+                opts
+              );
+
+              if (items.length > 0) {
+                await this.ticketModel.create(
+                  [
+                    {
+                      tenantId: tenantObj,
+                      branchId: branchObj,
+                      orderNumber,
+                      station: items[0]?.kitchenStation || 'Hot Line',
+                      serviceType,
+                      tableNumber,
+                      items: items.map(i => ({ name: i.name, qty: i.qty, notes: i.notes })),
+                      priority: 'Normal',
+                      status: 'Queued',
+                    },
+                  ],
+                  opts
+                );
+              }
+            });
 
             return { id: mut.id, status: 'synced', detail: `Created order ${orderNumber}` };
           } else if (mut.entity === 'table_status') {

@@ -102,6 +102,7 @@ export class PublicQrPayController {
       tableNumber: order?.tableNumber || '',
       joinedTableNumbers: order?.joinedTableNumbers || [],
       customerName: order?.customerName || '',
+      scanUrl: `/pay-qr/${session.token}`,
       payloadUri,
       qrDataUrl,
       locked: true,
@@ -114,14 +115,19 @@ export class PublicQrPayController {
     @Param('token') token: string,
     @Body()
     body: {
+      paymentMethod?: string;
       method?: string;
+      customerNote?: string;
       referenceNote?: string;
+      amount?: unknown;
+      fixedAmount?: unknown;
+      accountNumber?: unknown;
     }
   ) {
     const cleanToken = asCleanString(token, 120);
     if (!cleanToken) throw new BadRequestException('Invalid payment QR token.');
 
-    const requestedMethod = asCleanString(body?.method, 40);
+    const requestedMethod = asCleanString(body?.paymentMethod || body?.method, 40);
     const method: 'QR Payment' | 'Mobile Banking' | 'Bank Transfer' =
       requestedMethod === 'Mobile Banking'
         ? 'Mobile Banking'
@@ -129,12 +135,42 @@ export class PublicQrPayController {
           ? 'Bank Transfer'
           : 'QR Payment';
 
-    const referenceNote = asCleanString(body?.referenceNote, 100);
+    const referenceNote = asCleanString(body?.customerNote || body?.referenceNote, 100);
     const now = new Date();
     const refNumber = `QRP-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 899)}`;
 
     const result = await runInTransaction(this.mongoConnection, async (dbSession) => {
       const opts = sessionOpts(dbSession);
+
+      // Reject any client attempt to alter server-locked amount or destination account before claiming
+      const hasAmountOverride = body?.amount !== undefined || body?.fixedAmount !== undefined;
+      const hasAccountOverride = body?.accountNumber !== undefined;
+      if (hasAmountOverride || hasAccountOverride) {
+        const snapshot = await this.qrSessionModel
+          .findOne({ token: cleanToken }, undefined, opts)
+          .lean()
+          .exec();
+        if (snapshot) {
+          const submittedAmt =
+            body?.fixedAmount !== undefined ? Number(body.fixedAmount) : Number(body.amount);
+          if (hasAmountOverride && (!Number.isFinite(submittedAmt) || Math.abs(submittedAmt - snapshot.fixedAmount) > 0.009)) {
+            throw new BadRequestException(
+              'Payment amount is locked by the QR invoice and cannot be edited manually.'
+            );
+          }
+          const submittedAcct = asCleanString(body?.accountNumber, 80);
+          if (
+            hasAccountOverride &&
+            submittedAcct !== snapshot.accountNumber &&
+            submittedAcct !== snapshot.mobileBankingNumber &&
+            submittedAcct !== snapshot.qrMerchantCode
+          ) {
+            throw new BadRequestException(
+              'Merchant settlement account is locked by the QR invoice and cannot be modified.'
+            );
+          }
+        }
+      }
 
       const claimed = await this.qrSessionModel
         .findOneAndUpdate(
@@ -176,10 +212,8 @@ export class PublicQrPayController {
         throw new BadRequestException('This payment QR code has expired. Generate a fresh QR.');
       }
 
-      const [order, tenant] = await Promise.all([
-        this.orderModel.findById(claimed.orderId, undefined, opts).exec(),
-        this.tenantModel.findById(claimed.tenantId, undefined, opts).lean().exec(),
-      ]);
+      const order = await this.orderModel.findById(claimed.orderId, undefined, opts).exec();
+      const tenant = await this.tenantModel.findById(claimed.tenantId, undefined, opts).lean().exec();
 
       if (!order) {
         throw new NotFoundException('Associated order no longer exists.');
@@ -274,16 +308,34 @@ export class PublicQrPayController {
       ok: true,
       token: result.claimed.token,
       status: 'Paid',
+      expiresAt: result.claimed.expiresAt,
+      merchantName: result.claimed.merchantName,
+      bankName: result.claimed.bankName,
+      accountNumber: result.claimed.accountNumber,
+      accountTitle: result.claimed.accountTitle,
+      qrMerchantCode: result.claimed.qrMerchantCode,
+      mobileBankingProvider: result.claimed.mobileBankingProvider,
+      mobileBankingNumber: result.claimed.mobileBankingNumber,
+      settlementAccount: result.settlementAccount,
       method,
+      paidMethod: method,
       referenceNumber: refNumber,
+      paidReference: refNumber,
       fixedAmount: result.claimed.fixedAmount,
-      accountNumber: result.settlementAccount,
       currency: result.claimed.currency,
       currencySymbol: result.claimed.currencySymbol,
       orderNumber: result.order.orderNumber,
+      irdInvoiceNumber: result.claimed.irdInvoiceNumber || '',
+      splitId: result.claimed.splitId || '',
       splitLabel: result.claimed.splitLabel || '',
+      tableNumber: result.order.tableNumber || '',
+      joinedTableNumbers: result.order.joinedTableNumbers || [],
+      customerName: result.order.customerName || '',
+      scanUrl: `/pay-qr/${result.claimed.token}`,
+      payloadUri: result.claimed.payloadUri,
       orderPaymentStatus: result.order.paymentStatus,
       paidAt: now,
+      locked: true,
     };
   }
 }

@@ -149,6 +149,7 @@ export function PosTerminalPage() {
     initialMethod?: string;
     initialQrSession?: PaymentQrSessionDTO | null;
   } | null>(null);
+  const [pendingQrQueue, setPendingQrQueue] = useState<PaymentQrSessionDTO[]>([]);
   const [feedback, setFeedback] = useState('');
 
   const [modPickerItem, setModPickerItem] = useState<MenuItemRow | null>(null);
@@ -328,10 +329,22 @@ export function PosTerminalPage() {
     return Array.from(new Set([...base, ...joinedTableNumbers]));
   }, [pos.serviceType, pos.tableNumber, joinedTableNumbers]);
 
+  const getPartnerTables = (tblNumber: string): string[] => {
+    const tbl = tablesList.find((t) => t.tableNumber.toLowerCase() === tblNumber.trim().toLowerCase());
+    if (!tbl?.combinedWith) return [];
+    return tbl.combinedWith
+      .split(/[,+]/)
+      .map((s) => s.trim())
+      .filter((n) => Boolean(n) && n !== tbl.tableNumber);
+  };
+
   const toggleJoinTable = (tblNumber: string) => {
+    const partners = getPartnerTables(tblNumber);
     setJoinedTableNumbers((prev) => {
       const exists = prev.includes(tblNumber);
-      const next = exists ? prev.filter((t) => t !== tblNumber) : [...prev, tblNumber];
+      const next = exists
+        ? prev.filter((t) => t !== tblNumber)
+        : Array.from(new Set([...prev, tblNumber, ...partners]));
       if (!pos.tableNumber.trim() && next.length > 0) {
         dispatch(posSetMetaAction({ tableNumber: next[0]! }));
       } else if (exists && pos.tableNumber === tblNumber) {
@@ -442,17 +455,22 @@ export function PosTerminalPage() {
       setActiveBillOrderId(created._id);
 
       if (created.initialQrSession) {
-        const qrSess = created.initialQrSession as PaymentQrSessionDTO;
+        const allQr = Array.isArray(created.initialQrSessions) && created.initialQrSessions.length > 0
+          ? (created.initialQrSessions as PaymentQrSessionDTO[])
+          : [created.initialQrSession as PaymentQrSessionDTO];
+        const firstQr = allQr[0]!;
+        setPendingQrQueue(allQr.slice(1));
         setSettlementTarget({
           orderId: created._id,
           orderNumber: created.orderNumber,
-          balanceDue: qrSess.fixedAmount,
-          splitId: qrSess.splitId || undefined,
-          splitLabel: qrSess.splitLabel || undefined,
+          balanceDue: firstQr.fixedAmount,
+          splitId: firstQr.splitId || undefined,
+          splitLabel: firstQr.splitLabel || undefined,
           initialMethod: 'QR Payment',
-          initialQrSession: qrSess,
+          initialQrSession: firstQr,
         });
       } else {
+        setPendingQrQueue([]);
         setBillModalOpen(true);
       }
 
@@ -692,9 +710,13 @@ export function PosTerminalPage() {
                   onChange={(e) => {
                     const val = e.target.value;
                     dispatch(posSetMetaAction({ tableNumber: val }));
-                    if (val.trim()) {
+                    const trimmed = val.trim();
+                    if (trimmed) {
+                      const partners = getPartnerTables(trimmed);
                       setJoinedTableNumbers((prev) =>
-                        prev.includes(val.trim()) ? prev : [val.trim(), ...prev.filter((x) => x !== pos.tableNumber)],
+                        Array.from(
+                          new Set([trimmed, ...partners, ...prev.filter((x) => x !== pos.tableNumber.trim())]),
+                        ),
                       );
                     }
                   }}
@@ -1181,6 +1203,22 @@ export function PosTerminalPage() {
         <PaymentSettlementModal
           isOpen={Boolean(settlementTarget)}
           onClose={() => {
+            if (pendingQrQueue.length > 0) {
+              const [nextQr, ...restQueue] = pendingQrQueue;
+              setPendingQrQueue(restQueue);
+              if (nextQr) {
+                setSettlementTarget({
+                  orderId: settlementTarget.orderId,
+                  orderNumber: settlementTarget.orderNumber,
+                  balanceDue: nextQr.fixedAmount,
+                  splitId: nextQr.splitId || undefined,
+                  splitLabel: nextQr.splitLabel || undefined,
+                  initialMethod: 'QR Payment',
+                  initialQrSession: nextQr,
+                });
+                return;
+              }
+            }
             setSettlementTarget(null);
             setBillModalOpen(true);
           }}

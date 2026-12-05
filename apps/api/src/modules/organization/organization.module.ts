@@ -20,7 +20,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-import { getModelToken } from '@nestjs/mongoose';
+import { getConnectionToken, getModelToken } from '@nestjs/mongoose';
 import { FileInterceptor } from '@nestjs/platform-express';
 import {
   ALL_BRANCH_ROLES,
@@ -30,7 +30,7 @@ import {
   RESERVED_ROLE_KEYS,
   RoleKey,
 } from '@restro/shared';
-import { Model, Types } from 'mongoose';
+import { Connection, Model, Types } from 'mongoose';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -54,6 +54,7 @@ import {
   parsePaginationAndSort,
   validatePasswordAgainstPolicy,
 } from '../../common/security.ts';
+import { runInTransaction, sessionOpts } from '../../common/transaction.ts';
 import {
   Branch,
   Department,
@@ -80,6 +81,7 @@ import { ImageCompressionPipe } from '../../common/sharp.pipe.ts';
 @UseGuards(AuthGuard)
 export class OrganizationController {
   constructor(
+    @Inject(getConnectionToken()) private readonly mongoConnection: Connection,
     @Inject(getModelToken(Tenant.name)) private readonly tenantModel: Model<Tenant>,
     @Inject(getModelToken(SubscriptionRecord.name))
     private readonly subModel: Model<SubscriptionRecord>,
@@ -624,20 +626,32 @@ export class OrganizationController {
 
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const isFlagship = Boolean(body?.isFlagship);
-    if (isFlagship) {
-      await this.branchModel.updateMany({ tenantId: tenantObj }, { $set: { isFlagship: false } }).exec();
-    }
 
-    const branch = await this.branchModel.create({
-      tenantId: tenantObj,
-      name,
-      code: asCleanString(body?.code, 20) || `BR-${Date.now().toString().slice(-4)}`,
-      address,
-      phone: asCleanString(body?.phone, 40),
-      managerName: asCleanString(body?.managerName, 80),
-      seatingCapacity: asPositiveNumber(body?.seatingCapacity, 40),
-      isFlagship,
-      status: 'Open',
+    const branch = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      if (isFlagship) {
+        await this.branchModel
+          .updateMany({ tenantId: tenantObj }, { $set: { isFlagship: false } }, opts)
+          .exec();
+      }
+
+      const [created] = await this.branchModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            name,
+            code: asCleanString(body?.code, 20) || `BR-${Date.now().toString().slice(-4)}`,
+            address,
+            phone: asCleanString(body?.phone, 40),
+            managerName: asCleanString(body?.managerName, 80),
+            seatingCapacity: asPositiveNumber(body?.seatingCapacity, 40),
+            isFlagship,
+            status: 'Open',
+          },
+        ],
+        opts
+      );
+      return created!.toObject();
     });
 
     await this.governanceService.recordAudit({
@@ -677,22 +691,27 @@ export class OrganizationController {
     if (body.seatingCapacity !== undefined)
       update.seatingCapacity = asPositiveNumber(body.seatingCapacity, 40);
     if (body.isFlagship !== undefined) {
-      const isFlagship = Boolean(body.isFlagship);
-      if (isFlagship) {
-        await this.branchModel.updateMany({ tenantId: tenantObj }, { $set: { isFlagship: false } }).exec();
-      }
-      update.isFlagship = isFlagship;
+      update.isFlagship = Boolean(body.isFlagship);
     }
 
-    const updated = await this.branchModel
-      .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: tenantObj },
-        { $set: update },
-        { returnDocument: 'after' }
-      )
-      .lean()
-      .exec();
-    if (!updated) throw new NotFoundException('Branch not found.');
+    const updated = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      if (update.isFlagship === true) {
+        await this.branchModel
+          .updateMany({ tenantId: tenantObj }, { $set: { isFlagship: false } }, opts)
+          .exec();
+      }
+      const doc = await this.branchModel
+        .findOneAndUpdate(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj },
+          { $set: update },
+          { ...opts, returnDocument: 'after' }
+        )
+        .lean()
+        .exec();
+      if (!doc) throw new NotFoundException('Branch not found.');
+      return doc;
+    });
     return updated;
   }
 
@@ -1109,35 +1128,41 @@ export class OrganizationController {
     const updates = Array.isArray(body?.updates) ? body.updates : [];
     if (updates.length === 0) throw new BadRequestException('No role permission updates provided.');
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
-    const updateResults = await Promise.all(
-      updates.map(async entry => {
-        const roleId = asCleanString(entry.roleId, 64);
-        if (!Types.ObjectId.isValid(roleId) || !Array.isArray(entry.permissions)) return false;
-        const role = await this.roleModel
-          .findOne({ _id: new Types.ObjectId(roleId), tenantId: tenantObj })
-          .exec();
-        if (!role) return false;
-        if (role.key === RoleKey.SUPER_ADMIN) return false;
-        const isCustomRole = !role.isSystem;
-        role.permissions = this.sanitizePermissions(entry.permissions, auth.permissions, isCustomRole);
-        await role.save();
-        if (this.redisService) {
-          const affectedUsers = await this.userModel
-            .find({ tenantId: tenantObj, roleKey: role.key })
-            .select('_id')
-            .lean()
+
+    const { updatedCount, affectedRoleKeys } = await runInTransaction(
+      this.mongoConnection,
+      async dbSession => {
+        const opts = sessionOpts(dbSession);
+        const roleKeys: string[] = [];
+        for (const entry of updates) {
+          const roleId = asCleanString(entry.roleId, 64);
+          if (!Types.ObjectId.isValid(roleId) || !Array.isArray(entry.permissions)) continue;
+          const role = await this.roleModel
+            .findOne({ _id: new Types.ObjectId(roleId), tenantId: tenantObj }, undefined, opts)
             .exec();
-          const nowSec = String(Math.floor(Date.now() / 1000));
-          await Promise.all(
-            affectedUsers.map(u =>
-              this.redisService!.set(`revoked:user_before:${String(u._id)}`, nowSec, 7 * 86400)
-            )
-          );
+          if (!role || role.key === RoleKey.SUPER_ADMIN) continue;
+          const isCustomRole = !role.isSystem;
+          role.permissions = this.sanitizePermissions(entry.permissions, auth.permissions, isCustomRole);
+          await role.save(opts);
+          roleKeys.push(role.key);
         }
-        return true;
-      })
+        return { updatedCount: roleKeys.length, affectedRoleKeys: roleKeys };
+      }
     );
-    const updatedCount = updateResults.filter(Boolean).length;
+
+    if (this.redisService && affectedRoleKeys.length > 0) {
+      const affectedUsers = await this.userModel
+        .find({ tenantId: tenantObj, roleKey: { $in: affectedRoleKeys } })
+        .select('_id')
+        .lean()
+        .exec();
+      const nowSec = String(Math.floor(Date.now() / 1000));
+      await Promise.all(
+        affectedUsers.map(u =>
+          this.redisService!.set(`revoked:user_before:${String(u._id)}`, nowSec, 7 * 86400)
+        )
+      );
+    }
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1647,41 +1672,58 @@ export class OrganizationController {
             .exec()
         : null;
 
-    const created = await this.empModel.create({
-      tenantId: tenantObj,
-      branchId: branch?._id,
-      branchName: branch?.name ?? 'Unassigned',
-      userId: existingUser ? existingUser._id : undefined,
-      employeeCode:
-        asCleanString(body?.employeeCode, 20) || `EMP-${Math.floor(1000 + Math.random() * 9000)}`,
-      fullName,
-      email,
-      phone: asCleanString(body?.phone, 40),
-      departmentName: asCleanString(body?.departmentName, 80) || 'Front of House Service',
-      designationTitle: asCleanString(body?.designationTitle, 80) || 'Team Member',
-      employmentType: asCleanString(body?.employmentType, 30) || 'Full-Time',
-      baseMonthlySalary: asPositiveNumber(body?.baseMonthlySalary, 3200),
-      shiftPattern: asCleanString(body?.shiftPattern, 80) || 'Day (09:00 - 17:00)',
-      status: 'Active',
-      avatarUrl: this.sanitizeAvatarUrl(body?.avatarUrl) || '/src/assets/images/avatar.jpg',
-      dateOfBirth: asCleanString(body?.dateOfBirth, 20),
-      gender: asCleanString(body?.gender, 30),
-      address: asCleanString(body?.address, 200),
-      emergencyContactName: asCleanString(body?.emergencyContactName, 80),
-      emergencyContactPhone: asCleanString(body?.emergencyContactPhone, 40),
-      bankName: asCleanString(body?.bankName, 80),
-      bankAccountLast4: asCleanString(body?.bankAccountLast4, 10),
-      taxIdPan: asCleanString(body?.taxIdPan, 30),
-      managerName: asCleanString(body?.managerName, 80),
-      salaryStructureId: struct ? String(struct._id) : '',
-      salaryStructureName: struct?.name ?? '',
-      bioNotes: asCleanString(body?.bioNotes, 400),
-    });
+    const created = await runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const userDoc = existingUser
+        ? await this.userModel.findById(existingUser._id, undefined, opts).exec()
+        : null;
+      if (userDoc?.employeeId) {
+        throw new BadRequestException('This user account is already linked to another employee record. An employee can have only one user account.');
+      }
 
-    if (existingUser) {
-      existingUser.employeeId = created._id as Types.ObjectId;
-      await existingUser.save();
-    }
+      const [empDoc] = await this.empModel.create(
+        [
+          {
+            tenantId: tenantObj,
+            branchId: branch?._id,
+            branchName: branch?.name ?? 'Unassigned',
+            userId: userDoc ? userDoc._id : undefined,
+            employeeCode:
+              asCleanString(body?.employeeCode, 20) || `EMP-${Math.floor(1000 + Math.random() * 9000)}`,
+            fullName,
+            email,
+            phone: asCleanString(body?.phone, 40),
+            departmentName: asCleanString(body?.departmentName, 80) || 'Front of House Service',
+            designationTitle: asCleanString(body?.designationTitle, 80) || 'Team Member',
+            employmentType: asCleanString(body?.employmentType, 30) || 'Full-Time',
+            baseMonthlySalary: asPositiveNumber(body?.baseMonthlySalary, 3200),
+            shiftPattern: asCleanString(body?.shiftPattern, 80) || 'Day (09:00 - 17:00)',
+            status: 'Active',
+            avatarUrl: this.sanitizeAvatarUrl(body?.avatarUrl) || '/src/assets/images/avatar.jpg',
+            dateOfBirth: asCleanString(body?.dateOfBirth, 20),
+            gender: asCleanString(body?.gender, 30),
+            address: asCleanString(body?.address, 200),
+            emergencyContactName: asCleanString(body?.emergencyContactName, 80),
+            emergencyContactPhone: asCleanString(body?.emergencyContactPhone, 40),
+            bankName: asCleanString(body?.bankName, 80),
+            bankAccountLast4: asCleanString(body?.bankAccountLast4, 10),
+            taxIdPan: asCleanString(body?.taxIdPan, 30),
+            managerName: asCleanString(body?.managerName, 80),
+            salaryStructureId: struct ? String(struct._id) : '',
+            salaryStructureName: struct?.name ?? '',
+            bioNotes: asCleanString(body?.bioNotes, 400),
+          },
+        ],
+        opts
+      );
+
+      if (userDoc && empDoc) {
+        userDoc.employeeId = empDoc._id as Types.ObjectId;
+        await userDoc.save(opts);
+      }
+
+      return empDoc!.toObject();
+    });
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -1858,30 +1900,37 @@ export class OrganizationController {
   @RequirePermissions('payroll:write')
   async markPayrollPaid(@CurrentUser() auth: AuthenticatedContext, @Param('id') id: string) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid payroll id');
-    const slip = await this.payrollModel
-      .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(auth.activeTenantId) },
-        { $set: { status: 'Paid', paidAt: new Date() } },
-        { returnDocument: 'after' }
-      )
-      .lean()
-      .exec();
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
 
-    if (slip) {
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const existing = await this.payrollModel
+        .findOne({ _id: new Types.ObjectId(id), tenantId: tenantObj }, undefined, opts)
+        .exec();
+      if (!existing) throw new NotFoundException('Payroll slip not found.');
+      if (existing.status === 'Paid') return existing.toObject();
+
+      existing.status = 'Paid';
+      existing.paidAt = new Date();
+      await existing.save(opts);
+
       await this.accountModel
         .findOneAndUpdate(
-          { tenantId: new Types.ObjectId(auth.activeTenantId), code: '5200' },
-          { $inc: { balance: slip.netPay } }
+          { tenantId: tenantObj, code: '5200' },
+          { $inc: { balance: existing.netPay } },
+          opts
         )
         .exec();
       await this.accountModel
         .findOneAndUpdate(
-          { tenantId: new Types.ObjectId(auth.activeTenantId), code: '1010' },
-          { $inc: { balance: -slip.netPay } }
+          { tenantId: tenantObj, code: '1010' },
+          { $inc: { balance: -existing.netPay } },
+          opts
         )
         .exec();
-    }
-    return slip;
+
+      return existing.toObject();
+    });
   }
 
   @Get('leaves')

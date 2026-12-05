@@ -1473,15 +1473,16 @@ export class OperationsController {
         }
       }
 
-      // Route kitchen tickets
-      const [routingRules, stations] = await Promise.all([
-        this.routingRuleModel
-          .find({ tenantId: tenantObj, isActive: true }, undefined, opts)
-          .sort({ priority: 1 })
-          .lean()
-          .exec(),
-        this.stationModel.find({ tenantId: tenantObj, isActive: true }, undefined, opts).lean().exec(),
-      ]);
+      // Route kitchen tickets (sequential within MongoDB transaction session)
+      const routingRules = await this.routingRuleModel
+        .find({ tenantId: tenantObj, isActive: true }, undefined, opts)
+        .sort({ priority: 1 })
+        .lean()
+        .exec();
+      const stations = await this.stationModel
+        .find({ tenantId: tenantObj, isActive: true }, undefined, opts)
+        .lean()
+        .exec();
       const stationSlaMap = new Map(stations.map(s => [s.name, s.slaMinutes]));
 
       type RoutedTicketGroup = {
@@ -1690,6 +1691,7 @@ export class OperationsController {
     const initialQrSessionsWithDataUrl = await Promise.all(
       txResult.createdQrSessions.map(async sess => ({
         ...sess,
+        scanUrl: `/pay-qr/${sess.token}`,
         qrDataUrl: await generateQrCodeDataUrl(sess.payloadUri).catch(() => ''),
       }))
     );
@@ -1871,16 +1873,14 @@ export class OperationsController {
 
     const settled = await runInTransaction(this.mongoConnection, async dbSession => {
       const opts = sessionOpts(dbSession);
-      const [order, tenant] = await Promise.all([
-        this.orderModel
-          .findOne(
-            { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
-            undefined,
-            opts
-          )
-          .exec(),
-        this.tenantModel.findById(tenantObj, undefined, opts).lean().exec(),
-      ]);
+      const order = await this.orderModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
+        )
+        .exec();
+      const tenant = await this.tenantModel.findById(tenantObj, undefined, opts).lean().exec();
 
       if (!order) throw new NotFoundException('Order not found');
       if (order.orderStatus === 'Cancelled' || order.orderStatus === 'Refunded') {
@@ -2068,16 +2068,14 @@ export class OperationsController {
 
     const sessionDoc = await runInTransaction(this.mongoConnection, async dbSession => {
       const opts = sessionOpts(dbSession);
-      const [order, tenant] = await Promise.all([
-        this.orderModel
-          .findOne(
-            { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
-            undefined,
-            opts
-          )
-          .exec(),
-        this.tenantModel.findById(tenantObj, undefined, opts).lean().exec(),
-      ]);
+      const order = await this.orderModel
+        .findOne(
+          { _id: new Types.ObjectId(id), tenantId: tenantObj, ...this.branchScope(auth) },
+          undefined,
+          opts
+        )
+        .exec();
+      const tenant = await this.tenantModel.findById(tenantObj, undefined, opts).lean().exec();
       if (!order) throw new NotFoundException('Order not found');
       if (order.orderStatus === 'Cancelled' || order.orderStatus === 'Refunded') {
         throw new BadRequestException(`Cannot generate QR for a ${order.orderStatus.toLowerCase()} order.`);
@@ -2164,7 +2162,7 @@ export class OperationsController {
     });
 
     const qrDataUrl = await generateQrCodeDataUrl(sessionDoc.payloadUri).catch(() => '');
-    return { ...sessionDoc, qrDataUrl };
+    return { ...sessionDoc, scanUrl: `/pay-qr/${sessionDoc.token}`, qrDataUrl };
   }
 
   @Post('orders/:id/join-tables')
@@ -2288,7 +2286,7 @@ export class OperationsController {
       .lean()
       .exec();
     if (!order) throw new NotFoundException('Order not found');
-    const [tenant, branch, payments, qrSessions] = await Promise.all([
+    const [tenant, branch, payments, qrSessionDocs] = await Promise.all([
       this.tenantModel.findById(tenantObj).lean().exec(),
       this.branchModel.findById(order.branchId).lean().exec(),
       this.paymentModel
@@ -2302,6 +2300,13 @@ export class OperationsController {
         .lean()
         .exec(),
     ]);
+    const qrSessions = await Promise.all(
+      qrSessionDocs.map(async q => ({
+        ...q,
+        scanUrl: `/pay-qr/${q.token}`,
+        qrDataUrl: await generateQrCodeDataUrl(q.payloadUri).catch(() => ''),
+      }))
+    );
     return { order, seller: tenant, branch, payments, qrSessions };
   }
 
@@ -2357,7 +2362,7 @@ export class OperationsController {
       return doc.toObject();
     });
 
-    const [tenant, branch, payments] = await Promise.all([
+    const [tenant, branch, payments, qrSessionDocs] = await Promise.all([
       this.tenantModel.findById(tenantObj).lean().exec(),
       this.branchModel.findById(order.branchId).lean().exec(),
       this.paymentModel
@@ -2365,7 +2370,19 @@ export class OperationsController {
         .sort({ createdAt: -1 })
         .lean()
         .exec(),
+      this.qrSessionModel
+        .find({ tenantId: tenantObj, orderId: order._id, status: 'Active' })
+        .sort({ createdAt: -1 })
+        .lean()
+        .exec(),
     ]);
+    const qrSessions = await Promise.all(
+      qrSessionDocs.map(async q => ({
+        ...q,
+        scanUrl: `/pay-qr/${q.token}`,
+        qrDataUrl: await generateQrCodeDataUrl(q.payloadUri).catch(() => ''),
+      }))
+    );
 
     await this.governanceService.recordAudit({
       tenantId: auth.activeTenantId,
@@ -2377,7 +2394,7 @@ export class OperationsController {
       summary: `${order.printCount > 1 ? `Reprinted (#${order.printCount})` : 'Printed original'} ${order.invoiceType} for ${order.orderNumber}${splitId ? ` (${splitId})` : ''}`,
     });
 
-    return { order, seller: tenant, branch, payments };
+    return { order, seller: tenant, branch, payments, qrSessions };
   }
 
   @Patch('orders/:id')
@@ -2549,27 +2566,34 @@ export class OperationsController {
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid order id');
     const nextStatus = asCleanString(body?.kitchenStatus, 30) || 'Preparing';
-    const order = await this.orderModel
-      .findOneAndUpdate(
-        {
-          _id: new Types.ObjectId(id),
-          tenantId: new Types.ObjectId(auth.activeTenantId),
-          ...this.branchScope(auth),
-        },
-        { $set: { kitchenStatus: nextStatus } },
-        { returnDocument: 'after' }
-      )
-      .lean()
-      .exec();
-    if (order) {
-      await this.ticketModel
-        .updateMany(
-          { tenantId: new Types.ObjectId(auth.activeTenantId), orderNumber: order.orderNumber },
-          { $set: { status: nextStatus } }
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchMatch = this.branchScope(auth);
+
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const order = await this.orderModel
+        .findOneAndUpdate(
+          {
+            _id: new Types.ObjectId(id),
+            tenantId: tenantObj,
+            ...branchMatch,
+          },
+          { $set: { kitchenStatus: nextStatus } },
+          { ...opts, returnDocument: 'after' }
         )
+        .lean()
         .exec();
-    }
-    return order;
+      if (order) {
+        await this.ticketModel
+          .updateMany(
+            { tenantId: tenantObj, orderNumber: order.orderNumber },
+            { $set: { status: nextStatus } },
+            opts
+          )
+          .exec();
+      }
+      return order;
+    });
   }
 
   // =========================================================================
@@ -2632,62 +2656,73 @@ export class OperationsController {
     }
   ) {
     if (!Types.ObjectId.isValid(id)) throw new BadRequestException('Invalid ticket id');
-    const ticket = await this.ticketModel
-      .findOne({
-        _id: new Types.ObjectId(id),
-        tenantId: new Types.ObjectId(auth.activeTenantId),
-        ...this.branchScope(auth),
-      })
-      .exec();
-    if (!ticket) throw new NotFoundException('Ticket not found');
+    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const branchMatch = this.branchScope(auth);
 
-    if (body?.itemIndex !== undefined && ticket.items[body.itemIndex]) {
-      ticket.items[body.itemIndex]!.completed = Boolean(body.itemCompleted);
-      ticket.markModified('items');
-    }
-    if (body?.priority === 'Normal' || body?.priority === 'Rush') {
-      ticket.priority = body.priority;
-    }
-    if (body?.assignedChef !== undefined) {
-      ticket.assignedChef = asCleanString(body.assignedChef, 80);
-    }
+    return runInTransaction(this.mongoConnection, async dbSession => {
+      const opts = sessionOpts(dbSession);
+      const ticket = await this.ticketModel
+        .findOne(
+          {
+            _id: new Types.ObjectId(id),
+            tenantId: tenantObj,
+            ...branchMatch,
+          },
+          undefined,
+          opts
+        )
+        .exec();
+      if (!ticket) throw new NotFoundException('Ticket not found');
 
-    if (body?.status) {
-      ticket.status = body.status;
-      const now = new Date();
-      if (body.status === 'Preparing' && !ticket.startedAt) {
-        ticket.startedAt = now;
-        if (!ticket.assignedChef) ticket.assignedChef = auth.name;
+      if (body?.itemIndex !== undefined && ticket.items[body.itemIndex]) {
+        ticket.items[body.itemIndex]!.completed = Boolean(body.itemCompleted);
+        ticket.markModified('items');
       }
-      if (body.status === 'Ready') {
-        ticket.readyAt = now;
-        const createdTime =
-          (ticket as unknown as { createdAt?: Date }).createdAt?.getTime() ?? now.getTime();
-        const startMs = ticket.startedAt?.getTime() ?? createdTime;
-        ticket.prepDurationSec = Math.max(15, Math.round((now.getTime() - startMs) / 1000));
+      if (body?.priority === 'Normal' || body?.priority === 'Rush') {
+        ticket.priority = body.priority;
       }
-      if (body.status === 'Served') {
-        ticket.servedAt = now;
-        if (!ticket.readyAt) {
+      if (body?.assignedChef !== undefined) {
+        ticket.assignedChef = asCleanString(body.assignedChef, 80);
+      }
+
+      if (body?.status) {
+        ticket.status = body.status;
+        const now = new Date();
+        if (body.status === 'Preparing' && !ticket.startedAt) {
+          ticket.startedAt = now;
+          if (!ticket.assignedChef) ticket.assignedChef = auth.name;
+        }
+        if (body.status === 'Ready') {
+          ticket.readyAt = now;
           const createdTime =
             (ticket as unknown as { createdAt?: Date }).createdAt?.getTime() ?? now.getTime();
           const startMs = ticket.startedAt?.getTime() ?? createdTime;
           ticket.prepDurationSec = Math.max(15, Math.round((now.getTime() - startMs) / 1000));
         }
+        if (body.status === 'Served') {
+          ticket.servedAt = now;
+          if (!ticket.readyAt) {
+            const createdTime =
+              (ticket as unknown as { createdAt?: Date }).createdAt?.getTime() ?? now.getTime();
+            const startMs = ticket.startedAt?.getTime() ?? createdTime;
+            ticket.prepDurationSec = Math.max(15, Math.round((now.getTime() - startMs) / 1000));
+          }
+        }
       }
-    }
 
-    await ticket.save();
+      await ticket.save(opts);
 
-    if (body?.status) {
-      await this.orderModel
-        .updateOne(
-          { tenantId: new Types.ObjectId(auth.activeTenantId), orderNumber: ticket.orderNumber },
-          { $set: { kitchenStatus: ticket.status } }
-        )
-        .exec();
-    }
-    return ticket.toObject();
+      if (body?.status) {
+        await this.orderModel
+          .updateOne(
+            { tenantId: tenantObj, orderNumber: ticket.orderNumber },
+            { $set: { kitchenStatus: ticket.status } },
+            opts
+          )
+          .exec();
+      }
+      return ticket.toObject();
+    });
   }
 
   @Get('kitchen-performance')
