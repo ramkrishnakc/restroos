@@ -191,13 +191,6 @@ export class AuthController {
     }
 
     const passwordHash = hashPassword(password);
-    // Sync initial bootstrap password to seeded tenant users if they still carry the unclaimed placeholder
-    await this.userModel
-      .updateMany(
-        { roleKey: { $ne: RoleKey.SUPER_ADMIN }, tenantId: { $exists: true } },
-        { $set: { passwordHash } }
-      )
-      .exec();
 
     // SUPER_ADMIN record can only update password & session metadata
     superAdmin.passwordHash = passwordHash;
@@ -679,6 +672,9 @@ export class AuthController {
       );
     }
 
+    if (!auth.activeTenantId || !Types.ObjectId.isValid(auth.activeTenantId)) {
+      throw new BadRequestException('Select a tenant workspace before switching branches.');
+    }
     const branchId = asCleanString(body?.branchId, 64);
     const tenantObj = new Types.ObjectId(auth.activeTenantId);
     const user = await this.userModel.findById(auth.userId).exec();
@@ -759,6 +755,7 @@ export class AuthController {
         dashboardConfigs: user?.dashboardConfigs ?? {},
       },
       tenant,
+      platformMode: auth.isSuperAdmin && !auth.activeTenantId,
       branches: visibleBranches,
       departmentsCount: departments.length,
       designationsCount: designations.length,

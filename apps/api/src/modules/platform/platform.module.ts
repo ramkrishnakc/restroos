@@ -645,6 +645,9 @@ export class PlatformController {
     @CurrentUser() auth: AuthenticatedContext,
     @Body() body: Partial<TenantThemeConfig>
   ) {
+    if (!auth.activeTenantId || !Types.ObjectId.isValid(auth.activeTenantId)) {
+      throw new BadRequestException('Select a tenant workspace first to update its theme.');
+    }
     const presetKey =
       body?.presetName && body.presetName in TENANT_THEME_PRESETS
         ? body.presetName
@@ -700,6 +703,9 @@ export class PlatformController {
       currencySymbol?: string;
     }
   ) {
+    if (!auth.activeTenantId || !Types.ObjectId.isValid(auth.activeTenantId)) {
+      throw new BadRequestException('Select a tenant workspace first to update IRD & tax config.');
+    }
     const update: Record<string, unknown> = {};
     if (body.legalName !== undefined) update.legalName = asCleanString(body.legalName, 140);
     if (body.panNumber !== undefined) update.panNumber = asCleanString(body.panNumber, 30);
@@ -752,6 +758,9 @@ export class PlatformController {
     @CurrentUser() auth: AuthenticatedContext,
     @Body() body: { currency?: string; currencySymbol?: string }
   ) {
+    if (!auth.activeTenantId || !Types.ObjectId.isValid(auth.activeTenantId)) {
+      throw new BadRequestException('Select a tenant workspace first to update workspace currency.');
+    }
     const code = (asCleanString(body?.currency, 10) || 'NPR').toUpperCase();
     const symbol = resolveCurrencySymbol(code, asCleanString(body?.currencySymbol, 10));
     const updated = await this.tenantModel
@@ -796,7 +805,13 @@ export class PlatformController {
       'isFlagship',
       'desc'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const hasTenant = Boolean(auth.activeTenantId && Types.ObjectId.isValid(auth.activeTenantId));
+    if (!hasTenant && !auth.isSuperAdmin) {
+      throw new ForbiddenException('Active tenant workspace required.');
+    }
+    const filter: Record<string, unknown> = hasTenant
+      ? { tenantId: new Types.ObjectId(auth.activeTenantId) }
+      : {};
     if (!auth.hasAllBranchAccess && auth.enforcedBranchId) {
       filter._id = new Types.ObjectId(auth.enforcedBranchId);
     }
@@ -834,6 +849,9 @@ export class PlatformController {
       isFlagship?: boolean;
     }
   ) {
+    if (!auth.activeTenantId || !Types.ObjectId.isValid(auth.activeTenantId)) {
+      throw new BadRequestException('Select a tenant workspace first before creating a branch.');
+    }
     const name = asCleanString(body?.name, 100);
     const address = asCleanString(body?.address, 200);
     if (!name || !address) throw new BadRequestException('Branch name and address are required.');
@@ -979,17 +997,30 @@ export class PlatformController {
     const cycleFilter = asCleanString(query.category, 20) || asCleanString(query.billingCycle, 20);
     if (cycleFilter && cycleFilter !== 'All') baseFilter.billingCycle = cycleFilter;
 
-    const tenantScope = isPlatformAdmin ? {} : { _id: new Types.ObjectId(auth.activeTenantId) };
+    const hasActiveTenant = Boolean(
+      auth.activeTenantId && Types.ObjectId.isValid(auth.activeTenantId)
+    );
+    const tenantScope = isPlatformAdmin
+      ? {}
+      : hasActiveTenant
+        ? { _id: new Types.ObjectId(auth.activeTenantId) }
+        : { _id: null };
     const [allSubs, tenants, branches, users, activeBranchCount, activeUserCount] =
       await Promise.all([
         this.subModel.find(baseFilter).lean().exec(),
         this.tenantModel.find(tenantScope).lean().exec(),
         this.branchModel.find().select('tenantId').lean().exec(),
         this.userModel.find().select('tenantId').lean().exec(),
-        this.branchModel
-          .countDocuments({ tenantId: new Types.ObjectId(auth.activeTenantId) })
-          .exec(),
-        this.userModel.countDocuments({ tenantId: new Types.ObjectId(auth.activeTenantId) }).exec(),
+        hasActiveTenant
+          ? this.branchModel
+              .countDocuments({ tenantId: new Types.ObjectId(auth.activeTenantId) })
+              .exec()
+          : this.branchModel.countDocuments().exec(),
+        hasActiveTenant
+          ? this.userModel
+              .countDocuments({ tenantId: new Types.ObjectId(auth.activeTenantId) })
+              .exec()
+          : this.userModel.countDocuments().exec(),
       ]);
 
     const tenantMap = new Map(tenants.map((t) => [String(t._id), t]));
@@ -1387,6 +1418,9 @@ export class PlatformController {
       auth.isSuperAdmin && body?.tenantId && Types.ObjectId.isValid(body.tenantId)
         ? body.tenantId
         : auth.activeTenantId;
+    if (!targetTenantId || !Types.ObjectId.isValid(targetTenantId)) {
+      throw new BadRequestException('Select a target tenant workspace for this support ticket.');
+    }
     const tenant = await this.tenantModel.findById(targetTenantId).lean().exec();
     if (!tenant) throw new NotFoundException('Target tenant not found.');
 
@@ -1544,19 +1578,20 @@ export class PlatformController {
 
     if (!manageMode) {
       const now = new Date();
+      const andClauses: Array<Record<string, unknown>> = [
+        { $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }] },
+      ];
+      if (auth.activeTenantId) {
+        andClauses.push({
+          $or: [{ targetScope: 'ALL_TENANTS' }, { targetTenantIds: auth.activeTenantId }],
+        });
+      }
+      const activeFilter: Record<string, unknown> = {
+        isActive: true,
+        $and: andClauses,
+      };
       const active = await this.broadcastModel
-        .find({
-          isActive: true,
-          $and: [
-            { $or: [{ expiresAt: null }, { expiresAt: { $exists: false } }, { expiresAt: { $gt: now } }] },
-            {
-              $or: [
-                { targetScope: 'ALL_TENANTS' },
-                { targetTenantIds: auth.activeTenantId },
-              ],
-            },
-          ],
-        })
+        .find(activeFilter)
         .sort({ createdAt: -1 })
         .limit(10)
         .lean()
@@ -1935,8 +1970,11 @@ export class PlatformController {
     );
     const isPlatformAdmin = auth.isSuperAdmin || auth.permissions.includes('platform:manage');
     const requestedScope = asCleanString(query.scope, 20);
+    const hasActiveTenant = Boolean(
+      auth.activeTenantId && Types.ObjectId.isValid(auth.activeTenantId)
+    );
     const filter: Record<string, unknown> =
-      isPlatformAdmin && requestedScope === 'platform'
+      isPlatformAdmin && (requestedScope === 'platform' || !hasActiveTenant)
         ? { scope: 'platform' }
         : isPlatformAdmin && requestedScope === 'all'
           ? {
@@ -1992,6 +2030,11 @@ export class PlatformController {
     if (isPlatformScope && !auth.permissions.includes('platform:manage')) {
       throw new ForbiddenException(
         'Only Platform Super Admin can configure platform-wide 3rd party integrations.'
+      );
+    }
+    if (!isPlatformScope && (!auth.activeTenantId || !Types.ObjectId.isValid(auth.activeTenantId))) {
+      throw new BadRequestException(
+        'Select a tenant workspace first or choose Global Platform scope.'
       );
     }
 

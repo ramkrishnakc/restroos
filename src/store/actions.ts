@@ -1,5 +1,6 @@
 import {
   RESERVED_ROLE_KEYS,
+  RoleKey,
   type AuthUserDTO,
   type OfflineSyncMutation,
   type SelectedModifierDTO,
@@ -107,6 +108,7 @@ export function updateUserAction(user: Partial<AuthUserDTO>) {
 }
 
 export function setWorkspaceContextAction(payload: {
+  platformMode?: boolean;
   tenant: TenantRecord | null;
   tenants?: TenantRecord[];
   branches: BranchRecord[];
@@ -167,6 +169,15 @@ export function removeSyncedMutationsAction(ids: string[]) {
   return { type: SYNC_REMOVE_IDS, payload: ids };
 }
 
+export const DEFAULT_PLATFORM_THEME: TenantThemeConfig = {
+  presetName: 'atelier-emerald',
+  accentPrimary: '#059669',
+  accentHover: '#047857',
+  mode: 'light',
+  density: 'comfortable',
+  brandTagline: 'Global Hospitality Platform Governance',
+};
+
 export function fetchWorkspaceContext() {
   return async (dispatch: Dispatch) => {
     const [meRes, tenantsRes, broadcastsRes] = await Promise.all([
@@ -174,28 +185,69 @@ export function fetchWorkspaceContext() {
       apiClient.get('/platform/tenants?limit=50'),
       apiClient.get('/platform/broadcasts?scope=active').catch(() => ({ data: { items: [] } })),
     ]);
-    const { user, tenant, branches } = meRes.data;
+    const { user, tenant, branches, platformMode } = meRes.data;
+    const isPlatformMode = Boolean(platformMode || (user?.roleKey === RoleKey.SUPER_ADMIN && !tenant));
     const tenants = tenantsRes.data.items ?? (tenant ? [tenant] : []);
     const hasAllBranches = Boolean(user.hasAllBranchAccess);
-    const defaultBranchId = !hasAllBranches
-      ? user.branchId || branches[0]?._id || ''
-      : user.branchId || branches.find((b: BranchRecord) => b.isFlagship)?._id || branches[0]?._id || '';
+    const defaultBranchId = isPlatformMode
+      ? ''
+      : !hasAllBranches
+        ? user.branchId || branches[0]?._id || ''
+        : '';
 
     dispatch(updateUserAction(user));
     dispatch(
       setWorkspaceContextAction({
-        tenant,
+        platformMode: isPlatformMode,
+        tenant: isPlatformMode ? null : tenant,
         tenants,
-        branches,
+        branches: isPlatformMode ? [] : branches,
         activeBranchId: defaultBranchId,
       }),
     );
     dispatch(setActiveBroadcastsAction(broadcastsRes.data?.items ?? []));
-    if (tenant?.themeConfig) {
-      dispatch(setThemeAction(tenant.themeConfig));
+    if (isPlatformMode) {
+      dispatch(setThemeAction(DEFAULT_PLATFORM_THEME));
+      dispatch(setRolePerspectiveAction(RoleKey.SUPER_ADMIN));
+    } else {
+      if (tenant?.themeConfig) {
+        dispatch(setThemeAction(tenant.themeConfig));
+      }
+      const perspective =
+        user.roleKey === RoleKey.SUPER_ADMIN
+          ? RoleKey.TENANT_ADMIN
+          : RESERVED_ROLE_KEYS.includes(user.roleKey)
+            ? user.roleKey
+            : 'CUSTOM';
+      dispatch(setRolePerspectiveAction(perspective));
     }
-    const perspective = RESERVED_ROLE_KEYS.includes(user.roleKey) ? user.roleKey : 'CUSTOM';
-    dispatch(setRolePerspectiveAction(perspective));
+  };
+}
+
+export function switchToPlatformModeThunk() {
+  return async (dispatch: Dispatch) => {
+    const [meRes, tenantsRes, broadcastsRes] = await Promise.all([
+      apiClient.get('/auth/me', { headers: { 'x-tenant-id': '__PLATFORM__' } }),
+      apiClient.get('/platform/tenants?limit=50', { headers: { 'x-tenant-id': '__PLATFORM__' } }),
+      apiClient
+        .get('/platform/broadcasts?scope=active', { headers: { 'x-tenant-id': '__PLATFORM__' } })
+        .catch(() => ({ data: { items: [] } })),
+    ]);
+    const { user } = meRes.data;
+    const tenants = tenantsRes.data.items ?? [];
+    dispatch(updateUserAction({ ...user, activeTenantId: '' }));
+    dispatch(
+      setWorkspaceContextAction({
+        platformMode: true,
+        tenant: null,
+        tenants,
+        branches: [],
+        activeBranchId: '',
+      }),
+    );
+    dispatch(setActiveBroadcastsAction(broadcastsRes.data?.items ?? []));
+    dispatch(setThemeAction(DEFAULT_PLATFORM_THEME));
+    dispatch(setRolePerspectiveAction(RoleKey.SUPER_ADMIN));
   };
 }
 
@@ -203,26 +255,29 @@ export function switchTenantThunk(tenantId: string) {
   return async (dispatch: Dispatch) => {
     const [meRes, tenantsRes, broadcastsRes] = await Promise.all([
       apiClient.get('/auth/me', { headers: { 'x-tenant-id': tenantId } }),
-      apiClient.get('/platform/tenants?limit=50'),
+      apiClient.get('/platform/tenants?limit=50', { headers: { 'x-tenant-id': tenantId } }),
       apiClient
         .get('/platform/broadcasts?scope=active', { headers: { 'x-tenant-id': tenantId } })
         .catch(() => ({ data: { items: [] } })),
     ]);
     const { user, tenant, branches } = meRes.data;
     const tenants = tenantsRes.data.items ?? [];
-    const defaultBranchId = branches.find((b: BranchRecord) => b.isFlagship)?._id || branches[0]?._id || '';
     dispatch(updateUserAction({ ...user, activeTenantId: tenantId }));
     dispatch(
       setWorkspaceContextAction({
+        platformMode: false,
         tenant,
         tenants,
         branches,
-        activeBranchId: defaultBranchId,
+        activeBranchId: '',
       }),
     );
     dispatch(setActiveBroadcastsAction(broadcastsRes.data?.items ?? []));
     if (tenant?.themeConfig) {
       dispatch(setThemeAction(tenant.themeConfig));
+    }
+    if (user?.roleKey === RoleKey.SUPER_ADMIN) {
+      dispatch(setRolePerspectiveAction(RoleKey.TENANT_ADMIN));
     }
   };
 }

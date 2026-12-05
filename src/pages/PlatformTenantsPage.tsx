@@ -33,10 +33,16 @@ import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
-import { fetchWorkspaceContext, setThemeAction, switchTenantThunk } from '../store/actions';
+import {
+  fetchWorkspaceContext,
+  setThemeAction,
+  switchTenantThunk,
+  switchToPlatformModeThunk,
+} from '../store/actions';
 import {
   selectActiveTenant,
   selectHasPermission,
+  selectIsPlatformMode,
   selectIsSuperAdmin,
   selectThemeConfig,
 } from '../store/selectors';
@@ -264,6 +270,7 @@ export function PlatformTenantsPage() {
   const activeTenant = useAppSelector(selectActiveTenant);
   const theme = useAppSelector(selectThemeConfig);
   const isSuperAdmin = useAppSelector(selectIsSuperAdmin);
+  const isPlatformMode = useAppSelector(selectIsPlatformMode);
   const hasPlatformPerm = useAppSelector(s => selectHasPermission(s, 'platform:manage'));
   const isPlatformAdmin = isSuperAdmin || hasPlatformPerm;
   const canManageTenant = useAppSelector(s => selectHasPermission(s, 'tenant:manage'));
@@ -275,7 +282,8 @@ export function PlatformTenantsPage() {
   const visibleTabs = useMemo(() => {
     const list: Array<{ id: PlatformTab; label: string }> = [];
     if (isPlatformAdmin || canManageTenant) list.push({ id: 'tenants', label: 'Tenants' });
-    if (isPlatformAdmin || canManageBranches) list.push({ id: 'branches', label: 'Branches' });
+    if (!isPlatformMode && (isPlatformAdmin || canManageBranches))
+      list.push({ id: 'branches', label: 'Branches' });
     if (isPlatformAdmin || canManageSubs)
       list.push({ id: 'subscriptions', label: 'Subscriptions & Billing' });
     if (isPlatformAdmin) {
@@ -284,11 +292,20 @@ export function PlatformTenantsPage() {
       list.push({ id: 'settings', label: 'Global Settings & Security' });
       list.push({ id: 'roles', label: 'Platform Roles & Access' });
     }
-    if (isPlatformAdmin || canManageTheme) list.push({ id: 'theme', label: 'Tenant Theme' });
-    if (isPlatformAdmin || canManageTenant) list.push({ id: 'ird', label: 'Currency & IRD Tax' });
+    if (!isPlatformMode && (isPlatformAdmin || canManageTheme))
+      list.push({ id: 'theme', label: 'Tenant Theme' });
+    if (!isPlatformMode && (isPlatformAdmin || canManageTenant))
+      list.push({ id: 'ird', label: 'Currency & IRD Tax' });
     list.push({ id: 'health', label: 'App Health' });
     return list;
-  }, [isPlatformAdmin, canManageTenant, canManageBranches, canManageSubs, canManageTheme]);
+  }, [
+    isPlatformMode,
+    isPlatformAdmin,
+    canManageTenant,
+    canManageBranches,
+    canManageSubs,
+    canManageTheme,
+  ]);
 
   const [tab, setTab] = useState<PlatformTab>('tenants');
   const [banner, setBanner] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
@@ -1183,7 +1200,16 @@ export function PlatformTenantsPage() {
         subtitle="Manage hospitality tenants, module feature matrices, support help desk, broadcasts, platform security policies, roles, billing, and health."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {canManageBranches && (
+            {isSuperAdmin && !isPlatformMode && (
+              <button
+                type="button"
+                onClick={() => void dispatch(switchToPlatformModeThunk() as never)}
+                className="px-3.5 py-2 text-xs font-medium bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-800 rounded-lg"
+              >
+                Return to Platform Mode
+              </button>
+            )}
+            {!isPlatformMode && canManageBranches && (
               <button
                 type="button"
                 onClick={openCreateBranch}
@@ -1416,21 +1442,27 @@ export function PlatformTenantsPage() {
               label: 'Actions',
               align: 'right',
               render: r => {
-                const isCurrent = r._id === activeTenant?._id;
+                const isCurrent = !isPlatformMode && r._id === activeTenant?._id;
                 return (
                   <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                    {isPlatformAdmin && (
-                      <button
-                        type="button"
-                        disabled={isCurrent}
-                        onClick={() => dispatch(switchTenantThunk(r._id) as never)}
-                        className={`px-2.5 py-1 text-[11px] font-medium rounded-md ${
-                          isCurrent ? 'bg-slate-100 dark:bg-slate-800 text-slate-500' : 'btn-accent'
-                        }`}
-                      >
-                        {isCurrent ? 'Acting' : 'Act as Admin'}
-                      </button>
-                    )}
+                    {isPlatformAdmin &&
+                      (isCurrent ? (
+                        <button
+                          type="button"
+                          onClick={() => void dispatch(switchToPlatformModeThunk() as never)}
+                          className="px-2.5 py-1 text-[11px] font-medium rounded-md bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border border-amber-300 dark:border-amber-800"
+                        >
+                          Exit Acting
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void dispatch(switchTenantThunk(r._id) as never)}
+                          className="px-2.5 py-1 text-[11px] font-medium rounded-md btn-accent"
+                        >
+                          Act as Admin
+                        </button>
+                      ))}
                     {isPlatformAdmin && (
                       <button
                         type="button"

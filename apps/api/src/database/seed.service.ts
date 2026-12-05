@@ -8,7 +8,7 @@ import {
   VenueType,
 } from '@restro/shared';
 import { Model, Types } from 'mongoose';
-import { hashPassword } from '../common/security.ts';
+import { hashPassword, verifyPassword } from '../common/security.ts';
 import {
   AppNotification,
   AttendanceCorrection,
@@ -276,6 +276,7 @@ export class SeedService implements OnModuleInit {
       slug: 'noir-bean-kitchens',
       venueType: VenueType.COFFEE_SHOP,
       currency: 'USD',
+      currencySymbol: '$',
       timezone: 'America/New_York',
       taxRate: 8.875,
       status: 'Active',
@@ -1740,7 +1741,7 @@ export class SeedService implements OnModuleInit {
     // Backfill IRD fields & customizable currency symbol on tenants if missing
     for (const t of tenants) {
       let dirty = false;
-      if (!t.currencySymbol) {
+      if (!t.currencySymbol || (t.currency === 'USD' && t.currencySymbol === 'Rs.')) {
         if (t.slug === 'saffron-hearth') {
           t.currency = 'NPR';
           t.currencySymbol = 'Rs.';
@@ -5586,6 +5587,564 @@ export class SeedService implements OnModuleInit {
         },
       ]);
     }
+
+    // 14. Enrich Branch 3 (Skyline Craft Bar & Grill) for Saffron & Hearth so branch-scoped roles & branch switching have distinct live data
+    const t1b3 = branchesT1.find((b) => b.code === 'SH-SKY') ?? branchesT1[2];
+    if (
+      t1b3 &&
+      (await this.orderModel.countDocuments({ tenantId: tenant1._id, branchId: t1b3._id }).exec()) === 0
+    ) {
+      const barItem = menuItemsT1.find((m) => m.sku === 'MNU-104') ?? menuItemsT1[0];
+      const foodItem = menuItemsT1.find((m) => m.sku === 'MNU-101') ?? menuItemsT1[0];
+      if (barItem && foodItem) {
+        await this.orderModel.create([
+          {
+            tenantId: tenant1._id,
+            branchId: t1b3._id,
+            orderNumber: 'ORD-2604',
+            channel: 'Online Direct',
+            serviceType: 'Delivery',
+            tableNumber: '',
+            customerName: 'Maya Lin',
+            items: [
+              {
+                menuItemId: String(foodItem._id),
+                name: foodItem.name,
+                sku: foodItem.sku,
+                qty: 2,
+                unitPrice: foodItem.price,
+                kitchenStation: foodItem.kitchenStation,
+              },
+              {
+                menuItemId: String(barItem._id),
+                name: barItem.name,
+                sku: barItem.sku,
+                qty: 2,
+                unitPrice: barItem.price,
+                kitchenStation: barItem.kitchenStation,
+              },
+            ],
+            subtotal: 111.0,
+            discountAmount: 0,
+            taxAmount: 14.43,
+            tipAmount: 12.0,
+            totalAmount: 137.43,
+            paymentMethod: 'Card',
+            status: 'Completed',
+            kitchenStatus: 'Preparing',
+            cashierName: 'Devon Ortiz',
+          },
+          {
+            tenantId: tenant1._id,
+            branchId: t1b3._id,
+            orderNumber: 'ORD-2605',
+            channel: 'DoorDash',
+            serviceType: 'Delivery',
+            tableNumber: '',
+            customerName: 'Arthur Pendelton',
+            items: [
+              {
+                menuItemId: String(barItem._id),
+                name: barItem.name,
+                sku: barItem.sku,
+                qty: 3,
+                unitPrice: barItem.price,
+                kitchenStation: barItem.kitchenStation,
+              },
+            ],
+            subtotal: 52.5,
+            discountAmount: 0,
+            taxAmount: 6.83,
+            tipAmount: 6.0,
+            totalAmount: 65.33,
+            paymentMethod: 'Digital Wallet',
+            status: 'Completed',
+            kitchenStatus: 'Ready',
+            cashierName: 'Aggregator Sync',
+          },
+        ]);
+
+        await this.ticketModel.create([
+          {
+            tenantId: tenant1._id,
+            branchId: t1b3._id,
+            orderNumber: 'ORD-2604',
+            station: 'Bar',
+            serviceType: 'Delivery',
+            tableNumber: '',
+            items: [{ name: barItem.name, qty: 2, notes: 'Sealed tamper-proof bottles' }],
+            priority: 'Rush',
+            status: 'Preparing',
+          },
+          {
+            tenantId: tenant1._id,
+            branchId: t1b3._id,
+            orderNumber: 'ORD-2605',
+            station: 'Grill',
+            serviceType: 'Delivery',
+            tableNumber: '',
+            items: [{ name: foodItem.name, qty: 1, notes: 'Medium-well' }],
+            priority: 'Normal',
+            status: 'Ready',
+          },
+        ]);
+
+        await this.deliveryModel.create([
+          {
+            tenantId: tenant1._id,
+            branchId: t1b3._id,
+            orderNumber: 'ORD-2604',
+            customerName: 'Maya Lin',
+            deliveryAddress: '510 Howard St Suite 900, SF',
+            provider: 'RestroOS Fleet',
+            riderName: 'Devon Ortiz',
+            etaMinutes: 11,
+            deliveryFee: 6.0,
+            status: 'Out for Delivery',
+          },
+          {
+            tenantId: tenant1._id,
+            branchId: t1b3._id,
+            orderNumber: 'ORD-2605',
+            customerName: 'Arthur Pendelton',
+            deliveryAddress: '88 Kearny St Penthouse, SF',
+            provider: 'DoorDash Drive',
+            riderName: 'Courier #512',
+            etaMinutes: 19,
+            deliveryFee: 5.5,
+            status: 'Pending Pickup',
+          },
+        ]);
+
+        await this.paymentModel.create([
+          {
+            tenantId: tenant1._id,
+            branchId: t1b3._id,
+            referenceNumber: 'PAY-90414',
+            orderNumber: 'ORD-2604',
+            amount: 137.43,
+            tipAmount: 12.0,
+            method: 'Card',
+            gateway: 'Stripe Online',
+            status: 'Captured',
+          },
+          {
+            tenantId: tenant1._id,
+            branchId: t1b3._id,
+            referenceNumber: 'PAY-90415',
+            orderNumber: 'ORD-2605',
+            amount: 65.33,
+            tipAmount: 6.0,
+            method: 'Digital Wallet',
+            gateway: 'DoorDash Settlement',
+            status: 'Captured',
+          },
+        ]);
+      }
+    }
+
+    // 15. Enrich Tenant 2 (Noir Bean & Cloud Kitchens) so SUPER_ADMIN switching tenants shows distinct USD operational data
+    if (tenant2 && (await this.orderModel.countDocuments({ tenantId: tenant2._id }).exec()) === 0) {
+      const branchesT2 = await this.branchModel
+        .find({ tenantId: tenant2._id })
+        .sort({ isFlagship: -1, createdAt: 1 })
+        .exec();
+      const t2b1 = branchesT2[0];
+      const t2b2 = branchesT2[1] ?? branchesT2[0];
+
+      if (t2b1 && t2b2) {
+        let menuT2 = await this.menuModel.find({ tenantId: tenant2._id }).exec();
+        if (menuT2.length < 4) {
+          const extraMenu = await this.menuModel.create([
+            {
+              tenantId: tenant2._id,
+              branchId: t2b1._id,
+              name: 'Ceremonial Matcha Oat Latte',
+              sku: 'NB-102',
+              category: 'Barista & Espresso',
+              itemType: 'menu',
+              kitchenStation: 'Barista',
+              price: 6.5,
+              cost: 1.4,
+              stockQty: 180,
+              imageUrl: '/src/assets/images/restro_artisan_espresso_1796012070568.jpg',
+              description: 'Uji ceremonial grade matcha whisked over chilled oat milk.',
+            },
+            {
+              tenantId: tenant2._id,
+              branchId: t2b2._id,
+              name: 'Truffle Brioche Breakfast Melt',
+              sku: 'NB-103',
+              category: 'Cloud Kitchen Hot Line',
+              itemType: 'menu',
+              kitchenStation: 'Hot Line',
+              price: 14.5,
+              cost: 4.2,
+              stockQty: 95,
+              imageUrl: '/src/assets/images/restro_pastry_bakery_1796012071410.jpg',
+              description: 'Soft-scrambled organic eggs, gruyere, and black truffle aioli.',
+            },
+            {
+              tenantId: tenant2._id,
+              branchId: t2b2._id,
+              name: 'Nitro Cold Brew Tonic',
+              sku: 'NB-104',
+              category: 'Barista & Espresso',
+              itemType: 'menu',
+              kitchenStation: 'Barista',
+              price: 6.0,
+              cost: 1.1,
+              stockQty: 210,
+              imageUrl: '/src/assets/images/restro_craft_cocktail_1796012071561.jpg',
+              description: 'Velvety nitrogen-infused cold brew over botanical yuzu tonic.',
+            },
+          ]);
+          menuT2 = [...menuT2, ...extraMenu];
+        }
+
+        if ((await this.tableModel.countDocuments({ tenantId: tenant2._id }).exec()) === 0) {
+          await this.tableModel.create([
+            {
+              tenantId: tenant2._id,
+              branchId: t2b1._id,
+              tableNumber: 'SOH-1',
+              zone: 'Espresso Bar',
+              seats: 2,
+              shape: 'round',
+              status: 'Occupied',
+              currentOrderNumber: 'ORD-NB-101',
+              currentBillTotal: 27.22,
+            },
+            {
+              tenantId: tenant2._id,
+              branchId: t2b1._id,
+              tableNumber: 'SOH-2',
+              zone: 'Window Counter',
+              seats: 4,
+              shape: 'square',
+              status: 'Available',
+            },
+            {
+              tenantId: tenant2._id,
+              branchId: t2b1._id,
+              tableNumber: 'SOH-3',
+              zone: 'Lounge',
+              seats: 4,
+              shape: 'square',
+              status: 'Reserved',
+            },
+          ]);
+        }
+
+        const itemA = menuT2[0]!;
+        const itemB = menuT2[2] ?? menuT2[0]!;
+        const itemC = menuT2[3] ?? menuT2[0]!;
+
+        await this.orderModel.create([
+          {
+            tenantId: tenant2._id,
+            branchId: t2b1._id,
+            orderNumber: 'ORD-NB-101',
+            channel: 'POS',
+            serviceType: 'Dine-In',
+            tableNumber: 'SOH-1',
+            customerName: 'Chloe Bennett',
+            items: [
+              {
+                menuItemId: String(itemA._id),
+                name: itemA.name,
+                sku: itemA.sku,
+                qty: 2,
+                unitPrice: itemA.price,
+                kitchenStation: itemA.kitchenStation,
+              },
+              {
+                menuItemId: String(itemB._id),
+                name: itemB.name,
+                sku: itemB.sku,
+                qty: 2,
+                unitPrice: itemB.price,
+                kitchenStation: itemB.kitchenStation,
+              },
+            ],
+            subtotal: 23.0,
+            discountAmount: 0,
+            taxAmount: 2.04,
+            tipAmount: 3.0,
+            totalAmount: 28.04,
+            paymentMethod: 'Card',
+            status: 'Completed',
+            kitchenStatus: 'Served',
+            cashierName: 'Liam Gallagher',
+          },
+          {
+            tenantId: tenant2._id,
+            branchId: t2b2._id,
+            orderNumber: 'ORD-NB-102',
+            channel: 'DoorDash',
+            serviceType: 'Delivery',
+            tableNumber: '',
+            customerName: 'Jordan Vance',
+            items: [
+              {
+                menuItemId: String(itemC._id),
+                name: itemC.name,
+                sku: itemC.sku,
+                qty: 3,
+                unitPrice: itemC.price,
+                kitchenStation: itemC.kitchenStation,
+              },
+            ],
+            subtotal: 43.5,
+            discountAmount: 0,
+            taxAmount: 3.86,
+            tipAmount: 6.0,
+            totalAmount: 53.36,
+            paymentMethod: 'Digital Wallet',
+            status: 'Completed',
+            kitchenStatus: 'Preparing',
+            cashierName: 'Aggregator Sync',
+          },
+          {
+            tenantId: tenant2._id,
+            branchId: t2b2._id,
+            orderNumber: 'ORD-NB-103',
+            channel: 'UberEats',
+            serviceType: 'Delivery',
+            tableNumber: '',
+            customerName: 'Priya Nair',
+            items: [
+              {
+                menuItemId: String(itemC._id),
+                name: itemC.name,
+                sku: itemC.sku,
+                qty: 2,
+                unitPrice: itemC.price,
+                kitchenStation: itemC.kitchenStation,
+              },
+              {
+                menuItemId: String(itemB._id),
+                name: itemB.name,
+                sku: itemB.sku,
+                qty: 2,
+                unitPrice: itemB.price,
+                kitchenStation: itemB.kitchenStation,
+              },
+            ],
+            subtotal: 42.0,
+            discountAmount: 0,
+            taxAmount: 3.73,
+            tipAmount: 5.0,
+            totalAmount: 50.73,
+            paymentMethod: 'Card',
+            status: 'Completed',
+            kitchenStatus: 'Queued',
+            cashierName: 'Aggregator Sync',
+          },
+        ]);
+
+        await this.ticketModel.create([
+          {
+            tenantId: tenant2._id,
+            branchId: t2b2._id,
+            orderNumber: 'ORD-NB-102',
+            station: 'Hot Line',
+            serviceType: 'Delivery',
+            tableNumber: '',
+            items: [{ name: itemC.name, qty: 3, notes: 'Extra truffle aioli packets' }],
+            priority: 'Rush',
+            status: 'Preparing',
+          },
+          {
+            tenantId: tenant2._id,
+            branchId: t2b2._id,
+            orderNumber: 'ORD-NB-103',
+            station: 'Barista',
+            serviceType: 'Delivery',
+            tableNumber: '',
+            items: [{ name: itemB.name, qty: 2, notes: 'Oat milk chilled' }],
+            priority: 'Normal',
+            status: 'Queued',
+          },
+        ]);
+
+        await this.deliveryModel.create([
+          {
+            tenantId: tenant2._id,
+            branchId: t2b2._id,
+            orderNumber: 'ORD-NB-102',
+            customerName: 'Jordan Vance',
+            deliveryAddress: '450 Lexington Ave Floor 18, NY',
+            provider: 'DoorDash Drive',
+            riderName: 'NYC Courier #14',
+            etaMinutes: 9,
+            deliveryFee: 4.5,
+            status: 'Out for Delivery',
+          },
+          {
+            tenantId: tenant2._id,
+            branchId: t2b2._id,
+            orderNumber: 'ORD-NB-103',
+            customerName: 'Priya Nair',
+            deliveryAddress: '112 Mercer St Apt 4C, NY',
+            provider: 'UberDirect',
+            riderName: 'NYC Courier #27',
+            etaMinutes: 15,
+            deliveryFee: 4.5,
+            status: 'Pending Pickup',
+          },
+        ]);
+
+        if ((await this.invModel.countDocuments({ tenantId: tenant2._id }).exec()) === 0) {
+          await this.invModel.create([
+            {
+              tenantId: tenant2._id,
+              branchId: t2b1._id,
+              name: 'Barista Oat Milk (Case/12L)',
+              sku: 'NB-INV-01',
+              category: 'Dairy & Alt Milk',
+              unit: 'case',
+              currentStock: 8,
+              reorderLevel: 12,
+              unitCost: 26.0,
+              supplierName: 'Hudson Valley Creamery',
+              status: 'Low Stock',
+            },
+            {
+              tenantId: tenant2._id,
+              branchId: t2b2._id,
+              name: 'Single-Origin Colombia Espresso (kg)',
+              sku: 'NB-INV-02',
+              category: 'Coffee & Tea',
+              unit: 'kg',
+              currentStock: 62,
+              reorderLevel: 20,
+              unitCost: 19.5,
+              supplierName: 'Brooklyn Micro Roasters',
+              status: 'In Stock',
+            },
+          ]);
+        }
+
+        if ((await this.empModel.countDocuments({ tenantId: tenant2._id }).exec()) === 0) {
+          await this.empModel.create([
+            {
+              tenantId: tenant2._id,
+              branchId: t2b1._id,
+              branchName: t2b1.name,
+              employeeCode: 'NB-101',
+              fullName: 'Liam Gallagher',
+              email: 'liam@noirbean.com',
+              phone: '+1 (212) 555-0188',
+              departmentName: 'Executive',
+              designationTitle: 'Founder & Owner',
+              employmentType: 'Full-Time',
+              baseMonthlySalary: 8200,
+              shiftPattern: 'Day (08:00 - 17:00)',
+              status: 'Active',
+            },
+            {
+              tenantId: tenant2._id,
+              branchId: t2b2._id,
+              branchName: t2b2.name,
+              employeeCode: 'NB-102',
+              fullName: 'Nadia Patel',
+              email: 'admin@noirbean.com',
+              phone: '+1 (212) 555-0190',
+              departmentName: 'Cloud Kitchen Operations',
+              designationTitle: 'Operations Administrator',
+              employmentType: 'Full-Time',
+              baseMonthlySalary: 6900,
+              shiftPattern: 'Morning (07:00 - 16:00)',
+              status: 'Active',
+            },
+          ]);
+        }
+
+        if ((await this.paymentModel.countDocuments({ tenantId: tenant2._id }).exec()) === 0) {
+          await this.paymentModel.create([
+            {
+              tenantId: tenant2._id,
+              branchId: t2b1._id,
+              referenceNumber: 'PAY-NB-101',
+              orderNumber: 'ORD-NB-101',
+              amount: 28.04,
+              tipAmount: 3.0,
+              method: 'Card',
+              gateway: 'Square Terminal NYC',
+              status: 'Captured',
+            },
+            {
+              tenantId: tenant2._id,
+              branchId: t2b2._id,
+              referenceNumber: 'PAY-NB-102',
+              orderNumber: 'ORD-NB-102',
+              amount: 53.36,
+              tipAmount: 6.0,
+              method: 'Digital Wallet',
+              gateway: 'DoorDash Payout',
+              status: 'Captured',
+            },
+            {
+              tenantId: tenant2._id,
+              branchId: t2b2._id,
+              referenceNumber: 'PAY-NB-103',
+              orderNumber: 'ORD-NB-103',
+              amount: 50.73,
+              tipAmount: 5.0,
+              method: 'Card',
+              gateway: 'UberEats Payout',
+              status: 'Captured',
+            },
+          ]);
+        }
+
+        if ((await this.accountModel.countDocuments({ tenantId: tenant2._id }).exec()) === 0) {
+          await this.accountModel.create([
+            {
+              tenantId: tenant2._id,
+              code: '1010',
+              name: 'Noir Bean Operating Checking (USD)',
+              accountType: 'Asset',
+              balance: 64200.0,
+            },
+            {
+              tenantId: tenant2._id,
+              code: '4000',
+              name: 'Espresso & Ghost Kitchen Revenue',
+              accountType: 'Revenue',
+              balance: 38400.0,
+            },
+            {
+              tenantId: tenant2._id,
+              code: '5000',
+              name: 'Specialty Coffee & Packaging COGS',
+              accountType: 'Expense',
+              balance: 11250.0,
+            },
+          ]);
+        }
+
+        if ((await this.reconModel.countDocuments({ tenantId: tenant2._id }).exec()) === 0) {
+          await this.reconModel.create([
+            {
+              tenantId: tenant2._id,
+              branchId: t2b1._id,
+              shiftDate: todayStr,
+              branchName: t2b1.name,
+              expectedCash: 420.0,
+              countedCash: 420.0,
+              expectedCard: 2840.5,
+              settledCard: 2840.5,
+              variance: 0,
+              notes: 'SoHo Espresso Lab balanced closeout',
+              status: 'Reconciled',
+              reconciledBy: 'Liam Gallagher',
+            },
+          ]);
+        }
+      }
+    }
   }
 
   private async ensurePlatformBootstrapAndMigration(): Promise<void> {
@@ -5759,24 +6318,142 @@ export class SeedService implements OnModuleInit {
         }
       }
 
-      // Ensure TENANT_OWNER exists (at least 1)
+      const demoRoleUsers: Array<{
+        email: string;
+        name: string;
+        roleKey: RoleKey;
+        branchId: Types.ObjectId | undefined;
+        password: string;
+        isOwner?: boolean;
+      }> =
+        tenant.slug === 'saffron-hearth'
+          ? [
+              {
+                email: 'owner@saffronhearth.com',
+                name: 'Elena Vance',
+                roleKey: RoleKey.TENANT_OWNER,
+                branchId: flagshipBranch?._id,
+                password: envPasscode || 'OwnerPass#2026',
+                isOwner: true,
+              },
+              {
+                email: 'admin@saffronhearth.com',
+                name: 'Aria Sterling',
+                roleKey: RoleKey.TENANT_ADMIN,
+                branchId: flagshipBranch?._id,
+                password: envPasscode || 'AdminPass#2026',
+              },
+              {
+                email: 'gm@saffronhearth.com',
+                name: 'Sienna Brooks',
+                roleKey: RoleKey.GENERAL_MANAGER,
+                branchId: branches[0]?._id ?? flagshipBranch?._id,
+                password: envPasscode || 'ManagerPass#2026',
+              },
+              {
+                email: 'chef@saffronhearth.com',
+                name: 'Marcus Chen',
+                roleKey: RoleKey.CHEF_KITCHEN,
+                branchId: branches[1]?._id ?? flagshipBranch?._id,
+                password: envPasscode || 'ChefPass#2026',
+              },
+              {
+                email: 'cashier@saffronhearth.com',
+                name: 'Lucas Meyer',
+                roleKey: RoleKey.CASHIER_POS,
+                branchId: branches[0]?._id ?? flagshipBranch?._id,
+                password: envPasscode || 'CashierPass#2026',
+              },
+              {
+                email: 'hr@saffronhearth.com',
+                name: 'Priya Sharma',
+                roleKey: RoleKey.HR_PAYROLL,
+                branchId: branches[1]?._id ?? flagshipBranch?._id,
+                password: envPasscode || 'HrPass#2026',
+              },
+              {
+                email: 'delivery@saffronhearth.com',
+                name: 'Devon Ortiz',
+                roleKey: RoleKey.DELIVERY_LEAD,
+                branchId: branches[2]?._id ?? flagshipBranch?._id,
+                password: envPasscode || 'DeliveryPass#2026',
+              },
+            ]
+          : tenant.slug === 'noir-bean-kitchens'
+            ? [
+                {
+                  email: 'liam@noirbean.com',
+                  name: 'Liam Gallagher',
+                  roleKey: RoleKey.TENANT_OWNER,
+                  branchId: flagshipBranch?._id,
+                  password: envPasscode || 'NoirOwner#2026',
+                  isOwner: true,
+                },
+                {
+                  email: 'admin@noirbean.com',
+                  name: 'Nadia Patel',
+                  roleKey: RoleKey.TENANT_ADMIN,
+                  branchId: flagshipBranch?._id,
+                  password: envPasscode || 'NoirAdmin#2026',
+                },
+              ]
+            : [];
+
+      for (const spec of demoRoleUsers) {
+        const existingUser = await this.userModel.findOne({ email: spec.email }).exec();
+        if (!existingUser) {
+          await this.userModel.create({
+            tenantId: tenant._id,
+            branchId: spec.branchId,
+            name: spec.name,
+            email: spec.email,
+            passwordHash: hashPassword(spec.password),
+            roleKey: spec.roleKey,
+            isActive: true,
+            isOwner: Boolean(spec.isOwner),
+            isEmailVerified: true,
+          });
+        } else {
+          let dirty = false;
+          if (!existingUser.isActive) {
+            existingUser.isActive = true;
+            dirty = true;
+          }
+          if (!existingUser.isEmailVerified) {
+            existingUser.isEmailVerified = true;
+            dirty = true;
+          }
+          if (spec.isOwner && !existingUser.isOwner) {
+            existingUser.isOwner = true;
+            dirty = true;
+          }
+          const holdsPlaceholder =
+            !existingUser.passwordHash ||
+            verifyPassword('restro-unclaimed-initial-placeholder', existingUser.passwordHash) ||
+            (!envPasscode && verifyPassword('SuperAdmin#2026', existingUser.passwordHash));
+          if (holdsPlaceholder) {
+            existingUser.passwordHash = hashPassword(spec.password);
+            dirty = true;
+          }
+          if (dirty) {
+            await existingUser.save();
+          }
+        }
+      }
+
+      // Ensure TENANT_OWNER exists (at least 1) for any custom/newly created tenants
       const ownerUser = await this.userModel
         .findOne({ tenantId: tenant._id, roleKey: RoleKey.TENANT_OWNER })
         .exec();
       if (!ownerUser) {
-        const ownerEmail =
-          tenant.slug === 'saffron-hearth'
-            ? 'owner@saffronhearth.com'
-            : tenant.slug === 'noir-bean-kitchens'
-              ? 'liam@noirbean.com'
-              : `owner@${tenant.slug}.restroos.com`;
+        const ownerEmail = `owner@${tenant.slug}.restroos.com`;
         const emailExists = await this.userModel.findOne({ email: ownerEmail }).lean().exec();
         await this.userModel.create({
           tenantId: tenant._id,
           branchId: flagshipBranch?._id,
           name: `${tenant.name} Owner`,
           email: emailExists ? `owner.${String(tenant._id).slice(-5)}@restroos.com` : ownerEmail,
-          passwordHash: carriedHash,
+          passwordHash: hashPassword(envPasscode || 'OwnerPass#2026'),
           roleKey: RoleKey.TENANT_OWNER,
           isActive: true,
           isOwner: true,
@@ -5787,77 +6464,24 @@ export class SeedService implements OnModuleInit {
         await ownerUser.save();
       }
 
-      // Ensure TENANT_ADMIN exists (at least 1)
+      // Ensure TENANT_ADMIN exists (at least 1) for any custom/newly created tenants
       const adminUser = await this.userModel
         .findOne({ tenantId: tenant._id, roleKey: RoleKey.TENANT_ADMIN })
         .exec();
       if (!adminUser) {
-        const adminEmail =
-          tenant.slug === 'saffron-hearth'
-            ? 'admin@saffronhearth.com'
-            : tenant.slug === 'noir-bean-kitchens'
-              ? 'admin@noirbean.com'
-              : `admin@${tenant.slug}.restroos.com`;
+        const adminEmail = `admin@${tenant.slug}.restroos.com`;
         const emailExists = await this.userModel.findOne({ email: adminEmail }).lean().exec();
         await this.userModel.create({
           tenantId: tenant._id,
           branchId: flagshipBranch?._id,
-          name: tenant.slug === 'saffron-hearth' ? 'Aria Sterling' : `${tenant.name} Admin`,
+          name: `${tenant.name} Admin`,
           email: emailExists ? `admin.${String(tenant._id).slice(-5)}@restroos.com` : adminEmail,
-          passwordHash: carriedHash,
+          passwordHash: hashPassword(envPasscode || 'AdminPass#2026'),
           roleKey: RoleKey.TENANT_ADMIN,
           isActive: true,
           isOwner: false,
           isEmailVerified: true,
         });
-      }
-
-      // Seed branch-scoped role accounts for saffron-hearth so all 8 roles are testable
-      if (tenant.slug === 'saffron-hearth' && branches.length > 0) {
-        const branch1 = branches[0]!;
-        const branch2 = branches[1] ?? branches[0]!;
-        const branch3 = branches[2] ?? branches[0]!;
-        const sampleStaff = [
-          {
-            email: 'gm@saffronhearth.com',
-            name: 'Sienna Brooks',
-            roleKey: RoleKey.GENERAL_MANAGER,
-            branchId: branch1._id,
-          },
-          {
-            email: 'cashier@saffronhearth.com',
-            name: 'Lucas Meyer',
-            roleKey: RoleKey.CASHIER_POS,
-            branchId: branch1._id,
-          },
-          {
-            email: 'hr@saffronhearth.com',
-            name: 'Priya Sharma',
-            roleKey: RoleKey.HR_PAYROLL,
-            branchId: branch2._id,
-          },
-          {
-            email: 'delivery@saffronhearth.com',
-            name: 'Devon Ortiz',
-            roleKey: RoleKey.DELIVERY_LEAD,
-            branchId: branch3._id,
-          },
-        ];
-        for (const staff of sampleStaff) {
-          const exists = await this.userModel.findOne({ email: staff.email }).lean().exec();
-          if (!exists) {
-            await this.userModel.create({
-              tenantId: tenant._id,
-              branchId: staff.branchId,
-              name: staff.name,
-              email: staff.email,
-              passwordHash: carriedHash,
-              roleKey: staff.roleKey,
-              isActive: true,
-              isEmailVerified: true,
-            });
-          }
-        }
       }
     }
 

@@ -1,3 +1,4 @@
+import { ALL_BRANCH_ROLES, RoleKey } from '@restro/shared';
 import { configureStore } from '@reduxjs/toolkit';
 import { type TypedUseSelectorHook, useDispatch, useSelector } from 'react-redux';
 import { bindStoreGetters } from '../services/api';
@@ -13,7 +14,33 @@ export const store = configureStore({
 
 bindStoreGetters(
   () => store.getState().auth.token,
-  () => store.getState().workspace.tenant?._id ?? store.getState().auth.user?.tenantId ?? null,
+  () => {
+    const state = store.getState();
+    const user = state.auth.user;
+    if (user?.roleKey === RoleKey.SUPER_ADMIN) {
+      if (state.workspace.platformMode || !state.workspace.tenant?._id) {
+        return '__PLATFORM__';
+      }
+      return state.workspace.tenant._id;
+    }
+    return state.workspace.tenant?._id ?? user?.tenantId ?? null;
+  },
+  () => {
+    const state = store.getState();
+    const user = state.auth.user;
+    if (!user) return null;
+    if (user.roleKey === RoleKey.SUPER_ADMIN && (state.workspace.platformMode || !state.workspace.tenant?._id)) {
+      return null;
+    }
+    const hasAll =
+      typeof user.hasAllBranchAccess === 'boolean'
+        ? user.hasAllBranchAccess
+        : ALL_BRANCH_ROLES.includes(user.roleKey);
+    if (hasAll) {
+      return state.workspace.activeBranchId || 'ALL';
+    }
+    return user.branchId || state.workspace.activeBranchId || null;
+  },
 );
 
 export type AppDispatch = typeof store.dispatch;

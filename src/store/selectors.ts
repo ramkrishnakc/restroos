@@ -20,6 +20,9 @@ export const selectIsSuperAdmin = (state: RootState) =>
   state.auth.user?.roleKey === RoleKey.SUPER_ADMIN ||
   Boolean(state.auth.user?.permissions?.includes('platform:manage'));
 
+export const selectIsPlatformMode = (state: RootState) =>
+  selectIsSuperAdmin(state) && (state.workspace.platformMode || !state.workspace.tenant?._id);
+
 export const selectHasAllBranchAccess = (state: RootState) => {
   const user = state.auth.user;
   if (!user) return false;

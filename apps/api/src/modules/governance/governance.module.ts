@@ -63,6 +63,7 @@ export class GovernanceService {
     resourceId?: string;
     summary: string;
   }): Promise<void> {
+    if (!params.tenantId || !Types.ObjectId.isValid(params.tenantId)) return;
     await this.auditModel.create({
       tenantId: new Types.ObjectId(params.tenantId),
       actorName: params.actorName,
@@ -120,7 +121,10 @@ export class GovernanceService {
       'severity',
       'isRead',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(tenantId) };
+    const hasTenant = Boolean(tenantId && Types.ObjectId.isValid(tenantId));
+    const filter: Record<string, unknown> = hasTenant
+      ? { tenantId: new Types.ObjectId(tenantId) }
+      : {};
     if (query.unreadOnly === 'true') filter.isRead = false;
     const statusFilter = asCleanString(query.status, 30);
     if (statusFilter === 'Unread') filter.isRead = false;
@@ -130,35 +134,35 @@ export class GovernanceService {
       const rx = new RegExp(escapeRegExp(search), 'i');
       filter.$or = [{ title: rx }, { message: rx }, { module: rx }];
     }
+    const unreadFilter = hasTenant
+      ? { tenantId: new Types.ObjectId(tenantId), isRead: false }
+      : { isRead: false };
     const [items, total, unreadCount] = await Promise.all([
       this.notifModel.find(filter).sort(sortObj).skip(skip).limit(limit).lean().exec(),
       this.notifModel.countDocuments(filter).exec(),
-      this.notifModel
-        .countDocuments({ tenantId: new Types.ObjectId(tenantId), isRead: false })
-        .exec(),
+      this.notifModel.countDocuments(unreadFilter).exec(),
     ]);
     return { items, unreadCount, meta: buildPaginationMeta(page, limit, total) };
   }
 
   async markNotificationRead(tenantId: string, id: string) {
     if (!Types.ObjectId.isValid(id)) return null;
+    const filter: Record<string, unknown> = { _id: new Types.ObjectId(id) };
+    if (tenantId && Types.ObjectId.isValid(tenantId)) {
+      filter.tenantId = new Types.ObjectId(tenantId);
+    }
     return this.notifModel
-      .findOneAndUpdate(
-        { _id: new Types.ObjectId(id), tenantId: new Types.ObjectId(tenantId) },
-        { $set: { isRead: true } },
-        { returnDocument: 'after' }
-      )
+      .findOneAndUpdate(filter, { $set: { isRead: true } }, { returnDocument: 'after' })
       .lean()
       .exec();
   }
 
   async markAllNotificationsRead(tenantId: string) {
-    await this.notifModel
-      .updateMany(
-        { tenantId: new Types.ObjectId(tenantId), isRead: false },
-        { $set: { isRead: true } }
-      )
-      .exec();
+    const filter: Record<string, unknown> = { isRead: false };
+    if (tenantId && Types.ObjectId.isValid(tenantId)) {
+      filter.tenantId = new Types.ObjectId(tenantId);
+    }
+    await this.notifModel.updateMany(filter, { $set: { isRead: true } }).exec();
     return { ok: true };
   }
 
@@ -171,7 +175,10 @@ export class GovernanceService {
       'resource',
       'summary',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(tenantId) };
+    const hasTenant = Boolean(tenantId && Types.ObjectId.isValid(tenantId));
+    const filter: Record<string, unknown> = hasTenant
+      ? { tenantId: new Types.ObjectId(tenantId) }
+      : {};
     const actionFilter = asCleanString(query.status, 40);
     if (actionFilter && actionFilter !== 'All') filter.action = actionFilter;
     if (search) {
@@ -200,9 +207,10 @@ export class GovernanceService {
       'route',
       'latencyMs',
     ]);
-    const filter: Record<string, unknown> = {
-      $or: [{ tenantId: new Types.ObjectId(tenantId) }, { tenantId: { $exists: false } }],
-    };
+    const hasTenant = Boolean(tenantId && Types.ObjectId.isValid(tenantId));
+    const filter: Record<string, unknown> = hasTenant
+      ? { $or: [{ tenantId: new Types.ObjectId(tenantId) }, { tenantId: { $exists: false } }] }
+      : {};
     const level = asCleanString(query.status, 20);
     if (level && level !== 'All') filter.level = level;
     if (search) {

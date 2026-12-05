@@ -112,6 +112,15 @@ export class FinanceController {
     @Inject(GovernanceService) private readonly governanceService: GovernanceService
   ) {}
 
+  private requireTenantId(auth: AuthenticatedContext): Types.ObjectId {
+    if (!auth.activeTenantId || !Types.ObjectId.isValid(auth.activeTenantId)) {
+      throw new BadRequestException(
+        'Select a tenant workspace before accessing tenant financial records.'
+      );
+    }
+    return new Types.ObjectId(auth.activeTenantId);
+  }
+
   private branchScope(auth: AuthenticatedContext, requestedBranchId?: unknown): string | undefined {
     const clean = asCleanString(requestedBranchId, 64);
     if (!auth.hasAllBranchAccess && auth.enforcedBranchId) {
@@ -195,9 +204,148 @@ export class FinanceController {
     @Query('branchId') branchId?: string,
     @Query('perspective') perspective?: string
   ) {
-    const effectivePerspective = this.resolveDashboardPerspective(auth, perspective);
+    const isPlatformMode = auth.isSuperAdmin && !auth.activeTenantId;
+    const effectivePerspective = isPlatformMode
+      ? RoleKey.SUPER_ADMIN
+      : this.resolveDashboardPerspective(auth, perspective);
+
+    if (isPlatformMode) {
+      const [
+        userDoc,
+        allTenants,
+        allSubs,
+        allTickets,
+        activeBroadcasts,
+        platformUsersCount,
+        globalSettings,
+        allBranches,
+        allUsers,
+        allOrdersCount,
+      ] = await Promise.all([
+        this.userModel.findById(auth.userId).select('dashboardConfigs').lean().exec(),
+        this.tenantModel.find().sort({ createdAt: -1 }).lean().exec(),
+        this.subModel.find().lean().exec(),
+        this.supportTicketModel.find().sort({ createdAt: -1 }).lean().exec(),
+        this.broadcastModel.find({ isActive: true }).sort({ createdAt: -1 }).lean().exec(),
+        this.userModel.countDocuments().exec(),
+        this.globalSettingsModel.findOne({ key: 'GLOBAL' }).lean().exec(),
+        this.branchModel.find().select('tenantId').lean().exec(),
+        this.userModel.find().select('tenantId').lean().exec(),
+        this.orderModel.countDocuments().exec(),
+      ]);
+
+      const subByTenant = new Map(allSubs.map((s) => [String(s.tenantId), s]));
+      const branchCountMap = new Map<string, number>();
+      for (const b of allBranches) {
+        const k = String(b.tenantId);
+        branchCountMap.set(k, (branchCountMap.get(k) ?? 0) + 1);
+      }
+      const userCountMap = new Map<string, number>();
+      for (const u of allUsers) {
+        if (!u.tenantId) continue;
+        const k = String(u.tenantId);
+        userCountMap.set(k, (userCountMap.get(k) ?? 0) + 1);
+      }
+      const mrr = Number(
+        allSubs
+          .filter((s) => s.status === 'Active' || s.status === 'Trial')
+          .reduce((sum, s) => sum + (s.monthlyPrice || 0), 0)
+          .toFixed(2)
+      );
+      const openTickets = allTickets.filter(
+        (t) => t.status !== 'Resolved' && t.status !== 'Closed'
+      );
+
+      const availableKpis = this.getAvailableKpisForPerspective(auth, RoleKey.SUPER_ADMIN);
+      const savedConfig = userDoc?.dashboardConfigs?.[RoleKey.SUPER_ADMIN];
+      const preferences = this.normalizePreference(
+        savedConfig,
+        availableKpis.map((k) => k.id)
+      );
+
+      return {
+        platformMode: true,
+        perspective: RoleKey.SUPER_ADMIN,
+        branchScoped: false,
+        scopedBranchId: null,
+        availableKpis,
+        preferences,
+        platform: {
+          totalTenants: allTenants.length,
+          activeTenants: allTenants.filter((t) => t.status === 'Active').length,
+          suspendedTenants: allTenants.filter((t) => t.status === 'Suspended').length,
+          trialTenants: allTenants.filter((t) => t.status === 'Trial').length,
+          mrr,
+          openTickets: openTickets.length,
+          urgentTickets: openTickets.filter((t) => t.priority === 'Urgent').length,
+          activeBroadcasts: activeBroadcasts.length,
+          totalUsers: platformUsersCount,
+          totalBranches: allBranches.length,
+          totalOrders: allOrdersCount,
+          systemHealth: this.mongoConnection.readyState === 1 ? 'Healthy' : 'Degraded',
+          maintenanceMode: Boolean(globalSettings?.maintenanceMode),
+          recentTickets: allTickets.slice(0, 6),
+          activeBroadcastList: activeBroadcasts.slice(0, 5),
+          tenantHealthList: allTenants.slice(0, 12).map((t) => {
+            const tid = String(t._id);
+            const sub = subByTenant.get(tid);
+            return {
+              _id: tid,
+              name: t.name,
+              slug: t.slug,
+              venueType: t.venueType,
+              currency: t.currency,
+              status: t.status,
+              subscriptionPlan: t.subscriptionPlan,
+              monthlyPrice: sub?.monthlyPrice ?? 0,
+              branchCount: branchCountMap.get(tid) ?? 0,
+              userCount: userCountMap.get(tid) ?? 0,
+            };
+          }),
+        },
+        summary: {
+          totalRevenue: mrr,
+          orderCount: allOrdersCount,
+          avgTicket: 0,
+          branchCount: allBranches.length,
+          userCount: platformUsersCount,
+          roleCount: 0,
+          enabledIntegrations: 0,
+          occupiedTables: 0,
+          totalTables: 0,
+          upcomingReservations: 0,
+          activeKdsTickets: 0,
+          productionBatchCount: 0,
+          cateringEventCount: 0,
+          lowStockCount: 0,
+          pendingPoCount: 0,
+          retailItemCount: 0,
+          activeStaffCount: 0,
+          pendingLeaveCount: 0,
+          totalPayrollPending: 0,
+          flaggedReconciliations: 0,
+          capturedPaymentsTotal: 0,
+          activeDeliveries: 0,
+          deliveredCount: 0,
+          onlineOrderCount: 0,
+          customerCount: 0,
+        },
+        branchBreakdown: [],
+        channelBreakdown: [],
+        paymentSplit: [],
+        topItems: [],
+        recentOrders: [],
+        kdsQueue: [],
+        lowStockAlerts: [],
+        activeBatches: [],
+        pendingLeaves: [],
+        activeDeliveryList: [],
+        accountHighlights: [],
+      };
+    }
+
     const scopedBranchId = this.branchScope(auth, branchId);
-    const tenantObj = new Types.ObjectId(auth.activeTenantId);
+    const tenantObj = this.requireTenantId(auth);
     const branchMatch = scopedBranchId ? { branchId: new Types.ObjectId(scopedBranchId) } : {};
 
     const [
@@ -419,6 +567,43 @@ export class FinanceController {
       };
     }
 
+    const branchOrderStats = new Map<string, { orderCount: number; revenue: number }>();
+    for (const o of orders) {
+      const bid = String(o.branchId);
+      const cur = branchOrderStats.get(bid) ?? { orderCount: 0, revenue: 0 };
+      cur.orderCount += 1;
+      cur.revenue = Number((cur.revenue + (o.totalAmount || 0)).toFixed(2));
+      branchOrderStats.set(bid, cur);
+    }
+    const branchTableStats = new Map<string, { totalTables: number; occupiedTables: number }>();
+    for (const t of tables) {
+      const bid = String(t.branchId);
+      const cur = branchTableStats.get(bid) ?? { totalTables: 0, occupiedTables: 0 };
+      cur.totalTables += 1;
+      if (t.status === 'Occupied') cur.occupiedTables += 1;
+      branchTableStats.set(bid, cur);
+    }
+
+    const branchBreakdown = branches.map((b) => {
+      const bid = String(b._id);
+      const oStats = branchOrderStats.get(bid) ?? { orderCount: 0, revenue: 0 };
+      const tStats = branchTableStats.get(bid) ?? { totalTables: 0, occupiedTables: 0 };
+      return {
+        _id: bid,
+        name: b.name,
+        code: b.code,
+        status: b.status,
+        managerName: b.managerName,
+        seatingCapacity: b.seatingCapacity,
+        isFlagship: Boolean(b.isFlagship),
+        orderCount: oStats.orderCount,
+        revenue: oStats.revenue,
+        totalTables: tStats.totalTables,
+        occupiedTables: tStats.occupiedTables,
+        isSelected: scopedBranchId === bid,
+      };
+    });
+
     const availableKpis = this.getAvailableKpisForPerspective(auth, effectivePerspective);
     const savedConfig = userDoc?.dashboardConfigs?.[effectivePerspective];
     const preferences = this.normalizePreference(
@@ -427,6 +612,7 @@ export class FinanceController {
     );
 
     return {
+      platformMode: false,
       perspective: effectivePerspective,
       branchScoped: Boolean(scopedBranchId),
       scopedBranchId: scopedBranchId ?? null,
@@ -460,6 +646,7 @@ export class FinanceController {
         onlineOrderCount,
         customerCount,
       },
+      branchBreakdown,
       channelBreakdown: Array.from(channelTotals.entries()).map(([channel, amount]) => ({
         channel,
         amount,
@@ -585,7 +772,7 @@ export class FinanceController {
       'gateway',
       'status',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = { tenantId: this.requireTenantId(auth) };
     const scopedBranchId = this.branchScope(auth, query.branchId);
     if (scopedBranchId) filter.branchId = new Types.ObjectId(scopedBranchId);
     const status = asCleanString(query.status, 30);
@@ -648,7 +835,7 @@ export class FinanceController {
       ['code', 'name', 'accountType', 'balance', 'status', 'createdAt'],
       'code'
     );
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = { tenantId: this.requireTenantId(auth) };
     const accountType = asCleanString(query.category, 30);
     if (accountType && accountType !== 'All') filter.accountType = accountType;
     if (search) {
@@ -705,7 +892,7 @@ export class FinanceController {
       'reconciledBy',
       'createdAt',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = { tenantId: this.requireTenantId(auth) };
     const scopedBranchId = this.branchScope(auth, query.branchId);
     if (scopedBranchId) filter.branchId = new Types.ObjectId(scopedBranchId);
     const status = asCleanString(query.status, 30);
@@ -808,7 +995,7 @@ export class FinanceController {
       'visitsCount',
       'createdAt',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = { tenantId: this.requireTenantId(auth) };
     const tier = asCleanString(query.status, 30);
     if (tier && tier !== 'All') filter.tier = tier;
     if (search) {
@@ -863,7 +1050,7 @@ export class FinanceController {
       'revenueAttributed',
       'status',
     ]);
-    const filter: Record<string, unknown> = { tenantId: new Types.ObjectId(auth.activeTenantId) };
+    const filter: Record<string, unknown> = { tenantId: this.requireTenantId(auth) };
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.status = status;
     if (search) {

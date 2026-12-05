@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   CanActivate,
   ExecutionContext,
   ForbiddenException,
@@ -59,6 +60,16 @@ const SUSPENDED_MUTATION_ALLOWED_PREFIXES = [
   '/api/platform/settings',
   '/api/platform/roles',
   '/api/platform/subscriptions',
+];
+
+const PLATFORM_MODE_ALLOWED_PREFIXES = [
+  '/api/auth/',
+  '/api/platform/',
+  '/api/finance/dashboard',
+  '/api/governance/notifications',
+  '/api/governance/audit',
+  '/api/governance/logs',
+  '/api/media/',
 ];
 
 @Injectable()
@@ -123,9 +134,12 @@ export class AuthGuard implements CanActivate {
 
     let activeTenantId = user.tenantId ? String(user.tenantId) : '';
     const requestedTenantId = asCleanString(req.headers['x-tenant-id'], 64);
+    const requestPath = (req.originalUrl || req.url || '').split('?')[0] || '';
 
     if (isSuperAdmin) {
-      if (requestedTenantId && Types.ObjectId.isValid(requestedTenantId)) {
+      if (requestedTenantId === '__PLATFORM__') {
+        activeTenantId = '';
+      } else if (requestedTenantId && Types.ObjectId.isValid(requestedTenantId)) {
         const requestedTenant = await this.tenantModel
           .findById(requestedTenantId)
           .select('_id')
@@ -134,8 +148,7 @@ export class AuthGuard implements CanActivate {
         if (requestedTenant) {
           activeTenantId = String(requestedTenant._id);
         }
-      }
-      if (!activeTenantId) {
+      } else if (!activeTenantId) {
         const firstActive =
           (await this.tenantModel
             .findOne({ status: { $ne: 'Suspended' } })
@@ -164,12 +177,20 @@ export class AuthGuard implements CanActivate {
           'This tenant workspace is suspended and frozen. Contact Platform Support.'
         );
       }
+    } else if (!activeTenantId) {
+      const allowedInPlatformMode = PLATFORM_MODE_ALLOWED_PREFIXES.some((prefix) =>
+        requestPath.startsWith(prefix)
+      );
+      if (!allowedInPlatformMode) {
+        throw new BadRequestException(
+          'Platform Super Admin is currently in Global Platform Mode. Select a tenant workspace to access tenant operations.'
+        );
+      }
     } else if (activeTenant?.status === 'Suspended') {
       const method = (req.method || 'GET').toUpperCase();
-      const path = (req.originalUrl || req.url || '').split('?')[0] || '';
       const isMutation = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method);
       const isAllowedOnFrozen = SUSPENDED_MUTATION_ALLOWED_PREFIXES.some((prefix) =>
-        path.startsWith(prefix)
+        requestPath.startsWith(prefix)
       );
       if (isMutation && !isAllowedOnFrozen) {
         throw new ForbiddenException(
@@ -181,7 +202,35 @@ export class AuthGuard implements CanActivate {
     const hasAllBranchAccess = ALL_BRANCH_ROLES.includes(user.roleKey);
     let resolvedBranchId = user.branchId ? String(user.branchId) : undefined;
 
-    if (!hasAllBranchAccess && activeTenantId) {
+    if (hasAllBranchAccess) {
+      if (!activeTenantId) {
+        resolvedBranchId = undefined;
+      } else {
+        const requestedBranchId = asCleanString(req.headers['x-branch-id'], 64);
+        if (requestedBranchId === 'ALL') {
+          resolvedBranchId = undefined;
+        } else if (requestedBranchId && Types.ObjectId.isValid(requestedBranchId)) {
+          const validBranch = await this.branchModel
+            .findOne({
+              _id: new Types.ObjectId(requestedBranchId),
+              tenantId: new Types.ObjectId(activeTenantId),
+            })
+            .select('_id')
+            .lean()
+            .exec();
+          if (validBranch) {
+            resolvedBranchId = String(validBranch._id);
+            if (
+              req.query &&
+              typeof req.query === 'object' &&
+              !asCleanString((req.query as Record<string, unknown>).branchId, 64)
+            ) {
+              (req.query as Record<string, unknown>).branchId = resolvedBranchId;
+            }
+          }
+        }
+      }
+    } else if (activeTenantId) {
       if (!resolvedBranchId) {
         const fallbackBranch = await this.branchModel
           .findOne({ tenantId: new Types.ObjectId(activeTenantId) })
@@ -192,6 +241,17 @@ export class AuthGuard implements CanActivate {
         if (fallbackBranch) {
           resolvedBranchId = String(fallbackBranch._id);
         }
+      }
+
+      const headerBranchId = asCleanString(req.headers['x-branch-id'], 64);
+      if (
+        headerBranchId &&
+        headerBranchId !== 'ALL' &&
+        Types.ObjectId.isValid(headerBranchId) &&
+        resolvedBranchId &&
+        headerBranchId !== resolvedBranchId
+      ) {
+        throw new ForbiddenException('Access is restricted to your assigned branch.');
       }
 
       const queryBranchId = asCleanString(

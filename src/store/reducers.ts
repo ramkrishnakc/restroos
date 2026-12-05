@@ -55,6 +55,7 @@ export function authReducer(state: AuthState = initialAuthState, action: { type:
 }
 
 export interface WorkspaceState {
+  platformMode: boolean;
   tenant: TenantRecord | null;
   tenants: TenantRecord[];
   branches: BranchRecord[];
@@ -65,6 +66,7 @@ export interface WorkspaceState {
 }
 
 const initialWorkspaceState: WorkspaceState = {
+  platformMode: false,
   tenant: null,
   tenants: [],
   branches: [],
@@ -88,6 +90,7 @@ export function workspaceReducer(
   switch (action.type) {
     case WORKSPACE_SET_CONTEXT: {
       const p = action.payload as {
+        platformMode?: boolean;
         tenant: TenantRecord | null;
         tenants?: TenantRecord[];
         branches: BranchRecord[];
@@ -95,6 +98,7 @@ export function workspaceReducer(
       };
       return {
         ...state,
+        platformMode: typeof p.platformMode === 'boolean' ? p.platformMode : state.platformMode,
         tenant: p.tenant,
         tenants: p.tenants ?? state.tenants,
         branches: p.branches,
