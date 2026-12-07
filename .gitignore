@@ -9,7 +9,7 @@ coverage/
 dist-api/
 uploads/
 upload/
-package-lock.json
+# package-lock.json
 .mongo-data/
 .mongo-init.js
 .mongo-data-rs/
