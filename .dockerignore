@@ -1,0 +1,40 @@
+# Dependencies (prevents host Mac/Windows binaries from overwriting container Linux binaries)
+node_modules
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.pnpm-store
+
+# Local storage & uploads (handled via Docker Compose volumes instead)
+uploads/
+storage/
+
+# Build outputs & caches
+dist/
+build/
+.next/
+.nuxt/
+.output/
+.cache/
+
+# Environment & secrets (passed via docker-compose.yml environment variables)
+.env
+.env.*
+!.env.example
+
+# Git & IDE files
+.git
+.gitignore
+.vscode
+.idea
+.DS_Store
+
+# Docker files
+Dockerfile*
+docker-compose*
+.dockerignore
+
+# Mongo files (handled via Docker Compose volumes instead)
+.mongo-data/
+.mongo-init.js
+.mongo-data-rs/

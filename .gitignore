@@ -7,8 +7,9 @@ coverage/
 .env*
 !.env.example
 dist-api/
-.mongo-data/
-.mongo-data-rs/
 uploads/
 upload/
 package-lock.json
+.mongo-data/
+.mongo-init.js
+.mongo-data-rs/
