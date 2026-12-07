@@ -1,9 +1,12 @@
 import type { PaginationMeta } from '@restro/shared';
-import { Download, Lock, Shield, ShieldAlert, Trash2, Upload } from 'lucide-react';
+import { Download, Lock, Shield, Trash2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { ConfirmModal } from '../components/ui/ConfirmModal';
 import { DataTable } from '../components/ui/DataTable';
+import { FieldLabel, FormErrorAlert } from '../components/ui/FormErrorAlert';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
+import { useToast } from '../components/ui/ToastContext';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import {
@@ -65,6 +68,7 @@ export function FilesPage() {
   const activeBranchId = useAppSelector(selectActiveBranchId);
   const hasAllBranchAccess = useAppSelector(selectHasAllBranchAccess);
   const canWrite = useAppSelector((s) => selectHasPermission(s, 'files:write'));
+  const { showToast } = useToast();
 
   const [rows, setRows] = useState<FileRow[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>();
@@ -75,7 +79,10 @@ export function FilesPage() {
   const [branchFilter, setBranchFilter] = useState<string>('ALL');
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
-  const [banner, setBanner] = useState<{ type: 'error' | 'success'; text: string } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  // Confirm delete modal state
+  const [deletingFile, setDeletingFile] = useState<FileRow | null>(null);
 
   const [accessOptions, setAccessOptions] = useState<AccessOptionsResponse>({
     canManageAccess: false,
@@ -152,10 +159,12 @@ export function FilesPage() {
         }
       })
       .catch((err) => {
-        setBanner({ type: 'error', text: getApiError(err, 'Failed to load tenant files.') });
+        const msg = getApiError(err, 'Failed to load tenant files.');
+        setFormError(msg);
+        showToast(msg, 'error');
       })
       .finally(() => setLoading(false));
-  }, [page, search, folderFilter, effectiveBranchFilter, sortBy, sortOrder]);
+  }, [page, search, folderFilter, effectiveBranchFilter, sortBy, sortOrder, showToast]);
 
   useEffect(() => {
     loadAccessOptions();
@@ -192,9 +201,13 @@ export function FilesPage() {
 
   const handleUpload = async (e: FormEvent) => {
     e.preventDefault();
-    if (!selectedFile || !canWrite) return;
+    if (!selectedFile || !canWrite) {
+      setFormError('Please select a file to upload.');
+      showToast('Please select a file to upload.', 'warn' as any);
+      return;
+    }
     setUploading(true);
-    setBanner(null);
+    setFormError(null);
     try {
       const formData = new FormData();
       formData.append('file', selectedFile);
@@ -214,7 +227,8 @@ export function FilesPage() {
       await apiClient.post('/supply/files/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' },
       });
-      setBanner({ type: 'success', text: `Uploaded "${selectedFile.name}" successfully.` });
+      const msg = `Uploaded "${selectedFile.name}" successfully.`;
+      showToast(msg, 'success');
       setSelectedFile(null);
       setUploadRoles([]);
       setUploadUsers([]);
@@ -222,25 +236,29 @@ export function FilesPage() {
       setUploadVisibility('ALL_TENANT');
       loadFiles();
     } catch (err) {
-      setBanner({ type: 'error', text: getApiError(err, 'Failed to upload file.') });
+      const msg = getApiError(err, 'Failed to upload file.');
+      setFormError(msg);
+      showToast(msg, 'error');
     } finally {
       setUploading(false);
     }
   };
 
-  const handleDelete = async (row: FileRow) => {
-    setBanner(null);
+  const handleDeleteConfirmed = async () => {
+    if (!deletingFile) return;
     try {
-      await apiClient.delete(`/supply/files/${row._id}`);
-      setBanner({ type: 'success', text: `Deleted "${row.originalName}".` });
+      await apiClient.delete(`/supply/files/${deletingFile._id}`);
+      const msg = `Deleted "${deletingFile.originalName}".`;
+      showToast(msg, 'success');
+      setDeletingFile(null);
       loadFiles();
     } catch (err) {
-      setBanner({ type: 'error', text: getApiError(err, 'Unable to delete file.') });
+      const msg = getApiError(err, 'Unable to delete file.');
+      showToast(msg, 'error');
     }
   };
 
   const handleDownload = async (row: FileRow) => {
-    setBanner(null);
     try {
       const res = await apiClient.get(row.publicUrl.replace('/api', ''), { responseType: 'blob' });
       const url = URL.createObjectURL(res.data as Blob);
@@ -252,7 +270,8 @@ export function FilesPage() {
       a.remove();
       URL.revokeObjectURL(url);
     } catch (err) {
-      setBanner({ type: 'error', text: getApiError(err, 'You do not have permission to download this file.') });
+      const msg = getApiError(err, 'You do not have permission to download this file.');
+      showToast(msg, 'error');
     }
   };
 
@@ -270,7 +289,7 @@ export function FilesPage() {
     e.preventDefault();
     if (!editingFile) return;
     setSavingAccess(true);
-    setBanner(null);
+    setFormError(null);
     try {
       await apiClient.patch(`/supply/files/${editingFile._id}/access`, {
         folder: editFolder,
@@ -280,11 +299,14 @@ export function FilesPage() {
         allowedUserIds: editVisibility === 'ROLE_AND_USER' ? editUsers : [],
         allowedPermissions: editVisibility === 'ROLE_AND_USER' ? editPermissions : [],
       });
-      setBanner({ type: 'success', text: `Updated access policy for "${editingFile.originalName}".` });
+      const msg = `Updated access policy for "${editingFile.originalName}".`;
+      showToast(msg, 'success');
       setEditingFile(null);
       loadFiles();
     } catch (err) {
-      setBanner({ type: 'error', text: getApiError(err, 'Failed to update file access policy.') });
+      const msg = getApiError(err, 'Failed to update file access policy.');
+      setFormError(msg);
+      showToast(msg, 'error');
     } finally {
       setSavingAccess(false);
     }
@@ -332,23 +354,7 @@ export function FilesPage() {
         }
       />
 
-      {banner && (
-        <div
-          className={`flex items-center justify-between px-4 py-3 rounded-xl border text-xs font-medium ${
-            banner.type === 'error'
-              ? 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-900 text-rose-700 dark:text-rose-300'
-              : 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-900 text-emerald-700 dark:text-emerald-300'
-          }`}
-        >
-          <span className="inline-flex items-center gap-2">
-            {banner.type === 'error' && <ShieldAlert className="w-4 h-4 shrink-0" />}
-            {banner.text}
-          </span>
-          <button type="button" onClick={() => setBanner(null)} className="underline ml-4">
-            Dismiss
-          </button>
-        </div>
-      )}
+       <FormErrorAlert error={formError} />
 
       {canWrite && (
         <form
@@ -357,7 +363,7 @@ export function FilesPage() {
         >
           <div className="grid grid-cols-1 md:grid-cols-5 gap-3 items-end">
             <div className="md:col-span-2">
-              <label className="block text-xs font-medium mb-1.5">Select File (max 10 MB)</label>
+              <FieldLabel label="Select File (max 10 MB)" required />
               <input
                 type="file"
                 onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
@@ -365,7 +371,7 @@ export function FilesPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1.5">Folder</label>
+              <FieldLabel label="Folder" required />
               <select
                 value={folder}
                 onChange={(e) => setFolder(e.target.value)}
@@ -378,7 +384,7 @@ export function FilesPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1.5">Branch Scope</label>
+              <FieldLabel label="Branch Scope" />
               <select
                 value={uploadBranchId}
                 disabled={!hasAllBranchAccess}
@@ -394,7 +400,7 @@ export function FilesPage() {
               </select>
             </div>
             <div>
-              <label className="block text-xs font-medium mb-1.5">Storage Adapter</label>
+              <FieldLabel label="Storage Adapter" />
               <select
                 value={storageProvider}
                 onChange={(e) => setStorageProvider(e.target.value as 'local' | 'cloud')}
@@ -605,7 +611,7 @@ export function FilesPage() {
                   {canDelete && (
                     <button
                       type="button"
-                      onClick={() => void handleDelete(r)}
+                      onClick={() => setDeletingFile(r)}
                       className="text-xs text-red-600 inline-flex items-center gap-1 hover:underline"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -740,6 +746,16 @@ export function FilesPage() {
           </form>
         )}
       </Modal>
+
+      <ConfirmModal
+        isOpen={Boolean(deletingFile)}
+        title="Delete File"
+        message={`Are you sure you want to permanently delete "${deletingFile?.originalName}"? This action cannot be undone.`}
+        confirmLabel="Delete File"
+        isDestructive={true}
+        onConfirm={() => void handleDeleteConfirmed()}
+        onClose={() => setDeletingFile(null)}
+      />
     </div>
   );
 }
