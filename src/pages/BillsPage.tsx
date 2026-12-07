@@ -16,6 +16,7 @@ import { PaymentSettlementModal } from '../components/billing/PaymentSettlementM
 import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { DataTable, type DataColumn } from '../components/ui/DataTable';
 import { PageHeader } from '../components/ui/PageHeader';
+import { isFeatureHidden } from '../config/hiddenFeatures';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import {
@@ -308,13 +309,15 @@ export function BillsPage() {
         subtitle="Open any guest bill to collect payment, split checks between guests, or print Estimated and IRD tax bills (58mm / 80mm / A4)."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            <Link
-              to="/pos"
-              className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg whitespace-nowrap"
-            >
-              <Receipt className="w-3.5 h-3.5" />
-              <span>New POS Order</span>
-            </Link>
+            {!isFeatureHidden('/pos') && (
+              <Link
+                to="/pos"
+                className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg whitespace-nowrap"
+              >
+                <Receipt className="w-3.5 h-3.5" />
+                <span>New POS Order</span>
+              </Link>
+            )}
             {canKitchen && (
               <Link
                 to="/kitchen"

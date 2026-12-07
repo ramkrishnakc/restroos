@@ -18,6 +18,8 @@ export const HIDDEN_FEATURE_PREFIXES: readonly string[] = [
   '/accounting', // 13. Accounting features (Overview, Ledgers, CoA, Invoices, Journals, Periods, Taxes)
   '/production', // 14. Production & Prep
   '/catering', // 15. Catering Events
+  '/payroll', // 16. Payroll Management
+  '/procurement', // 17. Procurement & POs
 ];
 
 export function isFeatureHidden(path: string): boolean {

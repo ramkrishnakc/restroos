@@ -479,16 +479,16 @@ function getRoleIdentity(
         badgeLabel: 'Cashier & POS · Front Counter',
         badgeClass: 'bg-teal-100 text-teal-800 dark:bg-teal-950/70 dark:text-teal-200 border-teal-200 dark:border-teal-800',
         sidebarAccent: 'border-l-4 border-l-teal-600',
-        ctaLabel: 'Open POS',
-        ctaPath: '/pos',
+        ctaLabel: isFeatureHidden('/pos') ? 'Orders' : 'Open POS',
+        ctaPath: isFeatureHidden('/pos') ? '/orders' : '/pos',
       };
     case RoleKey.HR_PAYROLL:
       return {
         badgeLabel: 'HR & Payroll · People & Ledger',
         badgeClass: 'bg-rose-100 text-rose-800 dark:bg-rose-950/70 dark:text-rose-200 border-rose-200 dark:border-rose-800',
         sidebarAccent: 'border-l-4 border-l-rose-600',
-        ctaLabel: 'Run Payroll',
-        ctaPath: '/payroll',
+        ctaLabel: isFeatureHidden('/payroll') ? 'Dashboard' : 'Run Payroll',
+        ctaPath: isFeatureHidden('/payroll') ? '/' : '/payroll',
       };
     case RoleKey.DELIVERY_LEAD:
       return {

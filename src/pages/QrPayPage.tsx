@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { isFeatureHidden } from '../config/hiddenFeatures';
 import { apiClient } from '../services/api';
 
 type ScanPayMethod = 'QR Payment' | 'Mobile Banking' | 'Bank Transfer';
@@ -123,10 +124,10 @@ export function QrPayPage() {
                 </div>
               </div>
               <Link
-                to="/pos"
+                to={isFeatureHidden('/pos') ? '/orders' : '/pos'}
                 className="inline-block px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg"
               >
-                Return to Terminal
+                {isFeatureHidden('/pos') ? 'Return to Orders' : 'Return to Terminal'}
               </Link>
             </div>
           ) : session.status === 'Expired' || session.status === 'Cancelled' ? (

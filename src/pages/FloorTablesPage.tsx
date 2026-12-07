@@ -26,6 +26,7 @@ import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
+import { isFeatureHidden } from '../config/hiddenFeatures';
 import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
 import { enqueueOfflineMutationAction } from '../store/actions';
@@ -1633,7 +1634,7 @@ export function FloorTablesPage() {
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                {canPos && (
+                {canPos && !isFeatureHidden('/pos') && (
                   <Link
                     to={`/pos?serviceType=Dine-In&table=${encodeURIComponent(inspectTable.tableNumber)}`}
                     className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap"

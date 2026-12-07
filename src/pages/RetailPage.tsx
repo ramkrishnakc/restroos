@@ -37,6 +37,7 @@ import { DataTable } from '../components/ui/DataTable';
 import { ImageUploadField } from '../components/ui/ImageUploadField';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
+import { isFeatureHidden } from '../config/hiddenFeatures';
 import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
 import { posAddCartItemAction } from '../store/actions';
@@ -1209,14 +1210,16 @@ export function RetailPage() {
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => pushItemToMainPos(item)}
-                        className="btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md"
-                      >
-                        <ShoppingCart className="w-3 h-3" />
-                        <span>POS</span>
-                      </button>
+                      {!isFeatureHidden('/pos') && (
+                        <button
+                          type="button"
+                          onClick={() => pushItemToMainPos(item)}
+                          className="btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md"
+                        >
+                          <ShoppingCart className="w-3 h-3" />
+                          <span>POS</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -1944,14 +1947,16 @@ export function RetailPage() {
                     >
                       Delete
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => pushBundleToMainPos(bnd)}
-                      className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md"
-                    >
-                      <ShoppingCart className="w-3 h-3" />
-                      <span>Sell Bundle in POS</span>
-                    </button>
+                    {!isFeatureHidden('/pos') && (
+                      <button
+                        type="button"
+                        onClick={() => pushBundleToMainPos(bnd)}
+                        className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-md"
+                      >
+                        <ShoppingCart className="w-3 h-3" />
+                        <span>Sell Bundle in POS</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ))}

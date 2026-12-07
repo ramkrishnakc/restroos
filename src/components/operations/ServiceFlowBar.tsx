@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { isFeatureHidden } from '../../config/hiddenFeatures';
 import { apiClient } from '../../services/api';
 import { useAppSelector } from '../../store';
 import {
@@ -193,7 +194,7 @@ export function ServiceFlowBar({ currentStage, refreshTrigger }: ServiceFlowBarP
       visible: canPos,
       metric: 'Tax receipts',
     },
-  ].filter((s) => s.visible);
+  ].filter((s) => s.visible && !isFeatureHidden(s.to));
 
   if (steps.length === 0) return null;
 

@@ -1127,15 +1127,19 @@ export function DashboardPage() {
                           to={
                             activePerspective === RoleKey.CHEF_KITCHEN
                               ? '/kitchen'
-                              : activePerspective === RoleKey.HR_PAYROLL
+                              : activePerspective === RoleKey.HR_PAYROLL && !isFeatureHidden('/payroll')
                                 ? '/payroll'
-                                : activePerspective === RoleKey.DELIVERY_LEAD && !isFeatureHidden('/delivery')
-                                  ? '/delivery'
-                                  : activePerspective === RoleKey.DELIVERY_LEAD
-                                    ? '/orders'
-                                    : activePerspective === RoleKey.CASHIER_POS
-                                      ? '/pos'
-                                      : '/reports'
+                                : activePerspective === RoleKey.HR_PAYROLL
+                                  ? '/reports'
+                                  : activePerspective === RoleKey.DELIVERY_LEAD && !isFeatureHidden('/delivery')
+                                    ? '/delivery'
+                                    : activePerspective === RoleKey.DELIVERY_LEAD
+                                      ? '/orders'
+                                      : activePerspective === RoleKey.CASHIER_POS && !isFeatureHidden('/pos')
+                                        ? '/pos'
+                                        : activePerspective === RoleKey.CASHIER_POS
+                                          ? '/orders'
+                                          : '/reports'
                           }
                           className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
                         >
