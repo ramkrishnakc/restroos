@@ -6,6 +6,7 @@ import {
 } from '@restro/shared';
 import {
   CheckCircle2,
+  ChefHat,
   ClipboardList,
   CreditCard,
   Eye,
@@ -15,15 +16,18 @@ import {
   Plus,
   Printer,
   QrCode,
+  Receipt,
   RotateCcw,
   Split,
   Trash2,
   XCircle,
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { BillSplitModal } from '../components/billing/BillSplitModal';
 import { IrdBillModal } from '../components/billing/IrdBillModal';
 import { PaymentSettlementModal } from '../components/billing/PaymentSettlementModal';
+import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { DataTable, type DataColumn } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -34,6 +38,7 @@ import {
   selectActiveBranchId,
   selectActiveTenant,
   selectBranches,
+  selectHasPermission,
 } from '../store/selectors';
 import { useCurrency } from '../utils/currency';
 
@@ -169,11 +174,13 @@ function getStatusBadgeClass(status: string): string {
 }
 
 export function OrdersPage() {
+  const [searchParams] = useSearchParams();
   const tenant = useAppSelector(selectActiveTenant);
   const branches = useAppSelector(selectBranches);
   const activeBranchId = useAppSelector(selectActiveBranchId);
   const activeBranch = useAppSelector(selectActiveBranch);
   const effectiveBranchId = activeBranchId || branches[0]?._id || '';
+  const canKitchen = useAppSelector((s) => selectHasPermission(s, 'kitchen:read'));
   const { format } = useCurrency();
 
   const [summary, setSummary] = useState<OrdersSummary>({
@@ -187,9 +194,14 @@ export function OrdersPage() {
   const [rows, setRows] = useState<OrderRow[]>([]);
   const [meta, setMeta] = useState<PaginationMeta>({ page: 1, limit: 10, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
+  const [flowRefresh, setFlowRefresh] = useState(0);
 
-  const [search, setSearch] = useState('');
-  const [orderStatusFilter, setOrderStatusFilter] = useState<'All' | OrderStatusType>('All');
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
+  const [orderStatusFilter, setOrderStatusFilter] = useState<'All' | OrderStatusType>(() => {
+    const q = searchParams.get('orderStatus') as OrderStatusType | null;
+    return q && ORDER_STATUS_OPTIONS.includes(q) ? q : 'All';
+  });
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState<string>(() => searchParams.get('paymentStatus') || 'All');
   const [channelFilter, setChannelFilter] = useState('All');
   const [serviceTypeFilter, setServiceTypeFilter] = useState('All');
   const [sortBy, setSortBy] = useState('createdAt');
@@ -252,6 +264,7 @@ export function OrdersPage() {
 
   const loadData = () => {
     setLoading(true);
+    setFlowRefresh((n) => n + 1);
     Promise.all([
       apiClient.get('/operations/orders/summary', {
         params: { branchId: activeBranchId || undefined },
@@ -262,6 +275,7 @@ export function OrdersPage() {
           limit: 10,
           search: search || undefined,
           orderStatus: orderStatusFilter !== 'All' ? orderStatusFilter : undefined,
+          paymentStatus: paymentStatusFilter !== 'All' ? paymentStatusFilter : undefined,
           channel: channelFilter !== 'All' ? channelFilter : undefined,
           serviceType: serviceTypeFilter !== 'All' ? serviceTypeFilter : undefined,
           branchId: activeBranchId || undefined,
@@ -279,8 +293,34 @@ export function OrdersPage() {
   };
 
   useEffect(() => {
+    const qSearch = searchParams.get('search');
+    if (qSearch !== null) {
+      setSearch(qSearch);
+      setPage(1);
+    }
+    const qPay = searchParams.get('paymentStatus');
+    if (qPay !== null) {
+      setPaymentStatusFilter(qPay || 'All');
+      setPage(1);
+    }
+    const qOrderStatus = searchParams.get('orderStatus') as OrderStatusType | null;
+    if (qOrderStatus && ORDER_STATUS_OPTIONS.includes(qOrderStatus)) {
+      setOrderStatusFilter(qOrderStatus);
+      setPage(1);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    const qOrderId = searchParams.get('orderId');
+    if (!qOrderId) return;
+    setDetailOpen(true);
+    setDetailLoading(true);
+    refreshOrderDetail(qOrderId).finally(() => setDetailLoading(false));
+  }, [searchParams]);
+
+  useEffect(() => {
     loadData();
-  }, [page, search, orderStatusFilter, channelFilter, serviceTypeFilter, sortBy, sortOrder, activeBranchId, tenant?._id]);
+  }, [page, search, orderStatusFilter, paymentStatusFilter, channelFilter, serviceTypeFilter, sortBy, sortOrder, activeBranchId, tenant?._id]);
 
   useEffect(() => {
     if (!newBranchId && effectiveBranchId) setNewBranchId(effectiveBranchId);
@@ -632,29 +672,58 @@ export function OrdersPage() {
       key: 'actions',
       label: 'Actions',
       align: 'right',
-      render: (r) => (
-        <div className="inline-flex items-center justify-end gap-1.5">
-          <button
-            type="button"
-            onClick={() => openOrderDetail(r)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md"
-          >
-            <Eye className="w-3.5 h-3.5" />
-            <span>Manage</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setBillSplitId(undefined);
-              setBillOrderId(r._id);
-            }}
-            title="Print IRD Tax/VAT Bill"
-            className="inline-flex items-center gap-1 px-2 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md"
-          >
-            <Printer className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ),
+      render: (r) => {
+        const paidAmt = r.paidAmount ?? (r.paymentStatus === 'Paid' ? r.totalAmount : 0);
+        const balanceDue = Math.max(0, Number((r.totalAmount - paidAmt).toFixed(2)));
+        const canCollect =
+          balanceDue > 0.01 &&
+          r.orderStatus !== 'Cancelled' &&
+          r.orderStatus !== 'Refunded' &&
+          r.paymentStatus !== 'Refunded';
+
+        return (
+          <div className="inline-flex items-center justify-end gap-1.5">
+            {canCollect && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSettleTarget({
+                    orderId: r._id,
+                    orderNumber: r.orderNumber,
+                    balanceDue,
+                    initialMethod: r.paymentMethod === 'Pay Later' ? 'QR Payment' : r.paymentMethod,
+                    isDineIn: r.serviceType === 'Dine-In',
+                  })
+                }
+                className="btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>Pay</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openOrderDetail(r)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md whitespace-nowrap"
+            >
+              <Eye className="w-3.5 h-3.5" />
+              <span>Manage</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setBillSplitId(undefined);
+                setBillOrderId(r._id);
+              }}
+              title="View or Print Tax Bill"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-md whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>Bill</span>
+            </button>
+          </div>
+        );
+      },
     },
   ];
 
@@ -662,7 +731,7 @@ export function OrdersPage() {
     <div className="space-y-6">
       <PageHeader
         title="Orders Management"
-        subtitle="Unified lifecycle management across POS, table QR, online, delivery, and retail orders with IRD VAT billing."
+        subtitle="Track order prep status, collect pending payments, split checks, and print guest bills in one place."
         actions={
           <button
             type="button"
@@ -674,6 +743,8 @@ export function OrdersPage() {
           </button>
         }
       />
+
+      <ServiceFlowBar currentStage="orders" refreshTrigger={flowRefresh} />
 
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-4">
         <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
@@ -734,6 +805,21 @@ export function OrdersPage() {
         toolbarExtra={
           <div className="flex flex-wrap items-center gap-2">
             <select
+              value={paymentStatusFilter}
+              onChange={(e) => {
+                setPage(1);
+                setPaymentStatusFilter(e.target.value);
+              }}
+              aria-label="Filter by payment status"
+              className="px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+            >
+              <option value="All">All Payments</option>
+              <option value="Unpaid">Unpaid / Balance Due</option>
+              <option value="Paid">Paid</option>
+              <option value="Partial">Partial</option>
+              <option value="Refunded">Refunded</option>
+            </select>
+            <select
               value={channelFilter}
               onChange={(e) => {
                 setPage(1);
@@ -784,6 +870,62 @@ export function OrdersPage() {
           <div className="py-10 text-center text-xs text-slate-500">Loading order details...</div>
         ) : (
           <div className="space-y-5">
+            {/* 4-Stage Order Progress Journey */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="p-2.5 bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-lg text-xs">
+                <div className="text-[11px] text-slate-500">1. Order Placed</div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                  {selectedOrder.channel} · {selectedOrder.serviceType}
+                </div>
+              </div>
+              {canKitchen ? (
+                <Link
+                  to={`/kitchen?search=${encodeURIComponent(selectedOrder.orderNumber)}`}
+                  className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-accent rounded-lg text-xs transition-colors"
+                >
+                  <div className="text-[11px] text-slate-500 flex items-center justify-between">
+                    <span>2. Kitchen Prep</span>
+                    <ChefHat className="w-3.5 h-3.5 text-accent" />
+                  </div>
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {selectedOrder.kitchenStatus || 'Queued'} · Open KDS
+                  </div>
+                </Link>
+              ) : (
+                <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs">
+                  <div className="text-[11px] text-slate-500">2. Kitchen Prep</div>
+                  <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                    {selectedOrder.kitchenStatus || 'Queued'}
+                  </div>
+                </div>
+              )}
+              <div
+                className={`p-2.5 border rounded-lg text-xs ${
+                  (selectedOrder.paymentStatus || 'Paid') === 'Paid'
+                    ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800'
+                    : 'bg-amber-50/70 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800'
+                }`}
+              >
+                <div className="text-[11px] text-slate-500">3. Payment</div>
+                <div className="font-semibold text-slate-900 dark:text-slate-100 mt-0.5">
+                  {selectedOrder.paymentStatus === 'Pending' ? 'Unpaid' : selectedOrder.paymentStatus || 'Paid'} ·{' '}
+                  {selectedOrder.paymentMethod}
+                </div>
+              </div>
+              <Link
+                to={`/bills?search=${encodeURIComponent(selectedOrder.orderNumber)}`}
+                className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 hover:border-accent rounded-lg text-xs transition-colors"
+              >
+                <div className="text-[11px] text-slate-500 flex items-center justify-between">
+                  <span>4. Tax Bill</span>
+                  <Receipt className="w-3.5 h-3.5 text-accent" />
+                </div>
+                <div className="font-mono font-semibold text-slate-900 dark:text-slate-100 mt-0.5 truncate">
+                  {selectedOrder.irdInvoiceNumber || 'View in Bills'}
+                </div>
+              </Link>
+            </div>
+
             {/* Status Action Bar */}
             <div className="p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
@@ -1661,6 +1803,13 @@ export function OrdersPage() {
               setBillSplitId(openSplitId);
               setBillOrderId(openBillId);
             }
+          }}
+          onOpenBill={() => {
+            const openBillId = settleTarget.orderId;
+            const openSplitId = settleTarget.splitId;
+            setSettleTarget(null);
+            setBillSplitId(openSplitId);
+            setBillOrderId(openBillId);
           }}
           orderId={settleTarget.orderId}
           orderNumber={settleTarget.orderNumber}

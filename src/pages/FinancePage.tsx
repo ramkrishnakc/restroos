@@ -1,15 +1,38 @@
-import type { PaginationMeta } from '@restro/shared';
-import { Landmark, Plus, Printer } from 'lucide-react';
+import type { BillSplitDTO, PaginationMeta, PaymentQrSessionDTO } from '@restro/shared';
+import { CreditCard, ExternalLink, Landmark, Plus, Printer, Receipt, Split } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { BillSplitModal, type SplittableOrderShape } from '../components/billing/BillSplitModal';
 import { IrdBillModal } from '../components/billing/IrdBillModal';
+import { PaymentSettlementModal } from '../components/billing/PaymentSettlementModal';
+import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
-import { selectActiveTenant, selectAuthUser } from '../store/selectors';
+import {
+  selectActiveBranch,
+  selectActiveBranchId,
+  selectActiveTenant,
+  selectAuthUser,
+  selectIsSuperAdmin,
+} from '../store/selectors';
 import { useCurrency } from '../utils/currency';
+
+interface UnpaidOrderRow extends SplittableOrderShape {
+  irdInvoiceNumber?: string;
+  customerName: string;
+  serviceType: string;
+  tableNumber?: string;
+  joinedTableNumbers?: string[];
+  paymentMethod: string;
+  paymentStatus?: 'Paid' | 'Pending' | 'Refunded' | 'Partial';
+  orderStatus?: string;
+  isSplitBill?: boolean;
+  billSplits?: BillSplitDTO[];
+  createdAt: string;
+}
 
 interface PaymentRow {
   _id: string;
@@ -32,25 +55,51 @@ interface AccountRow {
   status: string;
 }
 
+type FinanceTab = 'unpaid' | 'payments' | 'accounts';
+
 export function FinancePage() {
+  const [searchParams] = useSearchParams();
   const tenant = useAppSelector(selectActiveTenant);
+  const activeBranchId = useAppSelector(selectActiveBranchId);
+  const activeBranch = useAppSelector(selectActiveBranch);
   const user = useAppSelector(selectAuthUser);
+  const isSuperAdmin = useAppSelector(selectIsSuperAdmin);
   const canViewAccounting = Boolean(
-    user?.permissions?.includes('accounting:read') || user?.permissions?.includes('platform:manage'),
+    isSuperAdmin ||
+      user?.permissions?.includes('accounting:read') ||
+      user?.permissions?.includes('platform:manage'),
   );
   const { format, symbol } = useCurrency();
-  const [tab, setTab] = useState<'payments' | 'accounts'>('payments');
+
+  const [tab, setTab] = useState<FinanceTab>(() => {
+    const q = searchParams.get('tab');
+    return q === 'payments' || q === 'accounts' || q === 'unpaid' ? q : 'unpaid';
+  });
+  const [unpaidOrders, setUnpaidOrders] = useState<UnpaidOrderRow[]>([]);
+  const [unpaidMeta, setUnpaidMeta] = useState<PaginationMeta>();
+  const [unpaidTotalCount, setUnpaidTotalCount] = useState(0);
   const [payments, setPayments] = useState<PaymentRow[]>([]);
   const [payMeta, setPayMeta] = useState<PaginationMeta>();
   const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [accMeta, setAccMeta] = useState<PaginationMeta>();
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [statusFilter, setStatusFilter] = useState('All');
   const [sortBy, setSortBy] = useState('createdAt');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
+  const [flowRefresh, setFlowRefresh] = useState(0);
+
   const [printOrderId, setPrintOrderId] = useState<string | null>(null);
+  const [splitOrderTarget, setSplitOrderTarget] = useState<UnpaidOrderRow | null>(null);
+  const [settleTarget, setSettleTarget] = useState<{
+    orderId: string;
+    orderNumber: string;
+    balanceDue: number;
+    initialMethod?: string;
+    initialQrSession?: PaymentQrSessionDTO | null;
+    isDineIn?: boolean;
+  } | null>(null);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [code, setCode] = useState('');
@@ -58,9 +107,47 @@ export function FinancePage() {
   const [accountType, setAccountType] = useState('Asset');
   const [balance, setBalance] = useState(0);
 
+  useEffect(() => {
+    const qTab = searchParams.get('tab');
+    if (qTab === 'unpaid' || qTab === 'payments' || qTab === 'accounts') {
+      setTab(qTab);
+      setPage(1);
+    }
+    const qSearch = searchParams.get('search');
+    if (qSearch !== null) {
+      setSearch(qSearch);
+      setPage(1);
+    }
+  }, [searchParams]);
+
   const loadData = () => {
     setLoading(true);
-    if (tab === 'payments') {
+    apiClient
+      .get('/operations/orders', {
+        params: { page: 1, limit: 1, paymentStatus: 'Unpaid', branchId: activeBranchId || undefined },
+      })
+      .then((res) => setUnpaidTotalCount(res.data.meta?.total ?? 0))
+      .catch(() => {});
+
+    if (tab === 'unpaid') {
+      apiClient
+        .get('/operations/orders', {
+          params: {
+            page,
+            limit: 10,
+            search: search || undefined,
+            paymentStatus: statusFilter === 'Partial' ? 'Partial' : 'Unpaid',
+            branchId: activeBranchId || undefined,
+            sortBy,
+            sortOrder,
+          },
+        })
+        .then((res) => {
+          setUnpaidOrders(res.data.items ?? []);
+          setUnpaidMeta(res.data.meta);
+        })
+        .finally(() => setLoading(false));
+    } else if (tab === 'payments') {
       apiClient
         .get('/finance/payments', {
           params: {
@@ -99,7 +186,12 @@ export function FinancePage() {
 
   useEffect(() => {
     loadData();
-  }, [tab, page, search, statusFilter, sortBy, sortOrder, tenant?._id]);
+  }, [tab, page, search, statusFilter, sortBy, sortOrder, activeBranchId, tenant?._id]);
+
+  const refreshAfterMutation = () => {
+    setFlowRefresh((n) => n + 1);
+    loadData();
+  };
 
   const handleSort = (field: string) => {
     if (sortBy === field) {
@@ -113,7 +205,7 @@ export function FinancePage() {
 
   const handleRefund = async (id: string) => {
     await apiClient.patch(`/finance/payments/${id}/refund`);
-    loadData();
+    refreshAfterMutation();
   };
 
   const openIrdBillForOrder = async (orderNumber: string) => {
@@ -137,13 +229,20 @@ export function FinancePage() {
     <div className="space-y-6">
       <PageHeader
         title="Payments & Financial Accounts"
-        subtitle="Audit captured terminal settlements, print IRD VAT bills, issue refunds, and inspect your Chart of Accounts."
+        subtitle="Collect open cash/card/QR payments for unpaid orders, review captured transactions, and manage ledger accounts."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/bills"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg whitespace-nowrap"
+            >
+              <Receipt className="w-3.5 h-3.5" />
+              <span>Bills &amp; Receipts</span>
+            </Link>
             {canViewAccounting && (
               <Link
                 to="/accounting"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg whitespace-nowrap"
               >
                 <Landmark className="w-3.5 h-3.5" />
                 <span>Accounting Suite</span>
@@ -159,26 +258,215 @@ export function FinancePage() {
         }
       />
 
-      <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
-        <button type="button" onClick={() => { setTab('payments'); setStatusFilter('All'); setPage(1); setSortBy('createdAt'); setSortOrder('desc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'payments' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+      <ServiceFlowBar currentStage="payments" refreshTrigger={flowRefresh} />
+
+      <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg w-fit">
+        <button
+          type="button"
+          onClick={() => {
+            setTab('unpaid');
+            setStatusFilter('All');
+            setPage(1);
+            setSortBy('createdAt');
+            setSortOrder('desc');
+          }}
+          className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+            tab === 'unpaid' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
+          Collect Unpaid Orders ({unpaidTotalCount})
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setTab('payments');
+            setStatusFilter('All');
+            setPage(1);
+            setSortBy('createdAt');
+            setSortOrder('desc');
+          }}
+          className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+            tab === 'payments' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
           Payment Transactions
         </button>
-        <button type="button" onClick={() => { setTab('accounts'); setStatusFilter('All'); setPage(1); setSortBy('code'); setSortOrder('asc'); }} className={`px-3.5 py-1.5 text-xs font-medium rounded-md ${tab === 'accounts' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'}`}>
+        <button
+          type="button"
+          onClick={() => {
+            setTab('accounts');
+            setStatusFilter('All');
+            setPage(1);
+            setSortBy('code');
+            setSortOrder('asc');
+          }}
+          className={`px-3.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap ${
+            tab === 'accounts' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs' : 'text-slate-600 dark:text-slate-400'
+          }`}
+        >
           Chart of Accounts
         </button>
       </div>
 
-      {tab === 'payments' ? (
+      {tab === 'unpaid' ? (
+        <DataTable
+          rows={unpaidOrders}
+          rowKey={(r) => r._id}
+          loading={loading}
+          search={search}
+          onSearchChange={(v) => {
+            setSearch(v);
+            setPage(1);
+          }}
+          searchPlaceholder="Search unpaid order #, table, or guest name..."
+          filterOptions={['All', 'Partial']}
+          activeFilter={statusFilter}
+          onFilterChange={(v) => {
+            setStatusFilter(v);
+            setPage(1);
+          }}
+          sortBy={sortBy}
+          sortOrder={sortOrder}
+          onSortChange={handleSort}
+          meta={unpaidMeta}
+          onPageChange={setPage}
+          columns={[
+            {
+              key: 'orderNumber',
+              label: 'Order #',
+              sortable: true,
+              render: (r) => (
+                <div>
+                  <Link
+                    to={`/orders?orderId=${r._id}`}
+                    className="font-mono text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1"
+                  >
+                    <span>{r.orderNumber}</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </Link>
+                  <div className="font-mono text-[11px] text-slate-500">{r.irdInvoiceNumber || 'Pending Bill'}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'customerName',
+              label: 'Guest & Table',
+              sortable: true,
+              render: (r) => (
+                <div>
+                  <div className="text-xs font-medium">{r.customerName}</div>
+                  <div className="text-[11px] text-slate-500">
+                    {r.joinedTableNumbers && r.joinedTableNumbers.length > 1
+                      ? `Tables ${r.joinedTableNumbers.join(' + ')}`
+                      : r.tableNumber
+                        ? `Table ${r.tableNumber}`
+                        : r.serviceType}
+                    {' · '}
+                    {new Date(r.createdAt).toLocaleTimeString()}
+                  </div>
+                </div>
+              ),
+            },
+            {
+              key: 'paymentStatus',
+              label: 'Status',
+              sortable: true,
+              render: (r) => (
+                <div>
+                  <div className="text-xs font-semibold text-amber-600 dark:text-amber-400">
+                    {r.paymentStatus === 'Pending' ? 'Unpaid' : r.paymentStatus || 'Unpaid'}
+                    {r.isSplitBill ? ` (${r.billSplits?.length ?? 0} splits)` : ''}
+                  </div>
+                  <div className="text-[11px] text-slate-500">{r.paymentMethod}</div>
+                </div>
+              ),
+            },
+            {
+              key: 'totalAmount',
+              label: 'Balance Due',
+              align: 'right',
+              sortable: true,
+              render: (r) => {
+                const paidAmt = r.paidAmount ?? 0;
+                const due = Math.max(0, Number((r.totalAmount - paidAmt).toFixed(2)));
+                return (
+                  <div>
+                    <div className="font-mono text-xs font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
+                      {format(due)}
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                      Total {format(r.totalAmount)}
+                    </div>
+                  </div>
+                );
+              },
+            },
+            {
+              key: 'actions',
+              label: 'Collect',
+              align: 'right',
+              render: (r) => {
+                const paidAmt = r.paidAmount ?? 0;
+                const due = Math.max(0, Number((r.totalAmount - paidAmt).toFixed(2)));
+                return (
+                  <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSettleTarget({
+                          orderId: r._id,
+                          orderNumber: r.orderNumber,
+                          balanceDue: due,
+                          initialMethod: r.paymentMethod === 'Pay Later' ? 'QR Payment' : r.paymentMethod,
+                          isDineIn: r.serviceType === 'Dine-In',
+                        })
+                      }
+                      className="btn-accent inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md whitespace-nowrap"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Collect Pay / QR</span>
+                    </button>
+                    {paidAmt === 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setSplitOrderTarget(r)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md whitespace-nowrap"
+                      >
+                        <Split className="w-3.5 h-3.5" />
+                        <span>Split</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setPrintOrderId(r._id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-md whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Bill</span>
+                    </button>
+                  </div>
+                );
+              },
+            },
+          ]}
+        />
+      ) : tab === 'payments' ? (
         <DataTable
           rows={payments}
           rowKey={(r) => r._id}
           loading={loading}
           search={search}
-          onSearchChange={(v) => { setSearch(v); setPage(1); }}
+          onSearchChange={(v) => {
+            setSearch(v);
+            setPage(1);
+          }}
           searchPlaceholder="Search payment ref, order #, or gateway..."
           filterOptions={['All', 'Captured', 'Pending', 'Refunded']}
           activeFilter={statusFilter}
-          onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          onFilterChange={(v) => {
+            setStatusFilter(v);
+            setPage(1);
+          }}
           sortBy={sortBy}
           sortOrder={sortOrder}
           onSortChange={handleSort}
@@ -186,7 +474,22 @@ export function FinancePage() {
           onPageChange={setPage}
           columns={[
             { key: 'referenceNumber', label: 'Reference', sortable: true, render: (r) => <span className="font-mono font-medium">{r.referenceNumber}</span> },
-            { key: 'orderNumber', label: 'Order', sortable: true, render: (r) => <span className="font-mono text-xs">{r.orderNumber || '—'}</span> },
+            {
+              key: 'orderNumber',
+              label: 'Order',
+              sortable: true,
+              render: (r) =>
+                r.orderNumber ? (
+                  <Link
+                    to={`/orders?search=${encodeURIComponent(r.orderNumber)}`}
+                    className="font-mono text-xs text-accent hover:underline"
+                  >
+                    {r.orderNumber}
+                  </Link>
+                ) : (
+                  <span className="font-mono text-xs">—</span>
+                ),
+            },
             { key: 'method', label: 'Method & Gateway', sortable: true, render: (r) => <div><div>{r.method}</div><div className="text-xs text-slate-500">{r.gateway}</div></div> },
             { key: 'tipAmount', label: 'Tip', align: 'right', sortable: true, render: (r) => <span className="font-mono text-xs">{format(r.tipAmount)}</span> },
             { key: 'amount', label: 'Amount', align: 'right', sortable: true, render: (r) => <span className="font-mono font-semibold">{format(r.amount)}</span> },
@@ -225,11 +528,17 @@ export function FinancePage() {
           rowKey={(r) => r._id}
           loading={loading}
           search={search}
-          onSearchChange={(v) => { setSearch(v); setPage(1); }}
+          onSearchChange={(v) => {
+            setSearch(v);
+            setPage(1);
+          }}
           searchPlaceholder="Search account code or name..."
           filterOptions={['All', 'Asset', 'Liability', 'Revenue', 'Expense', 'Equity']}
           activeFilter={statusFilter}
-          onFilterChange={(v) => { setStatusFilter(v); setPage(1); }}
+          onFilterChange={(v) => {
+            setStatusFilter(v);
+            setPage(1);
+          }}
           sortBy={sortBy}
           sortOrder={sortOrder}
           onSortChange={handleSort}
@@ -249,7 +558,39 @@ export function FinancePage() {
         onClose={() => setPrintOrderId(null)}
         orderId={printOrderId}
         sellerFallback={tenant}
+        branchFallback={activeBranch}
+        onPrinted={refreshAfterMutation}
       />
+
+      <BillSplitModal
+        isOpen={Boolean(splitOrderTarget)}
+        onClose={() => setSplitOrderTarget(null)}
+        order={splitOrderTarget}
+        onSplitSaved={() => {
+          setSplitOrderTarget(null);
+          refreshAfterMutation();
+        }}
+      />
+
+      {settleTarget && (
+        <PaymentSettlementModal
+          isOpen={Boolean(settleTarget)}
+          onClose={() => setSettleTarget(null)}
+          onOpenBill={() => {
+            const id = settleTarget.orderId;
+            setSettleTarget(null);
+            setPrintOrderId(id);
+          }}
+          orderId={settleTarget.orderId}
+          orderNumber={settleTarget.orderNumber}
+          balanceDue={settleTarget.balanceDue}
+          initialMethod={settleTarget.initialMethod}
+          initialQrSession={settleTarget.initialQrSession}
+          tenant={tenant}
+          isDineIn={settleTarget.isDineIn}
+          onSettled={refreshAfterMutation}
+        />
+      )}
 
       <Modal isOpen={modalOpen} onClose={() => setModalOpen(false)} title="Create Financial Account">
         <form onSubmit={handleCreateAccount} className="space-y-4">

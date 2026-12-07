@@ -1,15 +1,19 @@
 import type { PaginationMeta } from '@restro/shared';
 import {
   Check,
+  ChefHat,
+  ClipboardList,
   Edit3,
   Grid,
   LayoutGrid,
   Link2,
   Move,
   Plus,
+  Receipt,
   RotateCw,
   Save,
   Settings,
+  ShoppingCart,
   SlidersHorizontal,
   Sparkles,
   Trash2,
@@ -17,6 +21,8 @@ import {
   Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -131,10 +137,13 @@ export function FloorTablesPage() {
   const effectiveBranchId = activeBranchId || branches[0]?._id || '';
   const isOnline = useAppSelector(selectIsOnline);
   const canWrite = useAppSelector((s) => selectHasPermission(s, 'tables:write'));
+  const canPos = useAppSelector((s) => selectHasPermission(s, 'pos:read'));
+  const canKitchen = useAppSelector((s) => selectHasPermission(s, 'kitchen:read'));
   const { format } = useCurrency();
 
   const [activeTab, setActiveTab] = useState<TableTab>('Floor Plan');
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [flowRefresh, setFlowRefresh] = useState(0);
 
   // Overview state
   const [overview, setOverview] = useState<TablesOverviewData | null>(null);
@@ -302,6 +311,7 @@ export function FloorTablesPage() {
   }, [activeTab, loadTablesList, tenant?._id]);
 
   const refreshAll = () => {
+    setFlowRefresh((n) => n + 1);
     loadOverview();
     loadFloorPlan();
     if (activeTab === 'Tables List') loadTablesList();
@@ -702,6 +712,8 @@ export function FloorTablesPage() {
           </div>
         }
       />
+
+      <ServiceFlowBar currentStage="tables" refreshTrigger={flowRefresh} />
 
       {notice && (
         <div
@@ -1610,6 +1622,56 @@ export function FloorTablesPage() {
       >
         {inspectTable && (
           <div className="space-y-5">
+            <div className="p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-semibold text-slate-700 dark:text-slate-200">Quick Table Actions</span>
+                {inspectTable.currentOrderNumber && (
+                  <span className="font-mono text-slate-500">
+                    Active: <strong className="text-slate-900 dark:text-slate-100">{inspectTable.currentOrderNumber}</strong> ·{' '}
+                    {format(inspectTable.currentBillTotal ?? 0)}
+                  </span>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {canPos && (
+                  <Link
+                    to={`/pos?serviceType=Dine-In&table=${encodeURIComponent(inspectTable.tableNumber)}`}
+                    className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap"
+                  >
+                    <ShoppingCart className="w-3.5 h-3.5" />
+                    <span>Take POS Order (Table {inspectTable.tableNumber})</span>
+                  </Link>
+                )}
+                {inspectTable.currentOrderNumber && canPos && (
+                  <>
+                    <Link
+                      to={`/orders?search=${encodeURIComponent(inspectTable.currentOrderNumber)}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <ClipboardList className="w-3.5 h-3.5" />
+                      <span>Open Order</span>
+                    </Link>
+                    <Link
+                      to={`/bills?search=${encodeURIComponent(inspectTable.currentOrderNumber)}`}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <Receipt className="w-3.5 h-3.5" />
+                      <span>Collect Pay / Bill</span>
+                    </Link>
+                  </>
+                )}
+                {inspectTable.currentOrderNumber && canKitchen && (
+                  <Link
+                    to={`/kitchen?search=${encodeURIComponent(inspectTable.currentOrderNumber)}`}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                  >
+                    <ChefHat className="w-3.5 h-3.5" />
+                    <span>Kitchen Status</span>
+                  </Link>
+                )}
+              </div>
+            </div>
+
             <div className="p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-2">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-slate-500">Quick Status Switch</span>

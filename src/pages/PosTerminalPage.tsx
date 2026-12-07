@@ -1,8 +1,34 @@
 import { SUPPORTED_PAYMENT_METHODS, type PaymentQrSessionDTO, type SelectedModifierDTO } from '@restro/shared';
-import { Link2, Lock, Minus, Plus, Printer, QrCode, Receipt, Search, SlidersHorizontal, Split, Trash2, Utensils, WifiOff } from 'lucide-react';
+import {
+  Banknote,
+  CheckCircle2,
+  ChefHat,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
+  CreditCard,
+  Landmark,
+  Link2,
+  Lock,
+  Minus,
+  Plus,
+  Printer,
+  QrCode,
+  Receipt,
+  Search,
+  SlidersHorizontal,
+  Smartphone,
+  Split,
+  Trash2,
+  Utensils,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { IrdBillModal, type IrdOrderData } from '../components/billing/IrdBillModal';
 import { PaymentSettlementModal } from '../components/billing/PaymentSettlementModal';
+import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
@@ -22,6 +48,7 @@ import {
   selectBranches,
   selectCartItems,
   selectCartSubtotal,
+  selectHasPermission,
   selectIsOnline,
   selectPosState,
 } from '../store/selectors';
@@ -77,10 +104,24 @@ interface PastOrderRow {
   orderNumber: string;
   irdInvoiceNumber?: string;
   customerName: string;
+  serviceType?: string;
+  tableNumber?: string;
   totalAmount: number;
+  paidAmount?: number;
   paymentMethod: string;
+  paymentStatus?: string;
   printCount?: number;
   createdAt: string;
+}
+
+interface PlacedOrderSummary {
+  _id: string;
+  orderNumber: string;
+  irdInvoiceNumber?: string;
+  paymentStatus: string;
+  totalAmount: number;
+  balanceDue: number;
+  serviceType: string;
 }
 
 interface FloorTablePick {
@@ -94,6 +135,7 @@ interface FloorTablePick {
 }
 
 export function PosTerminalPage() {
+  const [searchParams] = useSearchParams();
   const dispatch = useAppDispatch();
   const tenant = useAppSelector(selectActiveTenant);
   const branches = useAppSelector(selectBranches);
@@ -104,6 +146,7 @@ export function PosTerminalPage() {
   const cartItems = useAppSelector(selectCartItems);
   const subtotal = useAppSelector(selectCartSubtotal);
   const isOnline = useAppSelector(selectIsOnline);
+  const canKitchen = useAppSelector((s) => selectHasPermission(s, 'kitchen:read'));
   const { format: formatMoney } = useCurrency();
 
   const [catalog, setCatalog] = useState<MenuItemRow[]>([]);
@@ -158,6 +201,48 @@ export function PosTerminalPage() {
 
   const [recentBillsOpen, setRecentBillsOpen] = useState(false);
   const [recentOrders, setRecentOrders] = useState<PastOrderRow[]>([]);
+  const [unpaidModalOpen, setUnpaidModalOpen] = useState(false);
+  const [unpaidOrders, setUnpaidOrders] = useState<PastOrderRow[]>([]);
+  const [unpaidCount, setUnpaidCount] = useState(0);
+  const [flowRefresh, setFlowRefresh] = useState(0);
+  const [showAdvancedOptions, setShowAdvancedOptions] = useState(false);
+  const [lastPlacedOrder, setLastPlacedOrder] = useState<PlacedOrderSummary | null>(null);
+
+  useEffect(() => {
+    const qTable = searchParams.get('table');
+    const qService = searchParams.get('serviceType');
+    const qCustomer = searchParams.get('customer');
+    const updates: Partial<{ tableNumber: string; serviceType: string; customerName: string }> = {};
+    if (qService && ['Dine-In', 'Takeout', 'Delivery'].includes(qService) && qService !== pos.serviceType) {
+      updates.serviceType = qService;
+    }
+    if (qTable !== null && qTable !== pos.tableNumber) {
+      updates.tableNumber = qTable;
+      if (qTable.trim()) {
+        setJoinedTableNumbers([qTable.trim()]);
+      }
+    }
+    if (qCustomer !== null && qCustomer !== pos.customerName) {
+      updates.customerName = qCustomer;
+    }
+    if (Object.keys(updates).length > 0) {
+      dispatch(posSetMetaAction(updates));
+    }
+  }, [searchParams]);
+
+  const loadUnpaidCount = () => {
+    if (!isOnline) return;
+    apiClient
+      .get('/operations/orders', {
+        params: { page: 1, limit: 1, paymentStatus: 'Unpaid', branchId: activeBranchId || undefined },
+      })
+      .then((res) => setUnpaidCount(res.data.meta?.total ?? 0))
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    loadUnpaidCount();
+  }, [tenant?._id, activeBranchId, flowRefresh, isOnline]);
 
   const loadMenu = () => {
     setLoading(true);
@@ -451,8 +536,19 @@ export function PosTerminalPage() {
     try {
       const res = await apiClient.post('/operations/orders', orderPayload);
       const created = res.data;
+      const paidAmt = Number(created.paidAmount ?? (created.paymentStatus === 'Paid' ? created.totalAmount : 0));
+      const balanceDue = Math.max(0, Number(((created.totalAmount ?? estimatedTotal) - paidAmt).toFixed(2)));
       setOfflineReceipt(null);
       setActiveBillOrderId(created._id);
+      setLastPlacedOrder({
+        _id: created._id,
+        orderNumber: created.orderNumber,
+        irdInvoiceNumber: created.irdInvoiceNumber,
+        paymentStatus: created.paymentStatus || (balanceDue > 0.01 ? 'Pending' : 'Paid'),
+        totalAmount: Number(created.totalAmount ?? estimatedTotal),
+        balanceDue,
+        serviceType: created.serviceType || pos.serviceType,
+      });
 
       if (created.initialQrSession) {
         const allQr = Array.isArray(created.initialQrSessions) && created.initialQrSessions.length > 0
@@ -469,9 +565,11 @@ export function PosTerminalPage() {
           initialMethod: 'QR Payment',
           initialQrSession: firstQr,
         });
-      } else {
+      } else if (paymentMethod !== 'Pay Later') {
         setPendingQrQueue([]);
         setBillModalOpen(true);
+      } else {
+        setPendingQrQueue([]);
       }
 
       dispatch(posClearCartAction());
@@ -482,6 +580,8 @@ export function PosTerminalPage() {
       setPaymentReference('');
       setJoinedTableNumbers([]);
       setSplitEnabled(false);
+      setShowAdvancedOptions(false);
+      setFlowRefresh((n) => n + 1);
       loadMenu();
       loadTables();
     } catch (err: unknown) {
@@ -498,30 +598,127 @@ export function PosTerminalPage() {
     setRecentOrders(res.data.items ?? []);
   };
 
+  const openUnpaidOrdersModal = async () => {
+    setUnpaidModalOpen(true);
+    const res = await apiClient.get('/operations/orders', {
+      params: { limit: 25, paymentStatus: 'Unpaid', branchId: activeBranchId || undefined },
+    });
+    setUnpaidOrders(res.data.items ?? []);
+    setUnpaidCount(res.data.meta?.total ?? (res.data.items?.length ?? 0));
+  };
+
   return (
     <div className="space-y-6">
       <PageHeader
         title="Point of Sale Terminal"
-        subtitle="Unified dine-in, takeout, delivery, and retail checkout with modifiers, price lists, KDS routing, and IRD VAT billing."
+        subtitle="Pick items on the left, choose Pay Now or Send to Kitchen on the right, and collect payment or print bills anytime."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             {!isOnline && (
-              <div className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg">
+              <div className="inline-flex items-center gap-2 px-3 py-1.5 text-xs font-medium text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 rounded-lg whitespace-nowrap">
                 <WifiOff className="w-3.5 h-3.5" />
                 <span>Offline Mode Active</span>
               </div>
             )}
             <button
               type="button"
+              onClick={openUnpaidOrdersModal}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border rounded-lg transition-colors whitespace-nowrap ${
+                unpaidCount > 0
+                  ? 'border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/35 text-amber-800 dark:text-amber-200 hover:bg-amber-100/80 dark:hover:bg-amber-950/60'
+                  : 'border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <CreditCard className="w-3.5 h-3.5" />
+              <span>Unpaid Orders ({unpaidCount})</span>
+            </button>
+            <button
+              type="button"
               onClick={openRecentBills}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
             >
               <Receipt className="w-3.5 h-3.5" />
-              <span>Recent IRD Bills</span>
+              <span>Recent Bills</span>
             </button>
           </div>
         }
       />
+
+      <ServiceFlowBar currentStage="pos" refreshTrigger={flowRefresh} />
+
+      {lastPlacedOrder && (
+        <div className="bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+            <div className="text-xs">
+              <div className="font-semibold text-slate-900 dark:text-slate-100">
+                Order <span className="font-mono">{lastPlacedOrder.orderNumber}</span> sent to kitchen
+                {lastPlacedOrder.irdInvoiceNumber ? ` · Bill ${lastPlacedOrder.irdInvoiceNumber}` : ''}
+              </div>
+              <div className="text-slate-600 dark:text-slate-300 mt-0.5 tabular-nums">
+                Total {formatMoney(lastPlacedOrder.totalAmount)} ·{' '}
+                {lastPlacedOrder.balanceDue > 0.01
+                  ? `Payment pending (${formatMoney(lastPlacedOrder.balanceDue)} due)`
+                  : 'Paid in full'}
+              </div>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {lastPlacedOrder.balanceDue > 0.01 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setSettlementTarget({
+                    orderId: lastPlacedOrder._id,
+                    orderNumber: lastPlacedOrder.orderNumber,
+                    balanceDue: lastPlacedOrder.balanceDue,
+                  })
+                }
+                className="btn-accent inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap"
+              >
+                <CreditCard className="w-3.5 h-3.5" />
+                <span>Collect Payment</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setOfflineReceipt(null);
+                setActiveBillOrderId(lastPlacedOrder._id);
+                setBillModalOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>View / Print Bill</span>
+            </button>
+            {canKitchen && (
+              <Link
+                to={`/kitchen?search=${encodeURIComponent(lastPlacedOrder.orderNumber)}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+              >
+                <ChefHat className="w-3.5 h-3.5" />
+                <span>View in Kitchen</span>
+              </Link>
+            )}
+            <Link
+              to={`/orders?orderId=${lastPlacedOrder._id}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Manage Order</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => setLastPlacedOrder(null)}
+              aria-label="Dismiss order notice"
+              className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 items-start">
         <div className="xl:col-span-2 space-y-4">
@@ -692,7 +889,7 @@ export function PosTerminalPage() {
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer / Guest Name</label>
+              <label className="block text-[11px] font-medium text-slate-500 mb-1">Guest Name</label>
               <input
                 type="text"
                 value={pos.customerName}
@@ -702,7 +899,7 @@ export function PosTerminalPage() {
             </div>
             {pos.serviceType === 'Dine-In' ? (
               <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Primary Table</label>
+                <label className="block text-[11px] font-medium text-slate-500 mb-1">Table Number</label>
                 <input
                   type="text"
                   list="pos-table-options"
@@ -720,7 +917,7 @@ export function PosTerminalPage() {
                       );
                     }
                   }}
-                  placeholder="T-02"
+                  placeholder="e.g. T-02"
                   className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                 />
                 <datalist id="pos-table-options">
@@ -738,71 +935,12 @@ export function PosTerminalPage() {
                   type="text"
                   value={promoCode}
                   onChange={(e) => setPromoCode(e.target.value)}
-                  placeholder="WINTER15"
+                  placeholder="Optional"
                   className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg uppercase"
                 />
               </div>
             )}
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer PAN / VAT #</label>
-              <input
-                type="text"
-                value={buyerPan}
-                onChange={(e) => setBuyerPan(e.target.value)}
-                placeholder="Optional"
-                className="w-full px-2.5 py-1.5 text-xs font-mono bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-medium text-slate-500 mb-1">IRD Invoice Type</label>
-              <select
-                value={invoiceType}
-                onChange={(e) => setInvoiceType(e.target.value as 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE')}
-                className="w-full px-2 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
-              >
-                <option value="TAX INVOICE">Tax Invoice</option>
-                <option value="ABBREVIATED TAX INVOICE">Abbreviated</option>
-              </select>
-            </div>
           </div>
-
-          {pos.serviceType === 'Dine-In' && tablesList.length > 0 && (
-            <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-1.5">
-              <div className="flex items-center justify-between text-[11px]">
-                <span className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300">
-                  <Link2 className="w-3 h-3" />
-                  <span>Join Tables (Optional)</span>
-                </span>
-                {effectiveTableList.length > 1 && (
-                  <span className="font-mono font-semibold text-accent">
-                    {effectiveTableList.join(' + ')}
-                  </span>
-                )}
-              </div>
-              <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
-                {tablesList
-                  .filter((t) => t.isCombinable !== false)
-                  .slice(0, 18)
-                  .map((t) => {
-                    const active = effectiveTableList.includes(t.tableNumber);
-                    return (
-                      <button
-                        key={t._id}
-                        type="button"
-                        onClick={() => toggleJoinTable(t.tableNumber)}
-                        className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
-                          active
-                            ? 'border-accent bg-accent-soft text-slate-900 dark:text-slate-100 font-semibold'
-                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
-                        }`}
-                      >
-                        {t.tableNumber} ({t.seats})
-                      </button>
-                    );
-                  })}
-              </div>
-            </div>
-          )}
 
           {pos.serviceType === 'Delivery' && (
             <div>
@@ -892,19 +1030,73 @@ export function PosTerminalPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between text-xs">
-              <span className="text-slate-500">Payment Method</span>
-              <select
-                value={paymentMethod}
-                onChange={(e) => setPaymentMethod(e.target.value)}
-                className="px-2 py-1 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded"
-              >
-                {SUPPORTED_PAYMENT_METHODS.map((pm) => (
-                  <option key={pm} value={pm}>
-                    {pm}
-                  </option>
-                ))}
-              </select>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-slate-700 dark:text-slate-300">When should the guest pay?</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (paymentMethod === 'Pay Later') setPaymentMethod('Card');
+                  }}
+                  className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    paymentMethod !== 'Pay Later'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Pay Now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentMethod('Pay Later');
+                    setSplitEnabled(false);
+                  }}
+                  className={`py-1.5 text-xs font-medium rounded-md transition-colors ${
+                    paymentMethod === 'Pay Later'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400'
+                  }`}
+                >
+                  Pay Later (Tab)
+                </button>
+              </div>
+
+              {paymentMethod !== 'Pay Later' ? (
+                <div className="grid grid-cols-3 gap-1.5">
+                  {[
+                    { id: 'Cash', label: 'Cash', icon: Banknote },
+                    { id: 'Card', label: 'Card', icon: CreditCard },
+                    { id: 'QR Payment', label: 'QR Pay', icon: QrCode },
+                    { id: 'Bank Transfer', label: 'Bank', icon: Landmark },
+                    { id: 'Mobile Banking', label: 'Mobile', icon: Smartphone },
+                  ].map((m) => {
+                    const Icon = m.icon;
+                    const active = paymentMethod === m.id;
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => setPaymentMethod(m.id)}
+                        className={`inline-flex items-center justify-center gap-1 py-1.5 px-2 text-[11px] font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-accent bg-accent-soft text-slate-900 dark:text-slate-100 font-semibold'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-3 h-3 shrink-0" />
+                        <span>{m.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="px-2.5 py-2 bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg text-[11px] text-amber-800 dark:text-amber-300">
+                  Sends order straight to kitchen. Collect payment later from Orders, Payments, or Bills.
+                </div>
+              )}
             </div>
 
             {!splitEnabled && paymentMethod === 'Cash' && (
@@ -964,53 +1156,149 @@ export function PosTerminalPage() {
               </div>
             )}
 
-            {/* Equal Bill Split Toggle at Checkout */}
-            <div className="p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg space-y-2 text-xs">
-              <label className="flex items-center justify-between cursor-pointer">
-                <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
-                  <Split className="w-3.5 h-3.5 text-accent" />
-                  <span>Split Bill at Checkout</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={splitEnabled}
-                  onChange={(e) => setSplitEnabled(e.target.checked)}
-                />
-              </label>
-              {splitEnabled && (
-                <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowAdvancedOptions((v) => !v)}
+              className="w-full flex items-center justify-between px-2.5 py-2 text-[11px] font-medium text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800/60"
+            >
+              <span>
+                Tax, Table Join &amp; Split Options
+                {splitEnabled || effectiveTableList.length > 1 || buyerPan || promoCode
+                  ? ' (Active)'
+                  : ''}
+              </span>
+              {showAdvancedOptions ? (
+                <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+              )}
+            </button>
+
+            {showAdvancedOptions && (
+              <div className="space-y-2.5 p-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg">
+                <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block text-[10px] text-slate-500 mb-0.5">Equal Ways</label>
-                    <select
-                      value={splitWays}
-                      onChange={(e) => setSplitWays(Number(e.target.value))}
-                      className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
-                    >
-                      {[2, 3, 4, 5, 6, 8].map((n) => (
-                        <option key={n} value={n}>
-                          {n} Ways ({formatMoney(estimatedTotal / n)})
-                        </option>
-                      ))}
-                    </select>
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Buyer PAN / VAT #</label>
+                    <input
+                      type="text"
+                      value={buyerPan}
+                      onChange={(e) => setBuyerPan(e.target.value)}
+                      placeholder="Optional"
+                      className="w-full px-2 py-1 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                    />
                   </div>
                   <div>
-                    <label className="block text-[10px] text-slate-500 mb-0.5">Initial Status</label>
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">IRD Invoice Type</label>
                     <select
-                      value={splitWayMethod}
-                      onChange={(e) => setSplitWayMethod(e.target.value)}
+                      value={invoiceType}
+                      onChange={(e) => setInvoiceType(e.target.value as 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE')}
                       className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
                     >
-                      <option value="Pay Later">Settle Individually</option>
-                      {SUPPORTED_PAYMENT_METHODS.filter((m) => m !== 'Pay Later').map((m) => (
-                        <option key={m} value={m}>
-                          All {m}
-                        </option>
-                      ))}
+                      <option value="TAX INVOICE">Tax Invoice</option>
+                      <option value="ABBREVIATED TAX INVOICE">Abbreviated</option>
                     </select>
                   </div>
                 </div>
-              )}
-            </div>
+
+                {pos.serviceType === 'Dine-In' && (
+                  <div>
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Promo Code</label>
+                    <input
+                      type="text"
+                      value={promoCode}
+                      onChange={(e) => setPromoCode(e.target.value)}
+                      placeholder="Optional promo code"
+                      className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded uppercase"
+                    />
+                  </div>
+                )}
+
+                {pos.serviceType === 'Dine-In' && tablesList.length > 0 && (
+                  <div className="space-y-1.5 pt-1 border-t border-slate-200 dark:border-slate-800">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="inline-flex items-center gap-1 font-medium text-slate-600 dark:text-slate-300">
+                        <Link2 className="w-3 h-3" />
+                        <span>Join Tables (Optional)</span>
+                      </span>
+                      {effectiveTableList.length > 1 && (
+                        <span className="font-mono font-semibold text-accent">
+                          {effectiveTableList.join(' + ')}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
+                      {tablesList
+                        .filter((t) => t.isCombinable !== false)
+                        .slice(0, 18)
+                        .map((t) => {
+                          const active = effectiveTableList.includes(t.tableNumber);
+                          return (
+                            <button
+                              key={t._id}
+                              type="button"
+                              onClick={() => toggleJoinTable(t.tableNumber)}
+                              className={`px-2 py-0.5 text-[11px] font-mono rounded border transition-colors ${
+                                active
+                                  ? 'border-accent bg-accent-soft text-slate-900 dark:text-slate-100 font-semibold'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-400'
+                              }`}
+                            >
+                              {t.tableNumber} ({t.seats})
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="pt-1 border-t border-slate-200 dark:border-slate-800 space-y-2 text-xs">
+                  <label className="flex items-center justify-between cursor-pointer">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
+                      <Split className="w-3.5 h-3.5 text-accent" />
+                      <span>Split Bill at Checkout</span>
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={splitEnabled}
+                      onChange={(e) => setSplitEnabled(e.target.checked)}
+                    />
+                  </label>
+                  {splitEnabled && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-0.5">Equal Ways</label>
+                        <select
+                          value={splitWays}
+                          onChange={(e) => setSplitWays(Number(e.target.value))}
+                          className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                        >
+                          {[2, 3, 4, 5, 6, 8].map((n) => (
+                            <option key={n} value={n}>
+                              {n} Ways ({formatMoney(estimatedTotal / n)})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-[10px] text-slate-500 mb-0.5">Initial Status</label>
+                        <select
+                          value={splitWayMethod}
+                          onChange={(e) => setSplitWayMethod(e.target.value)}
+                          className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                        >
+                          <option value="Pay Later">Settle Individually</option>
+                          {SUPPORTED_PAYMENT_METHODS.filter((m) => m !== 'Pay Later').map((m) => (
+                            <option key={m} value={m}>
+                              All {m}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="space-y-1 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
               <div className="flex justify-between text-slate-500">
@@ -1063,7 +1351,11 @@ export function PosTerminalPage() {
                 ? 'Processing...'
                 : !isOnline
                   ? `Queue Offline Order · ${formatMoney(estimatedTotal)}`
-                  : `Charge & Generate IRD Bill · ${formatMoney(estimatedTotal)}`}
+                  : !splitEnabled && paymentMethod === 'Pay Later'
+                    ? `Send to Kitchen (Pay Later) · ${formatMoney(estimatedTotal)}`
+                    : !splitEnabled && paymentMethod === 'QR Payment'
+                      ? `Place Order & Open QR · ${formatMoney(estimatedTotal)}`
+                      : `Pay & Print Bill · ${formatMoney(estimatedTotal)}`}
             </button>
           </div>
         </div>
@@ -1189,6 +1481,72 @@ export function PosTerminalPage() {
         </div>
       </Modal>
 
+      <Modal
+        isOpen={unpaidModalOpen}
+        onClose={() => setUnpaidModalOpen(false)}
+        title="Open & Unpaid Orders"
+        subtitle="Collect payment (Cash, Card, QR, Split) or print bills for open tabs."
+        maxWidthClass="max-w-2xl"
+      >
+        {unpaidOrders.length === 0 ? (
+          <div className="py-10 text-center text-xs text-slate-500">
+            All orders are settled. No unpaid balances waiting.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800 max-h-96 overflow-y-auto">
+            {unpaidOrders.map((ord) => {
+              const paidAmt = ord.paidAmount ?? 0;
+              const due = Math.max(0, Number((ord.totalAmount - paidAmt).toFixed(2)));
+              return (
+                <div key={ord._id} className="py-3 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      {ord.orderNumber}
+                      {ord.tableNumber ? ` · Table ${ord.tableNumber}` : ''}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {ord.customerName} · {ord.serviceType || 'Dine-In'} · Due{' '}
+                      <strong className="font-mono text-amber-600 dark:text-amber-400">{formatMoney(due)}</strong>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnpaidModalOpen(false);
+                        setSettlementTarget({
+                          orderId: ord._id,
+                          orderNumber: ord.orderNumber,
+                          balanceDue: due,
+                          initialMethod: ord.paymentMethod === 'Pay Later' ? 'QR Payment' : ord.paymentMethod,
+                        });
+                      }}
+                      className="btn-accent inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap"
+                    >
+                      <CreditCard className="w-3.5 h-3.5" />
+                      <span>Collect Pay</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUnpaidModalOpen(false);
+                        setOfflineReceipt(null);
+                        setActiveBillOrderId(ord._id);
+                        setBillModalOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5" />
+                      <span>Bill</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </Modal>
+
       <IrdBillModal
         isOpen={billModalOpen}
         onClose={() => setBillModalOpen(false)}
@@ -1196,7 +1554,10 @@ export function PosTerminalPage() {
         initialOrder={offlineReceipt}
         sellerFallback={tenant}
         branchFallback={activeBranch}
-        onPrinted={() => loadTables()}
+        onPrinted={() => {
+          loadTables();
+          setFlowRefresh((n) => n + 1);
+        }}
       />
 
       {settlementTarget && (
@@ -1222,6 +1583,13 @@ export function PosTerminalPage() {
             setSettlementTarget(null);
             setBillModalOpen(true);
           }}
+          onOpenBill={() => {
+            const targetId = settlementTarget.orderId;
+            setSettlementTarget(null);
+            setOfflineReceipt(null);
+            setActiveBillOrderId(targetId);
+            setBillModalOpen(true);
+          }}
           orderId={settlementTarget.orderId}
           orderNumber={settlementTarget.orderNumber}
           splitId={settlementTarget.splitId}
@@ -1233,6 +1601,12 @@ export function PosTerminalPage() {
           isDineIn={pos.serviceType === 'Dine-In'}
           onSettled={() => {
             loadTables();
+            setFlowRefresh((n) => n + 1);
+            setLastPlacedOrder((prev) =>
+              prev && prev._id === settlementTarget.orderId
+                ? { ...prev, paymentStatus: 'Paid', balanceDue: 0 }
+                : prev,
+            );
           }}
         />
       )}

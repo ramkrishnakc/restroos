@@ -123,28 +123,49 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: 'Front of House',
+    title: 'Daily Service Flow',
     items: [
       {
         to: '/pos',
-        label: 'POS Terminal',
+        label: '1. POS Terminal',
         icon: <ShoppingCart className="w-4 h-4" />,
         requiredAnyPermissions: ['pos:read'],
         featureKey: 'pos',
       },
       {
+        to: '/tables',
+        label: '2. Floor & Tables',
+        icon: <UtensilsCrossed className="w-4 h-4" />,
+        requiredAnyPermissions: ['tables:read'],
+        featureKey: 'tables',
+      },
+      {
+        to: '/kitchen',
+        label: '3. Kitchen Display',
+        icon: <ChefHat className="w-4 h-4" />,
+        requiredAnyPermissions: ['kitchen:read'],
+        featureKey: 'kitchen',
+      },
+      {
         to: '/orders',
-        label: 'Orders Management',
+        label: '4. Orders',
         icon: <ClipboardList className="w-4 h-4" />,
         requiredAnyPermissions: ['pos:read'],
         featureKey: 'pos',
       },
       {
-        to: '/tables',
-        label: 'Floor & Tables',
-        icon: <UtensilsCrossed className="w-4 h-4" />,
-        requiredAnyPermissions: ['tables:read'],
-        featureKey: 'tables',
+        to: '/finance',
+        label: '5. Payments',
+        icon: <CreditCard className="w-4 h-4" />,
+        requiredAnyPermissions: ['finance:read'],
+        featureKey: 'finance',
+      },
+      {
+        to: '/bills',
+        label: '6. Bills & Receipts',
+        icon: <Receipt className="w-4 h-4" />,
+        requiredAnyPermissions: ['pos:read'],
+        featureKey: 'pos',
       },
       {
         to: '/reservations',
@@ -170,7 +191,7 @@ const NAV_SECTIONS: NavSection[] = [
     ],
   },
   {
-    title: 'Culinary & Ops',
+    title: 'Menu & Prep Ops',
     items: [
       {
         to: '/menu-management',
@@ -178,13 +199,6 @@ const NAV_SECTIONS: NavSection[] = [
         icon: <BookOpen className="w-4 h-4" />,
         requiredAnyPermissions: ['pos:read'],
         featureKey: 'pos',
-      },
-      {
-        to: '/kitchen',
-        label: 'Kitchen Management',
-        icon: <ChefHat className="w-4 h-4" />,
-        requiredAnyPermissions: ['kitchen:read'],
-        featureKey: 'kitchen',
       },
       {
         to: '/production',
@@ -326,13 +340,6 @@ const NAV_SECTIONS: NavSection[] = [
   {
     title: 'Finance & Growth',
     items: [
-      {
-        to: '/finance',
-        label: 'Payments & Accounts',
-        icon: <CreditCard className="w-4 h-4" />,
-        requiredAnyPermissions: ['finance:read'],
-        featureKey: 'finance',
-      },
       {
         to: '/reconciliation',
         label: 'Reconciliation',

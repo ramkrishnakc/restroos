@@ -14,18 +14,21 @@ import {
   Monitor,
   Plus,
   Printer,
+  Receipt,
   RefreshCw,
   Search,
   Square,
   Trash2,
 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
-import { selectActiveBranchId, selectActiveTenant } from '../store/selectors';
+import { selectActiveBranchId, selectActiveTenant, selectHasPermission } from '../store/selectors';
 import { printReactDocument } from '../utils/print';
 
 interface TicketItem {
@@ -107,8 +110,10 @@ type KitchenTab = 'display' | 'performance' | 'routing' | 'tickets' | 'stations'
 const STATUSES = ['All', 'Queued', 'Preparing', 'Ready', 'Served'];
 
 export function KitchenDisplayPage() {
+  const [searchParams] = useSearchParams();
   const tenant = useAppSelector(selectActiveTenant);
   const branchId = useAppSelector(selectActiveBranchId);
+  const canPos = useAppSelector((s) => selectHasPermission(s, 'pos:read'));
 
   const [tab, setTab] = useState<KitchenTab>('display');
   const [tickets, setTickets] = useState<TicketRow[]>([]);
@@ -117,15 +122,25 @@ export function KitchenDisplayPage() {
   const [performance, setPerformance] = useState<PerformanceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [flowRefresh, setFlowRefresh] = useState(0);
 
   // Display filters + search / sort / pagination
   const [station, setStation] = useState('All');
   const [status, setStatus] = useState('All');
-  const [displaySearch, setDisplaySearch] = useState('');
+  const [displaySearch, setDisplaySearch] = useState(() => searchParams.get('search') || '');
   const [displaySortBy, setDisplaySortBy] = useState('createdAt');
   const [displaySortOrder, setDisplaySortOrder] = useState<'asc' | 'desc'>('desc');
   const [displayPage, setDisplayPage] = useState(1);
   const [displayMeta, setDisplayMeta] = useState<PaginationMeta>({ page: 1, limit: 12, total: 0, totalPages: 1 });
+
+  useEffect(() => {
+    const q = searchParams.get('search');
+    if (q !== null) {
+      setDisplaySearch(q);
+      setDisplayPage(1);
+      setTab('display');
+    }
+  }, [searchParams]);
 
   // Performance station table pagination / search / sort
   const [perfSearch, setPerfSearch] = useState('');
@@ -341,6 +356,7 @@ export function KitchenDisplayPage() {
     const idx = order.indexOf(ticket.status);
     const nextStatus = order[Math.min(order.length - 1, idx + 1)];
     await apiClient.patch(`/operations/kitchen-tickets/${ticket._id}`, { status: nextStatus });
+    setFlowRefresh((n) => n + 1);
     if (tab === 'display') fetchDisplayTickets();
     if (tab === 'tickets') fetchTicketsList();
   };
@@ -350,6 +366,7 @@ export function KitchenDisplayPage() {
       itemIndex,
       itemCompleted: !currentVal,
     });
+    setFlowRefresh((n) => n + 1);
     fetchDisplayTickets();
   };
 
@@ -510,6 +527,8 @@ export function KitchenDisplayPage() {
         }
       />
 
+      <ServiceFlowBar currentStage="kitchen" refreshTrigger={flowRefresh} />
+
       <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl w-fit">
         {TABS.map((t) => {
           const Icon = t.icon;
@@ -634,9 +653,18 @@ export function KitchenDisplayPage() {
                       <div className="flex items-start justify-between gap-2">
                         <div>
                           <div className="flex items-center gap-2">
-                            <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
-                              {ticket.orderNumber}
-                            </span>
+                            {canPos ? (
+                              <Link
+                                to={`/orders?search=${encodeURIComponent(ticket.orderNumber)}`}
+                                className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-accent hover:underline"
+                              >
+                                {ticket.orderNumber}
+                              </Link>
+                            ) : (
+                              <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
+                                {ticket.orderNumber}
+                              </span>
+                            )}
                             {ticket.course && (
                               <span className="px-1.5 py-0.5 text-[10px] font-medium bg-slate-100 dark:bg-slate-800 rounded">
                                 {ticket.course}
@@ -663,6 +691,31 @@ export function KitchenDisplayPage() {
                           </button>
                           <span className="text-slate-700 dark:text-slate-300">{ticket.status}</span>
                         </div>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1 text-[10px]">
+                        {(['Queued', 'Preparing', 'Ready', 'Served'] as Array<TicketRow['status']>).map((step, sIdx) => {
+                          const currentIdx = ['Queued', 'Preparing', 'Ready', 'Served'].indexOf(ticket.status);
+                          const reached = sIdx <= currentIdx;
+                          return (
+                            <div
+                              key={step}
+                              className={`text-center py-1 rounded font-medium ${
+                                reached
+                                  ? step === 'Served'
+                                    ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                                    : 'bg-accent-soft text-slate-900 dark:text-slate-100'
+                                  : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+                              }`}
+                            >
+                              {step}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="text-[11px] text-slate-400">
+                        Tap a dish below to check it off as prepared:
                       </div>
 
                       <div className="divide-y divide-slate-100 dark:divide-slate-800 border-t border-slate-100 dark:border-slate-800">
@@ -705,6 +758,16 @@ export function KitchenDisplayPage() {
                         </span>
                       </div>
                       <div className="flex items-center gap-1.5">
+                        {canPos && (
+                          <Link
+                            to={`/bills?search=${encodeURIComponent(ticket.orderNumber)}`}
+                            title="Open Order & Bill"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 whitespace-nowrap"
+                          >
+                            <Receipt className="w-3.5 h-3.5" />
+                            <span>Bill</span>
+                          </Link>
+                        )}
                         <button
                           type="button"
                           onClick={() => printKdsTicket(ticket)}
@@ -717,7 +780,7 @@ export function KitchenDisplayPage() {
                           <button
                             type="button"
                             onClick={() => advanceTicket(ticket)}
-                            className="btn-accent px-3.5 py-1.5 text-xs font-medium rounded-lg"
+                            className="btn-accent px-3.5 py-1.5 text-xs font-medium rounded-lg whitespace-nowrap"
                           >
                             {ticket.status === 'Queued'
                               ? 'Start Prep'
@@ -726,7 +789,7 @@ export function KitchenDisplayPage() {
                                 : 'Mark Served'}
                           </button>
                         ) : (
-                          <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">Completed</span>
+                          <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">Served</span>
                         )}
                       </div>
                     </div>

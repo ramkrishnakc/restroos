@@ -1038,6 +1038,14 @@ export class OperationsController {
     if (serviceType && serviceType !== 'All') filter.serviceType = serviceType;
     const orderStatus = asCleanString(query.orderStatus, 30);
     if (orderStatus && orderStatus !== 'All') filter.orderStatus = orderStatus;
+    const paymentStatus = asCleanString(query.paymentStatus, 30);
+    if (paymentStatus && paymentStatus !== 'All') {
+      if (paymentStatus === 'Unpaid') {
+        filter.paymentStatus = { $in: ['Pending', 'Partial'] };
+      } else {
+        filter.paymentStatus = paymentStatus;
+      }
+    }
     const status = asCleanString(query.status, 30);
     if (status && status !== 'All') filter.kitchenStatus = status;
     if (search) {
@@ -2727,10 +2735,45 @@ export class OperationsController {
       await ticket.save(opts);
 
       if (body?.status) {
+        const siblingTickets = await this.ticketModel
+          .find({ tenantId: tenantObj, orderNumber: ticket.orderNumber }, { status: 1 }, opts)
+          .lean()
+          .exec();
+        const allStatuses = siblingTickets.map((s) => s.status);
+        let aggKitchenStatus: string = ticket.status;
+        if (allStatuses.length > 0) {
+          if (allStatuses.every((st) => st === 'Served')) {
+            aggKitchenStatus = 'Served';
+          } else if (allStatuses.every((st) => st === 'Ready' || st === 'Served')) {
+            aggKitchenStatus = 'Ready';
+          } else if (allStatuses.some((st) => st === 'Preparing' || st === 'Ready' || st === 'Served')) {
+            aggKitchenStatus = 'Preparing';
+          } else {
+            aggKitchenStatus = 'Queued';
+          }
+        }
+
+        const orderUpdate: Record<string, unknown> = { kitchenStatus: aggKitchenStatus };
+        const parentOrder = await this.orderModel
+          .findOne({ tenantId: tenantObj, orderNumber: ticket.orderNumber }, { orderStatus: 1 }, opts)
+          .lean()
+          .exec();
+        if (
+          parentOrder &&
+          ['Pending', 'Confirmed', 'Preparing', 'Ready', 'Served'].includes(
+            parentOrder.orderStatus || '',
+          )
+        ) {
+          if (aggKitchenStatus === 'Preparing' || aggKitchenStatus === 'Ready' || aggKitchenStatus === 'Served') {
+            orderUpdate.orderStatus = aggKitchenStatus;
+            orderUpdate.status = aggKitchenStatus;
+          }
+        }
+
         await this.orderModel
           .updateOne(
             { tenantId: tenantObj, orderNumber: ticket.orderNumber },
-            { $set: { kitchenStatus: ticket.status } },
+            { $set: orderUpdate },
             opts
           )
           .exec();

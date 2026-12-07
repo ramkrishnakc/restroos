@@ -46,6 +46,7 @@ interface PaymentSettlementModalProps {
   tenant?: TenantSettlementInfo | null;
   isDineIn?: boolean;
   onSettled?: (result?: unknown) => void;
+  onOpenBill?: () => void;
 }
 
 const SETTLE_METHODS = ['QR Payment', 'Cash', 'Card', 'Bank Transfer', 'Mobile Banking'] as const;
@@ -63,6 +64,7 @@ export function PaymentSettlementModal({
   tenant,
   isDineIn,
   onSettled,
+  onOpenBill,
 }: PaymentSettlementModalProps) {
   const [method, setMethod] = useState<string>(
     initialMethod && initialMethod !== 'Pay Later' && initialMethod !== 'Split Bill'
@@ -258,13 +260,24 @@ export function PaymentSettlementModal({
               </div>
             )}
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-accent px-5 py-2 text-xs font-medium rounded-lg"
-          >
-            Done
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            {onOpenBill && (
+              <button
+                type="button"
+                onClick={onOpenBill}
+                className="px-4 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                View / Print Bill
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn-accent px-5 py-2 text-xs font-medium rounded-lg"
+            >
+              Done
+            </button>
+          </div>
         </div>
       ) : (
         <div className="space-y-4">

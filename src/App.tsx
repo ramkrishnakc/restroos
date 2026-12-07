@@ -11,6 +11,7 @@ import { PeriodsPage } from './pages/accounting/PeriodsPage';
 import { TaxesPage } from './pages/accounting/TaxesPage';
 import { AnalyticsPage } from './pages/AnalyticsPage';
 import { AttendancePage } from './pages/AttendancePage';
+import { BillsPage } from './pages/BillsPage';
 import { CateringPage } from './pages/CateringPage';
 import { CustomersMarketingPage } from './pages/CustomersMarketingPage';
 import { DashboardPage } from './pages/DashboardPage';
@@ -157,6 +158,7 @@ export default function App() {
       <Route path="/reservations" element={<ProtectedShell requiredAnyPermissions={['reservations:read']} featureKey="tables"><ReservationsPage /></ProtectedShell>} />
       <Route path="/online-orders" element={<ProtectedShell requiredAnyPermissions={['online_orders:read']} featureKey="onlineOrders"><OnlineOrdersPage /></ProtectedShell>} />
       <Route path="/orders" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="pos"><OrdersPage /></ProtectedShell>} />
+      <Route path="/bills" element={<ProtectedShell requiredAnyPermissions={['pos:read']} featureKey="pos"><BillsPage /></ProtectedShell>} />
       <Route path="/delivery" element={<ProtectedShell requiredAnyPermissions={['delivery:read']} featureKey="delivery"><DeliveryPage /></ProtectedShell>} />
       <Route path="/catering" element={<ProtectedShell requiredAnyPermissions={['catering:read']} featureKey="catering"><CateringPage /></ProtectedShell>} />
       <Route path="/production" element={<ProtectedShell requiredAnyPermissions={['production:read']} featureKey="production"><ProductionPage /></ProtectedShell>} />
