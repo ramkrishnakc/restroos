@@ -1,0 +1,53 @@
+version: '3.8'
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: restroos_app
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - MONGODB_URI=mongodb://mongo:27017/restroos
+      - REDIS_URL=redis://redis:6379
+      - ADMIN_PASSCODE=admin123
+      - SESSION_SECRET=super-secret-restroos-key
+    depends_on:
+      - mongo
+      - redis
+    networks:
+      - restroos-net
+
+  mongo:
+    image: mongo:7.0-alpine
+    container_name: restroos_mongo
+    restart: always
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - restroos-net
+
+  redis:
+    image: redis:7-alpine
+    container_name: restroos_redis
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    networks:
+      - restroos-net
+
+volumes:
+  mongo_data:
+  redis_data:
+
+networks:
+  restroos-net:
+    driver: bridge
