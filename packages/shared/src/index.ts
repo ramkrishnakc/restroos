@@ -965,3 +965,13 @@ export interface PaymentQrSessionDTO {
   expiresAt: string;
 }
 
+export interface PurchaseCompanyDetailsDTO {
+  companyName?: string;
+  companyNumber?: string;
+  companyAddress?: string;
+  companyDetailAddress?: string;
+  companyPanVat?: string;
+  companyContactPerson?: string;
+  companyContactPhone?: string;
+}
+

@@ -997,6 +997,27 @@ export class PosOrder extends Document {
   @Prop({ type: String, default: '' })
   buyerAddress!: string;
 
+  @Prop({ type: String, default: '' })
+  companyName!: string;
+
+  @Prop({ type: String, default: '' })
+  companyNumber!: string;
+
+  @Prop({ type: String, default: '' })
+  companyAddress!: string;
+
+  @Prop({ type: String, default: '' })
+  companyDetailAddress!: string;
+
+  @Prop({ type: String, default: '' })
+  companyPanVat!: string;
+
+  @Prop({ type: String, default: '' })
+  companyContactPerson!: string;
+
+  @Prop({ type: String, default: '' })
+  companyContactPhone!: string;
+
   @Prop({ type: String, default: 'TAX INVOICE' })
   invoiceType!: 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE';
 

@@ -430,6 +430,12 @@ export class GovernanceService {
             const serviceType = asCleanString(mut.payload.serviceType, 40) || 'Dine-In';
             const tableNumber = asCleanString(mut.payload.tableNumber, 24);
             const customerName = asCleanString(mut.payload.customerName, 80) || 'Walk-In Guest';
+            const buyerPan =
+              asCleanString(mut.payload.buyerPan, 30) ||
+              asCleanString(mut.payload.companyPanVat, 40);
+            const buyerAddress =
+              asCleanString(mut.payload.buyerAddress, 140) ||
+              asCleanString(mut.payload.companyAddress, 180);
 
             await runInTransaction(this.mongoConnection, async dbSession => {
               const opts = sessionOpts(dbSession);
@@ -443,6 +449,21 @@ export class GovernanceService {
                     serviceType,
                     tableNumber,
                     customerName,
+                    buyerPan,
+                    buyerAddress,
+                    companyName: asCleanString(mut.payload.companyName, 140),
+                    companyNumber: asCleanString(mut.payload.companyNumber, 60),
+                    companyAddress:
+                      asCleanString(mut.payload.companyAddress, 180) || buyerAddress,
+                    companyDetailAddress: asCleanString(mut.payload.companyDetailAddress, 260),
+                    companyPanVat:
+                      asCleanString(mut.payload.companyPanVat, 40) || buyerPan,
+                    companyContactPerson: asCleanString(mut.payload.companyContactPerson, 100),
+                    companyContactPhone: asCleanString(mut.payload.companyContactPhone, 40),
+                    invoiceType:
+                      mut.payload.invoiceType === 'ABBREVIATED TAX INVOICE'
+                        ? 'ABBREVIATED TAX INVOICE'
+                        : 'TAX INVOICE',
                     items,
                     subtotal,
                     discountAmount,

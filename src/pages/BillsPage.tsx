@@ -305,7 +305,7 @@ export function BillsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Bills & Tax Receipts"
-        subtitle="Open any guest bill to collect payment, split checks between guests, or print 80mm / A4 IRD tax invoices."
+        subtitle="Open any guest bill to collect payment, split checks between guests, or print Estimated and IRD tax bills (58mm / 80mm / A4)."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Link

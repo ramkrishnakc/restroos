@@ -12,6 +12,7 @@ import {
   Minus,
   PackageCheck,
   Plus,
+  Printer,
   RotateCcw,
   Search,
   Settings,
@@ -25,7 +26,12 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { IrdBillModal } from '../components/billing/IrdBillModal';
+import { IrdBillModal, type IrdOrderData } from '../components/billing/IrdBillModal';
+import {
+  EMPTY_PURCHASE_COMPANY,
+  PurchaseCompanyFields,
+  type PurchaseCompanyValues,
+} from '../components/billing/PurchaseCompanyFields';
 import { RetailOperationsTabs } from '../components/retail/RetailOperationsTabs';
 import { DataTable } from '../components/ui/DataTable';
 import { ImageUploadField } from '../components/ui/ImageUploadField';
@@ -339,8 +345,14 @@ export function RetailPage() {
   const [posCustomer, setPosCustomer] = useState('Walk-In Retail Guest');
   const [posPaymentMethod, setPosPaymentMethod] = useState('Card');
   const [posBuyerPan, setPosBuyerPan] = useState('');
+  const [posBuyerAddress, setPosBuyerAddress] = useState('');
+  const [posInvoiceType, setPosInvoiceType] = useState<'TAX INVOICE' | 'ABBREVIATED TAX INVOICE'>('TAX INVOICE');
+  const [posCompanyDetails, setPosCompanyDetails] = useState<PurchaseCompanyValues>({
+    ...EMPTY_PURCHASE_COMPANY,
+  });
   const [posSubmitting, setPosSubmitting] = useState(false);
   const [billOrderId, setBillOrderId] = useState<string | null>(null);
+  const [retailEstimateOrder, setRetailEstimateOrder] = useState<IrdOrderData | null>(null);
   const [toast, setToast] = useState('');
 
   const loadAll = () => {
@@ -789,6 +801,49 @@ export function RetailPage() {
   const retailCartVat = Number(((retailCartSubtotal * vatRate) / 100).toFixed(2));
   const retailCartTotal = Number((retailCartSubtotal + retailCartVat).toFixed(2));
 
+  const openRetailEstimatedBill = () => {
+    if (retailCart.length === 0) return;
+    setBillOrderId(null);
+    setRetailEstimateOrder({
+      orderNumber: `EST-${Date.now().toString().slice(-5)}`,
+      fiscalYear: tenant?.fiscalYear || '2083/84',
+      invoiceType: posInvoiceType,
+      createdAt: new Date().toISOString(),
+      channel: 'Retail POS',
+      serviceType: 'Retail Sale',
+      customerName: posCustomer || 'Walk-In Retail Guest',
+      buyerPan: posBuyerPan.trim() || posCompanyDetails.companyPanVat.trim() || undefined,
+      buyerAddress: posBuyerAddress.trim() || posCompanyDetails.companyAddress.trim() || undefined,
+      companyName: posCompanyDetails.companyName.trim() || undefined,
+      companyNumber: posCompanyDetails.companyNumber.trim() || undefined,
+      companyAddress: posCompanyDetails.companyAddress.trim() || undefined,
+      companyDetailAddress: posCompanyDetails.companyDetailAddress.trim() || undefined,
+      companyPanVat: posCompanyDetails.companyPanVat.trim() || undefined,
+      companyContactPerson: posCompanyDetails.companyContactPerson.trim() || undefined,
+      companyContactPhone: posCompanyDetails.companyContactPhone.trim() || undefined,
+      paymentMethod: posPaymentMethod,
+      paymentStatus: 'Pending',
+      items: retailCart.map(c => ({
+        menuItemId: c.menuItemId,
+        name: c.serialNumber ? `${c.name} [SN:${c.serialNumber}]` : c.name,
+        sku: c.sku,
+        qty: c.qty,
+        unitPrice: c.unitPrice,
+        kitchenStation: 'Retail Counter',
+      })),
+      subtotal: retailCartSubtotal,
+      discountAmount: 0,
+      serviceChargeAmount: 0,
+      taxableAmount: retailCartSubtotal,
+      nonTaxableAmount: 0,
+      vatRate,
+      taxAmount: retailCartVat,
+      tipAmount: 0,
+      totalAmount: retailCartTotal,
+      isEstimatePreview: true,
+    });
+  };
+
   const submitRetailPosSale = async (e: FormEvent) => {
     e.preventDefault();
     if (retailCart.length === 0 || !effectiveBranchId) return;
@@ -801,7 +856,16 @@ export function RetailPage() {
         serviceType: 'Retail Sale',
         customerName: posCustomer || 'Walk-In Retail Guest',
         paymentMethod: posPaymentMethod,
-        buyerPan: posBuyerPan || undefined,
+        invoiceType: posInvoiceType,
+        buyerPan: posBuyerPan.trim() || posCompanyDetails.companyPanVat.trim() || undefined,
+        buyerAddress: posBuyerAddress.trim() || posCompanyDetails.companyAddress.trim() || undefined,
+        companyName: posCompanyDetails.companyName.trim() || undefined,
+        companyNumber: posCompanyDetails.companyNumber.trim() || undefined,
+        companyAddress: posCompanyDetails.companyAddress.trim() || undefined,
+        companyDetailAddress: posCompanyDetails.companyDetailAddress.trim() || undefined,
+        companyPanVat: posCompanyDetails.companyPanVat.trim() || undefined,
+        companyContactPerson: posCompanyDetails.companyContactPerson.trim() || undefined,
+        companyContactPhone: posCompanyDetails.companyContactPhone.trim() || undefined,
         serialNumbers,
         items: retailCart.map(c => ({
           menuItemId: c.menuItemId,
@@ -814,6 +878,9 @@ export function RetailPage() {
       });
       setRetailCart([]);
       setPosBuyerPan('');
+      setPosBuyerAddress('');
+      setPosCompanyDetails({ ...EMPTY_PURCHASE_COMPANY });
+      setRetailEstimateOrder(null);
       showToast(`Retail sale ${res.data.orderNumber} completed.`);
       loadAll();
       if (res.data?._id) setBillOrderId(res.data._id);
@@ -1483,7 +1550,40 @@ export function RetailPage() {
                     className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
                   />
                 </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Buyer Address
+                  </label>
+                  <input
+                    type="text"
+                    value={posBuyerAddress}
+                    onChange={e => setPosBuyerAddress(e.target.value)}
+                    placeholder="Optional"
+                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                    Invoice Type
+                  </label>
+                  <select
+                    value={posInvoiceType}
+                    onChange={e =>
+                      setPosInvoiceType(e.target.value as 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE')
+                    }
+                    className="w-full px-2.5 py-1.5 text-xs bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg"
+                  >
+                    <option value="TAX INVOICE">Tax Invoice</option>
+                    <option value="ABBREVIATED TAX INVOICE">Abbreviated</option>
+                  </select>
+                </div>
               </div>
+
+              <PurchaseCompanyFields
+                value={posCompanyDetails}
+                onChange={setPosCompanyDetails}
+                compact
+              />
             </div>
 
             <div className="p-3 bg-slate-50 dark:bg-slate-950 rounded-xl text-xs space-y-1">
@@ -1501,13 +1601,24 @@ export function RetailPage() {
               </div>
             </div>
 
-            <button
-              type="submit"
-              disabled={posSubmitting || retailCart.length === 0}
-              className="btn-accent w-full py-2.5 text-xs font-medium rounded-lg disabled:opacity-50"
-            >
-              {posSubmitting ? 'Processing Sale...' : 'Complete Retail POS Sale & Print IRD Bill'}
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={posSubmitting || retailCart.length === 0}
+                onClick={openRetailEstimatedBill}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg disabled:opacity-50"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Estimated Bill (58mm / 80mm / A4)</span>
+              </button>
+              <button
+                type="submit"
+                disabled={posSubmitting || retailCart.length === 0}
+                className="btn-accent w-full py-2.5 text-xs font-medium rounded-lg disabled:opacity-50"
+              >
+                {posSubmitting ? 'Processing Sale...' : 'Complete Retail POS Sale & Print Bill'}
+              </button>
+            </div>
           </form>
         </div>
       )}
@@ -2789,9 +2900,13 @@ export function RetailPage() {
       </Modal>
 
       <IrdBillModal
-        isOpen={Boolean(billOrderId)}
-        onClose={() => setBillOrderId(null)}
+        isOpen={Boolean(billOrderId || retailEstimateOrder)}
+        onClose={() => {
+          setBillOrderId(null);
+          setRetailEstimateOrder(null);
+        }}
         orderId={billOrderId}
+        initialOrder={retailEstimateOrder}
         sellerFallback={tenant}
         branchFallback={activeBranch}
       />

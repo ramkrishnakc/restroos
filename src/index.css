@@ -88,6 +88,12 @@ h4,
     overflow: visible !important;
     height: auto !important;
   }
+  .ird-print-root.thermal-58mm {
+    width: 58mm !important;
+    max-width: 58mm !important;
+    font-size: 9.5px !important;
+    padding: 4px !important;
+  }
   .ird-print-root.thermal-80mm {
     width: 80mm !important;
     max-width: 80mm !important;

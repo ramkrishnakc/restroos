@@ -1054,6 +1054,10 @@ export class OperationsController {
         { orderNumber: rx },
         { irdInvoiceNumber: rx },
         { customerName: rx },
+        { companyName: rx },
+        { companyPanVat: rx },
+        { companyContactPerson: rx },
+        { companyNumber: rx },
         { tableNumber: rx },
         { channel: rx },
       ];
@@ -1425,8 +1429,18 @@ export class OperationsController {
             cashierName: auth.name,
             irdInvoiceNumber,
             fiscalYear,
-            buyerPan: asCleanString(body?.buyerPan, 30),
-            buyerAddress: asCleanString(body?.buyerAddress, 140),
+            buyerPan: asCleanString(body?.buyerPan, 30) || asCleanString(body?.companyPanVat, 40),
+            buyerAddress:
+              asCleanString(body?.buyerAddress, 140) || asCleanString(body?.companyAddress, 180),
+            companyName: asCleanString(body?.companyName, 140),
+            companyNumber: asCleanString(body?.companyNumber, 60),
+            companyAddress:
+              asCleanString(body?.companyAddress, 180) || asCleanString(body?.buyerAddress, 140),
+            companyDetailAddress: asCleanString(body?.companyDetailAddress, 260),
+            companyPanVat:
+              asCleanString(body?.companyPanVat, 40) || asCleanString(body?.buyerPan, 30),
+            companyContactPerson: asCleanString(body?.companyContactPerson, 100),
+            companyContactPhone: asCleanString(body?.companyContactPhone, 40),
             invoiceType,
             irdSyncStatus: tenantDoc?.irdCbmsEnabled !== false ? 'Synced' : 'Pending',
             irdVerificationCode: `CBMS-${orderNumber.replace('ORD-', '')}-${Date.now().toString(36).slice(-4).toUpperCase()}`,
@@ -1569,11 +1583,11 @@ export class OperationsController {
         routingRuleName: grp.ruleName,
       }));
       if (ticketPayloads.length > 0) {
-        await this.ticketModel.create(ticketPayloads, opts ?? {});
+        await this.ticketModel.create(ticketPayloads, { ...opts, ordered: true });
       }
 
       if (pendingPaymentDocs.length > 0) {
-        await this.paymentModel.create(pendingPaymentDocs, opts);
+        await this.paymentModel.create(pendingPaymentDocs, { ...opts, ordered: true });
       }
       if (paidAmount > 0) {
         await this.accountModel
@@ -2342,6 +2356,13 @@ export class OperationsController {
       buyerPan?: string;
       buyerAddress?: string;
       customerName?: string;
+      companyName?: string;
+      companyNumber?: string;
+      companyAddress?: string;
+      companyDetailAddress?: string;
+      companyPanVat?: string;
+      companyContactPerson?: string;
+      companyContactPhone?: string;
       invoiceType?: 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE';
       splitId?: string;
     }
@@ -2368,6 +2389,22 @@ export class OperationsController {
         doc.buyerAddress = asCleanString(body.buyerAddress, 140);
       if (body?.customerName !== undefined && !splitId)
         doc.customerName = asCleanString(body.customerName, 80);
+      if (body?.companyName !== undefined) doc.companyName = asCleanString(body.companyName, 140);
+      if (body?.companyNumber !== undefined)
+        doc.companyNumber = asCleanString(body.companyNumber, 60);
+      if (body?.companyAddress !== undefined)
+        doc.companyAddress = asCleanString(body.companyAddress, 180);
+      if (body?.companyDetailAddress !== undefined)
+        doc.companyDetailAddress = asCleanString(body.companyDetailAddress, 260);
+      if (body?.companyPanVat !== undefined)
+        doc.companyPanVat = asCleanString(body.companyPanVat, 40);
+      if (body?.companyContactPerson !== undefined)
+        doc.companyContactPerson = asCleanString(body.companyContactPerson, 100);
+      if (body?.companyContactPhone !== undefined)
+        doc.companyContactPhone = asCleanString(body.companyContactPhone, 40);
+      if (!doc.buyerPan && doc.companyPanVat) doc.buyerPan = doc.companyPanVat;
+      if (!doc.companyPanVat && doc.buyerPan) doc.companyPanVat = doc.buyerPan;
+      if (!doc.buyerAddress && doc.companyAddress) doc.buyerAddress = doc.companyAddress;
       if (body?.invoiceType === 'TAX INVOICE' || body?.invoiceType === 'ABBREVIATED TAX INVOICE') {
         doc.invoiceType = body.invoiceType;
       }
@@ -2438,6 +2475,16 @@ export class OperationsController {
       paymentStatus?: 'Paid' | 'Pending' | 'Refunded' | 'Partial';
       paymentMethod?: string;
       customerName?: string;
+      buyerPan?: string;
+      buyerAddress?: string;
+      companyName?: string;
+      companyNumber?: string;
+      companyAddress?: string;
+      companyDetailAddress?: string;
+      companyPanVat?: string;
+      companyContactPerson?: string;
+      companyContactPhone?: string;
+      invoiceType?: 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE';
       tableNumber?: string;
       orderNotes?: string;
       cancelledReason?: string;
@@ -2461,6 +2508,25 @@ export class OperationsController {
       const prevStatus = order.orderStatus || order.status;
       if (body.customerName !== undefined)
         order.customerName = asCleanString(body.customerName, 80) || order.customerName;
+      if (body.buyerPan !== undefined) order.buyerPan = asCleanString(body.buyerPan, 30);
+      if (body.buyerAddress !== undefined)
+        order.buyerAddress = asCleanString(body.buyerAddress, 140);
+      if (body.companyName !== undefined) order.companyName = asCleanString(body.companyName, 140);
+      if (body.companyNumber !== undefined)
+        order.companyNumber = asCleanString(body.companyNumber, 60);
+      if (body.companyAddress !== undefined)
+        order.companyAddress = asCleanString(body.companyAddress, 180);
+      if (body.companyDetailAddress !== undefined)
+        order.companyDetailAddress = asCleanString(body.companyDetailAddress, 260);
+      if (body.companyPanVat !== undefined)
+        order.companyPanVat = asCleanString(body.companyPanVat, 40);
+      if (body.companyContactPerson !== undefined)
+        order.companyContactPerson = asCleanString(body.companyContactPerson, 100);
+      if (body.companyContactPhone !== undefined)
+        order.companyContactPhone = asCleanString(body.companyContactPhone, 40);
+      if (body.invoiceType === 'TAX INVOICE' || body.invoiceType === 'ABBREVIATED TAX INVOICE') {
+        order.invoiceType = body.invoiceType;
+      }
       if (body.tableNumber !== undefined) order.tableNumber = asCleanString(body.tableNumber, 24);
       if (body.orderNotes !== undefined) order.orderNotes = asCleanString(body.orderNotes, 240);
       if (body.paymentMethod !== undefined)

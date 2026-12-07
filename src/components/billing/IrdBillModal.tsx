@@ -15,6 +15,7 @@ import {
   Printer,
   QrCode,
   Receipt,
+  Save,
   Split,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
@@ -24,6 +25,12 @@ import { printReactDocument } from '../../utils/print';
 import { Modal } from '../ui/Modal';
 import { BillSplitModal } from './BillSplitModal';
 import { PaymentSettlementModal, type TenantSettlementInfo } from './PaymentSettlementModal';
+import {
+  EMPTY_PURCHASE_COMPANY,
+  hasPurchaseCompanyDetails,
+  PurchaseCompanyFields,
+  type PurchaseCompanyValues,
+} from './PurchaseCompanyFields';
 
 export interface IrdOrderItem {
   menuItemId?: string;
@@ -56,6 +63,13 @@ export interface IrdOrderData {
   customerName: string;
   buyerPan?: string;
   buyerAddress?: string;
+  companyName?: string;
+  companyNumber?: string;
+  companyAddress?: string;
+  companyDetailAddress?: string;
+  companyPanVat?: string;
+  companyContactPerson?: string;
+  companyContactPhone?: string;
   cashierName?: string;
   paymentMethod: string;
   paymentStatus?: 'Paid' | 'Pending' | 'Refunded' | 'Partial';
@@ -77,6 +91,7 @@ export interface IrdOrderData {
   tipAmount: number;
   totalAmount: number;
   offlineQueued?: boolean;
+  isEstimatePreview?: boolean;
 }
 
 export interface IrdSellerInfo extends TenantSettlementInfo {
@@ -95,12 +110,17 @@ export interface IrdBranchInfo {
   phone?: string;
 }
 
+export type BillPaperFormat = 'thermal-58mm' | 'thermal-80mm' | 'a4-invoice';
+export type BillPrintKind = 'ESTIMATED' | 'TAX';
+
 interface IrdBillModalProps {
   isOpen: boolean;
   onClose: () => void;
   orderId?: string | null;
   initialSplitId?: string;
   initialOrder?: IrdOrderData | null;
+  initialPaperFormat?: BillPaperFormat;
+  initialBillKind?: BillPrintKind;
   sellerFallback?: IrdSellerInfo | null;
   branchFallback?: IrdBranchInfo | null;
   onPrinted?: (updatedOrder: IrdOrderData) => void;
@@ -162,12 +182,27 @@ function amountToWords(amount: number, currency = 'USD'): string {
   return `${unitLabel} ${convertInt(whole)} Only`;
 }
 
+function extractCompanyValues(o?: Partial<IrdOrderData> | null): PurchaseCompanyValues {
+  if (!o) return { ...EMPTY_PURCHASE_COMPANY };
+  return {
+    companyName: o.companyName || '',
+    companyNumber: o.companyNumber || '',
+    companyAddress: o.companyAddress || '',
+    companyDetailAddress: o.companyDetailAddress || '',
+    companyPanVat: o.companyPanVat || o.buyerPan || '',
+    companyContactPerson: o.companyContactPerson || '',
+    companyContactPhone: o.companyContactPhone || '',
+  };
+}
+
 export function IrdBillModal({
   isOpen,
   onClose,
   orderId,
   initialSplitId,
   initialOrder,
+  initialPaperFormat = 'thermal-80mm',
+  initialBillKind = 'ESTIMATED',
   sellerFallback,
   branchFallback,
   onPrinted,
@@ -179,11 +214,17 @@ export function IrdBillModal({
   const [selectedSplitId, setSelectedSplitId] = useState<string>(initialSplitId || '');
   const [loading, setLoading] = useState(false);
   const [printing, setPrinting] = useState(false);
-  const [paperFormat, setPaperFormat] = useState<'thermal-80mm' | 'a4-invoice'>('thermal-80mm');
+  const [savingDetails, setSavingDetails] = useState(false);
+  const [detailsSavedNotice, setDetailsSavedNotice] = useState(false);
+  const [paperFormat, setPaperFormat] = useState<BillPaperFormat>(initialPaperFormat);
+  const [billKind, setBillKind] = useState<BillPrintKind>(initialBillKind);
 
   const [buyerName, setBuyerName] = useState('');
   const [buyerPan, setBuyerPan] = useState('');
   const [buyerAddress, setBuyerAddress] = useState('');
+  const [companyDetails, setCompanyDetails] = useState<PurchaseCompanyValues>({
+    ...EMPTY_PURCHASE_COMPANY,
+  });
   const [invoiceType, setInvoiceType] = useState<'TAX INVOICE' | 'ABBREVIATED TAX INVOICE'>('TAX INVOICE');
 
   const [splitModalOpen, setSplitModalOpen] = useState(false);
@@ -208,8 +249,9 @@ export function IrdBillModal({
       setSelectedSplitId(resolvedSplit);
       const sp = splitList.find((s) => s.splitId === resolvedSplit);
       setBuyerName(sp?.customerName || o.customerName || 'Walk-In Guest');
-      setBuyerPan(sp?.buyerPan || o.buyerPan || '');
-      setBuyerAddress(o.buyerAddress || '');
+      setBuyerPan(sp?.buyerPan || o.buyerPan || o.companyPanVat || '');
+      setBuyerAddress(o.buyerAddress || o.companyAddress || '');
+      setCompanyDetails(extractCompanyValues(o));
       setInvoiceType(o.invoiceType || 'TAX INVOICE');
     } finally {
       setLoading(false);
@@ -218,6 +260,9 @@ export function IrdBillModal({
 
   useEffect(() => {
     if (!isOpen) return;
+    setBillKind(initialOrder?.isEstimatePreview ? 'ESTIMATED' : initialBillKind);
+    setPaperFormat(initialPaperFormat);
+    setDetailsSavedNotice(false);
     if (orderId) {
       loadBill(orderId);
     } else if (initialOrder) {
@@ -226,11 +271,12 @@ export function IrdBillModal({
       setBranch(branchFallback ?? null);
       setSelectedSplitId(initialSplitId || '');
       setBuyerName(initialOrder.customerName || 'Walk-In Guest');
-      setBuyerPan(initialOrder.buyerPan || '');
-      setBuyerAddress(initialOrder.buyerAddress || '');
+      setBuyerPan(initialOrder.buyerPan || initialOrder.companyPanVat || '');
+      setBuyerAddress(initialOrder.buyerAddress || initialOrder.companyAddress || '');
+      setCompanyDetails(extractCompanyValues(initialOrder));
       setInvoiceType(initialOrder.invoiceType || 'TAX INVOICE');
     }
-  }, [isOpen, orderId, initialOrder, initialSplitId]);
+  }, [isOpen, orderId, initialOrder, initialSplitId, initialBillKind, initialPaperFormat]);
 
   const activeSplit: BillSplitDTO | null =
     selectedSplitId && order?.billSplits?.length
@@ -337,12 +383,22 @@ export function IrdBillModal({
     }
   };
 
-  const buildPrintableInvoice = (printedOrder: IrdOrderData, nextPrintCount: number) => {
+  const hasCompany = hasPurchaseCompanyDetails(companyDetails);
+  const effectiveBuyerPan = buyerPan.trim() || companyDetails.companyPanVat.trim();
+  const effectiveBuyerAddress = buyerAddress.trim() || companyDetails.companyAddress.trim();
+
+  const buildPrintableInvoice = (
+    printedOrder: IrdOrderData,
+    nextPrintCount: number,
+    kind: BillPrintKind = billKind,
+  ) => {
     const splitForPrint = activeSplit
       ? printedOrder.billSplits?.find((s) => s.splitId === activeSplit.splitId) ?? activeSplit
       : null;
-    const printReprint = nextPrintCount > 1;
-    const invTitle = `${printedOrder.irdInvoiceNumber || printedOrder.orderNumber}${splitForPrint ? ` - ${splitForPrint.label}` : ''}`;
+    const isEstimated = kind === 'ESTIMATED' || Boolean(printedOrder.isEstimatePreview);
+    const printReprint = !isEstimated && nextPrintCount > 1;
+    const docHeading = isEstimated ? 'ESTIMATED BILL' : invoiceType;
+    const invTitle = `${isEstimated ? 'ESTIMATE' : printedOrder.irdInvoiceNumber || printedOrder.orderNumber}${splitForPrint ? ` - ${splitForPrint.label}` : ''}`;
 
     if (paperFormat === 'a4-invoice') {
       return (
@@ -359,7 +415,12 @@ export function IrdBillModal({
               </div>
             </div>
             <div>
-              <div className="inv-badge">{invoiceType}</div>
+              <div className="inv-badge">{docHeading}</div>
+              {isEstimated && (
+                <div className="right">
+                  <span className="est-banner">Estimate / Proforma · Not a Tax Invoice</span>
+                </div>
+              )}
               {splitForPrint && (
                 <div className="subtitle right bold">SPLIT CHECK: {splitForPrint.label}</div>
               )}
@@ -374,9 +435,11 @@ export function IrdBillModal({
           <div className="meta-box">
             <div>
               <div className="meta-row">
-                <span className="muted">Invoice No:</span>
+                <span className="muted">{isEstimated ? 'Estimate Ref:' : 'Invoice No:'}</span>
                 <span className="mono bold">
-                  {printedOrder.irdInvoiceNumber || printedOrder.orderNumber}
+                  {isEstimated
+                    ? `EST-${printedOrder.orderNumber}`
+                    : printedOrder.irdInvoiceNumber || printedOrder.orderNumber}
                   {splitForPrint ? `/${splitForPrint.splitId.toUpperCase()}` : ''}
                 </span>
               </div>
@@ -407,12 +470,12 @@ export function IrdBillModal({
               </div>
               <div className="meta-row">
                 <span className="muted">Buyer PAN / VAT:</span>
-                <span className="mono">{buyerPan || 'N/A'}</span>
+                <span className="mono">{effectiveBuyerPan || 'N/A'}</span>
               </div>
-              {buyerAddress && (
+              {effectiveBuyerAddress && (
                 <div className="meta-row">
                   <span className="muted">Buyer Address:</span>
-                  <span>{buyerAddress}</span>
+                  <span>{effectiveBuyerAddress}</span>
                 </div>
               )}
               <div className="meta-row">
@@ -423,6 +486,37 @@ export function IrdBillModal({
               </div>
             </div>
           </div>
+
+          {hasCompany && (
+            <div className="company-box">
+              <div className="bold upper">Purchasing Company / B2B Billing Details</div>
+              <div className="company-grid">
+                {companyDetails.companyName && (
+                  <div><span className="muted">Company Name:</span> <span className="bold">{companyDetails.companyName}</span></div>
+                )}
+                {companyDetails.companyNumber && (
+                  <div><span className="muted">Company No:</span> <span className="mono">{companyDetails.companyNumber}</span></div>
+                )}
+                {companyDetails.companyPanVat && (
+                  <div><span className="muted">Company PAN/VAT:</span> <span className="mono bold">{companyDetails.companyPanVat}</span></div>
+                )}
+                {companyDetails.companyAddress && (
+                  <div><span className="muted">Address:</span> {companyDetails.companyAddress}</div>
+                )}
+                {companyDetails.companyDetailAddress && (
+                  <div style={{ gridColumn: 'span 2' }}>
+                    <span className="muted">Detail Address &amp; Landmarks:</span> {companyDetails.companyDetailAddress}
+                  </div>
+                )}
+                {companyDetails.companyContactPerson && (
+                  <div><span className="muted">Contact Person:</span> {companyDetails.companyContactPerson}</div>
+                )}
+                {companyDetails.companyContactPhone && (
+                  <div><span className="muted">Contact Phone:</span> <span className="mono">{companyDetails.companyContactPhone}</span></div>
+                )}
+              </div>
+            </div>
+          )}
 
           <table>
             <thead>
@@ -459,7 +553,7 @@ export function IrdBillModal({
               <div>
                 <span className="bold">Amount in Words:</span> {amountToWords(grandTotal, currency)}
               </div>
-              {printedOrder.irdVerificationCode && (
+              {!isEstimated && printedOrder.irdVerificationCode && (
                 <div style={{ marginTop: 4 }} className="mono">
                   CBMS Verification: <span className="bold">{printedOrder.irdVerificationCode}</span>
                 </div>
@@ -512,7 +606,7 @@ export function IrdBillModal({
                 </div>
               )}
               <div className="row grand">
-                <span>NET PAYABLE</span>
+                <span>{isEstimated ? 'ESTIMATED TOTAL' : 'NET PAYABLE'}</span>
                 <span>{sym}{grandTotal.toFixed(2)}</span>
               </div>
               <div className="divider" />
@@ -565,14 +659,18 @@ export function IrdBillModal({
           )}
 
           <div className="footer">
-            <span>E. &amp; O.E. · (E) denotes Tax-Exempt item</span>
-            <span>Thank you for dining with us! · {invTitle}</span>
+            <span>
+              {isEstimated
+                ? 'ESTIMATED BILL ONLY · Subject to final Tax Invoice · (E) denotes Tax-Exempt'
+                : 'E. & O.E. · (E) denotes Tax-Exempt item'}
+            </span>
+            <span>Thank you for your business! · {invTitle}</span>
           </div>
         </div>
       );
     }
 
-    // 80mm thermal layout
+    // 58mm & 80mm thermal layout (roll width controlled by print.ts CSS)
     return (
       <div className="doc">
         <div className="center">
@@ -584,7 +682,10 @@ export function IrdBillModal({
             PAN/VAT: {seller?.panNumber || seller?.vatNumber || '604829135'} · FY:{' '}
             {printedOrder.fiscalYear || seller?.fiscalYear || '2083/84'}
           </div>
-          <div className="inv-badge">{invoiceType}</div>
+          <div className="inv-badge">{docHeading}</div>
+          {isEstimated && (
+            <div className="est-banner">Proforma Estimate · Not a Tax Invoice</div>
+          )}
           {splitForPrint && <div className="subtitle bold">SPLIT BILL: {splitForPrint.label}</div>}
           {printReprint && <div className="reprint">COPY OF ORIGINAL (#{nextPrintCount - 1})</div>}
         </div>
@@ -593,9 +694,11 @@ export function IrdBillModal({
 
         <div className="meta-grid">
           <div>
-            <span className="muted">Inv:</span>{' '}
+            <span className="muted">{isEstimated ? 'Est:' : 'Inv:'}</span>{' '}
             <span className="bold">
-              {printedOrder.irdInvoiceNumber || printedOrder.orderNumber}
+              {isEstimated
+                ? `EST-${printedOrder.orderNumber}`
+                : printedOrder.irdInvoiceNumber || printedOrder.orderNumber}
               {splitForPrint ? `/${splitForPrint.splitId}` : ''}
             </span>
           </div>
@@ -618,8 +721,13 @@ export function IrdBillModal({
             <span className="muted">Guest:</span> {buyerName || printedOrder.customerName}
           </div>
           <div className="right">
-            <span className="muted">PAN:</span> {buyerPan || 'N/A'}
+            <span className="muted">PAN:</span> {effectiveBuyerPan || 'N/A'}
           </div>
+          {effectiveBuyerAddress && (
+            <div className="span-2">
+              <span className="muted">Addr:</span> {effectiveBuyerAddress}
+            </div>
+          )}
           <div>
             <span className="muted">Pay:</span> {displayMethod}
           </div>
@@ -627,6 +735,35 @@ export function IrdBillModal({
             <span className="muted">Staff:</span> {printedOrder.cashierName || 'POS'}
           </div>
         </div>
+
+        {hasCompany && (
+          <div className="company-box">
+            <div className="bold upper">Purchase Company Details</div>
+            {companyDetails.companyName && (
+              <div><span className="muted">Co:</span> <span className="bold">{companyDetails.companyName}</span></div>
+            )}
+            {companyDetails.companyNumber && (
+              <div><span className="muted">Co #:</span> {companyDetails.companyNumber}</div>
+            )}
+            {companyDetails.companyPanVat && (
+              <div><span className="muted">Co PAN/VAT:</span> <span className="bold">{companyDetails.companyPanVat}</span></div>
+            )}
+            {companyDetails.companyAddress && (
+              <div><span className="muted">Co Addr:</span> {companyDetails.companyAddress}</div>
+            )}
+            {companyDetails.companyDetailAddress && (
+              <div><span className="muted">Landmarks:</span> {companyDetails.companyDetailAddress}</div>
+            )}
+            {(companyDetails.companyContactPerson || companyDetails.companyContactPhone) && (
+              <div>
+                <span className="muted">Contact:</span>{' '}
+                {[companyDetails.companyContactPerson, companyDetails.companyContactPhone]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </div>
+            )}
+          </div>
+        )}
 
         <div className="divider" />
 
@@ -697,7 +834,7 @@ export function IrdBillModal({
           </div>
         )}
         <div className="row grand">
-          <span>NET PAYABLE</span>
+          <span>{isEstimated ? 'ESTIMATED TOTAL' : 'NET PAYABLE'}</span>
           <span>{sym}{grandTotal.toFixed(2)}</span>
         </div>
 
@@ -773,11 +910,13 @@ export function IrdBillModal({
         <div className="subtitle">
           <span className="bold">Words:</span> {amountToWords(grandTotal, currency)}
         </div>
-        {printedOrder.irdVerificationCode && (
+        {!isEstimated && printedOrder.irdVerificationCode && (
           <div className="subtitle">CBMS: {printedOrder.irdVerificationCode}</div>
         )}
         <div className="footer">
-          E. &amp; O.E. · Thank you for dining with us!
+          {isEstimated
+            ? 'ESTIMATED BILL ONLY · Not an Official Tax Invoice'
+            : 'E. & O.E. · Thank you for your business!'}
           <br />
           (E) denotes Tax-Exempt item
         </div>
@@ -785,18 +924,75 @@ export function IrdBillModal({
     );
   };
 
-  const handlePrint = async () => {
+  const buildBillingPatchPayload = () => ({
+    customerName: buyerName,
+    buyerPan: effectiveBuyerPan,
+    buyerAddress: effectiveBuyerAddress,
+    companyName: companyDetails.companyName,
+    companyNumber: companyDetails.companyNumber,
+    companyAddress: companyDetails.companyAddress,
+    companyDetailAddress: companyDetails.companyDetailAddress,
+    companyPanVat: companyDetails.companyPanVat || buyerPan,
+    companyContactPerson: companyDetails.companyContactPerson,
+    companyContactPhone: companyDetails.companyContactPhone,
+    invoiceType,
+  });
+
+  const handleSaveDetails = async () => {
+    if (!order?._id || order.offlineQueued || order.isEstimatePreview) return;
+    setSavingDetails(true);
+    try {
+      const res = await apiClient.patch(`/operations/orders/${order._id}`, buildBillingPatchPayload());
+      const updated = res.data as IrdOrderData;
+      setOrder(updated);
+      setDetailsSavedNotice(true);
+      window.setTimeout(() => setDetailsSavedNotice(false), 2500);
+      onPrinted?.(updated);
+    } finally {
+      setSavingDetails(false);
+    }
+  };
+
+  const handlePrint = async (targetKind?: BillPrintKind) => {
     if (!order) return;
+    const effectiveKind: BillPrintKind = order.isEstimatePreview
+      ? 'ESTIMATED'
+      : (targetKind ?? billKind);
     setPrinting(true);
     try {
-      let printedOrder = order;
+      let printedOrder: IrdOrderData = {
+        ...order,
+        customerName: buyerName || order.customerName,
+        buyerPan: effectiveBuyerPan,
+        buyerAddress: effectiveBuyerAddress,
+        ...companyDetails,
+      };
       let nextCount = printCount + 1;
+
+      if (effectiveKind === 'ESTIMATED') {
+        if (order._id && !order.offlineQueued && !order.isEstimatePreview) {
+          try {
+            const res = await apiClient.patch(
+              `/operations/orders/${order._id}`,
+              buildBillingPatchPayload(),
+            );
+            printedOrder = res.data as IrdOrderData;
+            setOrder(printedOrder);
+          } catch {
+            // Print estimate even if background save fails
+          }
+        }
+        printReactDocument({
+          title: `ESTIMATE-${printedOrder.orderNumber}`,
+          format: paperFormat,
+          element: buildPrintableInvoice(printedOrder, 0, 'ESTIMATED'),
+        });
+        return;
+      }
+
       if (order._id && !order.offlineQueued) {
         const res = await apiClient.post(`/operations/orders/${order._id}/print`, {
-          customerName: buyerName,
-          buyerPan,
-          buyerAddress,
-          invoiceType,
+          ...buildBillingPatchPayload(),
           splitId: activeSplit?.splitId || undefined,
         });
         printedOrder = res.data.order as IrdOrderData;
@@ -815,7 +1011,7 @@ export function IrdBillModal({
       printReactDocument({
         title: `${printedOrder.irdInvoiceNumber || printedOrder.orderNumber}`,
         format: paperFormat,
-        element: buildPrintableInvoice(printedOrder, nextCount),
+        element: buildPrintableInvoice(printedOrder, nextCount, 'TAX'),
       });
     } finally {
       setPrinting(false);
@@ -867,8 +1063,14 @@ export function IrdBillModal({
       <Modal
         isOpen={isOpen}
         onClose={onClose}
-        title={order?.offlineQueued ? 'Offline Queued Receipt' : `Tax Bill · ${order?.irdInvoiceNumber || order?.orderNumber || 'Invoice'}`}
-        subtitle="Standardized IRD Tax Invoice, Split-Check Preview, Thermal 80mm / A4 Printing & Direct Settlement."
+        title={
+          order?.isEstimatePreview
+            ? `Estimated Bill · ${order?.orderNumber || 'Preview'}`
+            : order?.offlineQueued
+              ? 'Offline Queued Receipt'
+              : `${billKind === 'ESTIMATED' ? 'Estimated & Tax Bill' : 'Tax Bill'} · ${order?.irdInvoiceNumber || order?.orderNumber || 'Invoice'}`
+        }
+        subtitle="Estimated Bill (default), 58mm / 80mm Thermal & A4 Printing, Purchase Company B2B Details & Settlement."
         maxWidthClass="max-w-3xl"
       >
         {loading || !order ? (
@@ -912,77 +1114,148 @@ export function IrdBillModal({
               </div>
             )}
 
-            {/* Buyer Metadata Editor */}
-            <div className="no-print grid grid-cols-1 md:grid-cols-4 gap-3 p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer Name</label>
-                <input
-                  type="text"
-                  value={buyerName}
-                  onChange={(e) => setBuyerName(e.target.value)}
-                  className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                />
+            {/* Buyer & Purchase Company Metadata Editor */}
+            <div className="no-print space-y-2.5 p-3.5 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl">
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer Name</label>
+                  <input
+                    type="text"
+                    value={buyerName}
+                    onChange={(e) => setBuyerName(e.target.value)}
+                    className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer PAN / VAT No.</label>
+                  <input
+                    type="text"
+                    value={buyerPan}
+                    onChange={(e) => setBuyerPan(e.target.value)}
+                    placeholder="e.g. 609812345"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer Address</label>
+                  <input
+                    type="text"
+                    value={buyerAddress}
+                    onChange={(e) => setBuyerAddress(e.target.value)}
+                    placeholder="City / Street"
+                    className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-medium text-slate-500 mb-1">Invoice Type</label>
+                  <select
+                    value={invoiceType}
+                    onChange={(e) => setInvoiceType(e.target.value as 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE')}
+                    className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
+                  >
+                    <option value="TAX INVOICE">TAX INVOICE</option>
+                    <option value="ABBREVIATED TAX INVOICE">ABBREVIATED TAX INVOICE</option>
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer PAN / VAT No.</label>
-                <input
-                  type="text"
-                  value={buyerPan}
-                  onChange={(e) => setBuyerPan(e.target.value)}
-                  placeholder="e.g. 609812345"
-                  className="w-full px-2.5 py-1.5 text-xs font-mono bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Buyer Address</label>
-                <input
-                  type="text"
-                  value={buyerAddress}
-                  onChange={(e) => setBuyerAddress(e.target.value)}
-                  placeholder="City / Street"
-                  className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-medium text-slate-500 mb-1">Invoice Type</label>
-                <select
-                  value={invoiceType}
-                  onChange={(e) => setInvoiceType(e.target.value as 'TAX INVOICE' | 'ABBREVIATED TAX INVOICE')}
-                  className="w-full px-2.5 py-1.5 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg"
-                >
-                  <option value="TAX INVOICE">TAX INVOICE</option>
-                  <option value="ABBREVIATED TAX INVOICE">ABBREVIATED TAX INVOICE</option>
-                </select>
-              </div>
+
+              <PurchaseCompanyFields
+                value={companyDetails}
+                onChange={setCompanyDetails}
+              />
+
+              {order._id && !order.offlineQueued && !order.isEstimatePreview && (
+                <div className="flex items-center justify-end gap-2">
+                  {detailsSavedNotice && (
+                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium">
+                      Buyer &amp; company details saved.
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    disabled={savingDetails}
+                    onClick={handleSaveDetails}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-50"
+                  >
+                    <Save className="w-3 h-3" />
+                    <span>{savingDetails ? 'Saving...' : 'Save Billing Details'}</span>
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Paper Format & Sync Bar */}
+            {/* Bill Kind, Paper Format & Sync Bar */}
             <div className="no-print flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                <button
-                  type="button"
-                  onClick={() => setPaperFormat('thermal-80mm')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md ${
-                    paperFormat === 'thermal-80mm'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <Receipt className="w-3.5 h-3.5" />
-                  <span>80mm Thermal Roll</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPaperFormat('a4-invoice')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md ${
-                    paperFormat === 'a4-invoice'
-                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                      : 'text-slate-600 dark:text-slate-400'
-                  }`}
-                >
-                  <FileText className="w-3.5 h-3.5" />
-                  <span>A4 Tax Invoice</span>
-                </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setBillKind('ESTIMATED')}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md ${
+                      billKind === 'ESTIMATED'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <span>Estimated Bill</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={Boolean(order.isEstimatePreview)}
+                    onClick={() => setBillKind('TAX')}
+                    title={
+                      order.isEstimatePreview
+                        ? 'Complete checkout to issue an official IRD Tax Bill'
+                        : 'Switch to official IRD Tax Invoice'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md disabled:opacity-45 ${
+                      billKind === 'TAX'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <span>Tax Bill</span>
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                  <button
+                    type="button"
+                    onClick={() => setPaperFormat('thermal-58mm')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md ${
+                      paperFormat === 'thermal-58mm'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>58mm Roll</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaperFormat('thermal-80mm')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md ${
+                      paperFormat === 'thermal-80mm'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Receipt className="w-3.5 h-3.5" />
+                    <span>80mm Roll</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPaperFormat('a4-invoice')}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-md ${
+                      paperFormat === 'a4-invoice'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>A4 Invoice</span>
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center gap-2">
@@ -1001,14 +1274,18 @@ export function IrdBillModal({
                     <span>IRD {order.irdSyncStatus}</span>
                   </span>
                 )}
-                <span className="text-[11px] font-mono text-slate-500">Prints: {printCount}</span>
+                <span className="text-[11px] font-mono text-slate-500">Tax Prints: {printCount}</span>
               </div>
             </div>
 
             {/* Standardized Invoice Preview Sheet */}
             <div
-              className={`ird-print-root ${paperFormat} mx-auto bg-white text-slate-900 border border-slate-200 rounded-xl p-6 font-mono text-xs shadow-xs ${
-                paperFormat === 'thermal-80mm' ? 'max-w-[380px]' : 'w-full font-sans'
+              className={`ird-print-root ${paperFormat} mx-auto bg-white text-slate-900 border border-slate-200 rounded-xl font-mono shadow-xs ${
+                paperFormat === 'thermal-58mm'
+                  ? 'max-w-[268px] p-3.5 text-[10.5px]'
+                  : paperFormat === 'thermal-80mm'
+                    ? 'max-w-[380px] p-6 text-xs'
+                    : 'w-full p-6 text-xs font-sans'
               }`}
             >
               <div className="text-center border-b border-dashed border-slate-300 pb-3.5 space-y-0.5">
@@ -1022,56 +1299,116 @@ export function IrdBillModal({
                   <span>PAN/VAT No: {seller?.panNumber || seller?.vatNumber || '604829135'}</span>
                   <span>FY: {order.fiscalYear || seller?.fiscalYear || '2083/84'}</span>
                 </div>
-                <div className="pt-1.5 text-xs font-bold tracking-wider underline">{invoiceType}</div>
+                <div className="pt-1.5 text-xs font-bold tracking-wider underline">
+                  {billKind === 'ESTIMATED' ? 'ESTIMATED BILL' : invoiceType}
+                </div>
+                {billKind === 'ESTIMATED' && (
+                  <div className="inline-block mt-1 px-2 py-0.5 border border-dashed border-slate-800 text-[10px] font-bold uppercase">
+                    Proforma Estimate · Not an Official Tax Invoice
+                  </div>
+                )}
                 {activeSplit && (
                   <div className="text-[11px] font-bold text-slate-800 uppercase">
                     SPLIT CHECK: {activeSplit.label} ({activeSplit.splitMode.replace('_', ' ')})
                   </div>
                 )}
-                {isReprint && (
+                {billKind === 'TAX' && isReprint && (
                   <div className="text-[11px] font-bold text-slate-800 uppercase">
                     COPY OF ORIGINAL (Reprint #{printCount - 1})
                   </div>
                 )}
               </div>
 
-              <div className="grid grid-cols-2 gap-x-4 gap-y-1 py-3 border-b border-dashed border-slate-300 text-[11px]">
+              <div
+                className={`${
+                  paperFormat === 'thermal-58mm' ? 'grid grid-cols-1 gap-y-0.5' : 'grid grid-cols-2 gap-x-4 gap-y-1'
+                } py-3 border-b border-dashed border-slate-300 text-[11px]`}
+              >
                 <div>
-                  <span className="text-slate-500">Invoice No:</span>{' '}
+                  <span className="text-slate-500">
+                    {billKind === 'ESTIMATED' ? 'Estimate Ref:' : 'Invoice No:'}
+                  </span>{' '}
                   <span className="font-semibold font-mono">
-                    {order.irdInvoiceNumber || order.orderNumber}
+                    {billKind === 'ESTIMATED'
+                      ? `EST-${order.orderNumber}`
+                      : order.irdInvoiceNumber || order.orderNumber}
                     {activeSplit ? `/${activeSplit.splitId.toUpperCase()}` : ''}
                   </span>
                 </div>
-                <div className="text-right font-mono">
+                <div className={`${paperFormat === 'thermal-58mm' ? '' : 'text-right'} font-mono`}>
                   <span className="text-slate-500">Order #:</span> {order.orderNumber}
                 </div>
                 <div>
                   <span className="text-slate-500">Date:</span>{' '}
                   {order.createdAt ? new Date(order.createdAt).toLocaleString() : new Date().toLocaleString()}
                 </div>
-                <div className="text-right">
+                <div className={paperFormat === 'thermal-58mm' ? '' : 'text-right'}>
                   <span className="text-slate-500">Mode:</span> {order.serviceType}
                   {tableDisplay ? ` (${tableDisplay})` : ''}
                 </div>
                 <div>
                   <span className="text-slate-500">Buyer:</span> {buyerName || order.customerName}
                 </div>
-                <div className="text-right font-mono">
-                  <span className="text-slate-500">Buyer PAN:</span> {buyerPan || 'N/A'}
+                <div className={`${paperFormat === 'thermal-58mm' ? '' : 'text-right'} font-mono`}>
+                  <span className="text-slate-500">Buyer PAN:</span> {effectiveBuyerPan || 'N/A'}
                 </div>
-                {buyerAddress && (
-                  <div className="col-span-2">
-                    <span className="text-slate-500">Address:</span> {buyerAddress}
+                {effectiveBuyerAddress && (
+                  <div className={paperFormat === 'thermal-58mm' ? '' : 'col-span-2'}>
+                    <span className="text-slate-500">Address:</span> {effectiveBuyerAddress}
                   </div>
                 )}
                 <div>
                   <span className="text-slate-500">Payment:</span> {displayMethod} ({paymentStatus})
                 </div>
-                <div className="text-right">
+                <div className={paperFormat === 'thermal-58mm' ? '' : 'text-right'}>
                   <span className="text-slate-500">Cashier:</span> {order.cashierName || 'POS Desk'}
                 </div>
               </div>
+
+              {hasCompany && (
+                <div className="py-2.5 px-2.5 my-2 border border-dashed border-slate-300 rounded bg-slate-50/70 text-[10.5px] space-y-0.5">
+                  <div className="font-bold uppercase tracking-wide text-slate-800">
+                    Purchase Company Details
+                  </div>
+                  {companyDetails.companyName && (
+                    <div>
+                      <span className="text-slate-500">Company Name:</span>{' '}
+                      <span className="font-semibold text-slate-900">{companyDetails.companyName}</span>
+                    </div>
+                  )}
+                  {companyDetails.companyNumber && (
+                    <div>
+                      <span className="text-slate-500">Company No:</span>{' '}
+                      <span className="font-mono">{companyDetails.companyNumber}</span>
+                    </div>
+                  )}
+                  {companyDetails.companyPanVat && (
+                    <div>
+                      <span className="text-slate-500">Company PAN/VAT:</span>{' '}
+                      <span className="font-mono font-semibold">{companyDetails.companyPanVat}</span>
+                    </div>
+                  )}
+                  {companyDetails.companyAddress && (
+                    <div>
+                      <span className="text-slate-500">Company Address:</span> {companyDetails.companyAddress}
+                    </div>
+                  )}
+                  {companyDetails.companyDetailAddress && (
+                    <div>
+                      <span className="text-slate-500">Detail Address &amp; Landmarks:</span>{' '}
+                      {companyDetails.companyDetailAddress}
+                    </div>
+                  )}
+                  {(companyDetails.companyContactPerson || companyDetails.companyContactPhone) && (
+                    <div>
+                      <span className="text-slate-500">Contact Person:</span>{' '}
+                      {[companyDetails.companyContactPerson, companyDetails.companyContactPhone]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <table className="w-full py-2 border-b border-dashed border-slate-300 text-[11px]">
                 <thead>
@@ -1143,7 +1480,7 @@ export function IrdBillModal({
                   </div>
                 )}
                 <div className="flex justify-between text-sm font-bold pt-1.5 border-t border-slate-300">
-                  <span>NET PAYABLE</span>
+                  <span>{billKind === 'ESTIMATED' ? 'ESTIMATED TOTAL' : 'NET PAYABLE'}</span>
                   <span className="tabular-nums">{sym}{grandTotal.toFixed(2)}</span>
                 </div>
 
@@ -1237,6 +1574,7 @@ export function IrdBillModal({
               ) : (
                 balanceDue > 0.01 &&
                 !order.offlineQueued &&
+                !order.isEstimatePreview &&
                 order._id &&
                 order.orderStatus !== 'Cancelled' &&
                 order.orderStatus !== 'Refunded' && (
@@ -1258,14 +1596,16 @@ export function IrdBillModal({
                 <div>
                   <span className="font-semibold text-slate-800">In Words:</span> {amountToWords(grandTotal, currency)}
                 </div>
-                {order.irdVerificationCode && (
+                {billKind === 'TAX' && order.irdVerificationCode && (
                   <div className="flex justify-between font-mono">
                     <span>CBMS Verification:</span>
                     <span className="font-semibold text-slate-800">{order.irdVerificationCode}</span>
                   </div>
                 )}
                 <div className="text-center pt-2 border-t border-dashed border-slate-300">
-                  E. &amp; O.E. · Thank you for dining with us! · (E) denotes Tax-Exempt item
+                  {billKind === 'ESTIMATED'
+                    ? 'ESTIMATED BILL ONLY · Not an Official Tax Invoice · (E) denotes Tax-Exempt item'
+                    : 'E. & O.E. · Thank you for your business! · (E) denotes Tax-Exempt item'}
                 </div>
               </div>
             </div>
@@ -1275,6 +1615,7 @@ export function IrdBillModal({
               <div className="flex flex-wrap items-center gap-2">
                 {order._id &&
                   !order.offlineQueued &&
+                  !order.isEstimatePreview &&
                   order.orderStatus !== 'Cancelled' &&
                   order.orderStatus !== 'Refunded' &&
                   (order.paidAmount ?? 0) === 0 && (
@@ -1290,6 +1631,7 @@ export function IrdBillModal({
 
                 {order._id &&
                   !order.offlineQueued &&
+                  !order.isEstimatePreview &&
                   balanceDue > 0.01 &&
                   order.orderStatus !== 'Cancelled' &&
                   order.orderStatus !== 'Refunded' && (
@@ -1315,7 +1657,7 @@ export function IrdBillModal({
                 </button>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={onClose}
@@ -1323,19 +1665,35 @@ export function IrdBillModal({
                 >
                   Close
                 </button>
+                {!order.isEstimatePreview && billKind === 'ESTIMATED' && (
+                  <button
+                    type="button"
+                    disabled={printing}
+                    onClick={() => {
+                      setBillKind('TAX');
+                      void handlePrint('TAX');
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    <span>{printCount > 0 ? 'Reprint Tax Bill' : 'Print Tax Bill'}</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={printing}
-                  onClick={handlePrint}
+                  onClick={() => handlePrint()}
                   className="btn-accent inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium rounded-lg disabled:opacity-60"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>
                     {printing
                       ? 'Preparing...'
-                      : printCount > 0
-                        ? 'Reprint Bill'
-                        : 'Print Tax Bill'}
+                      : billKind === 'ESTIMATED'
+                        ? 'Print Estimated Bill'
+                        : printCount > 0
+                          ? 'Reprint Tax Bill'
+                          : 'Print Tax Bill'}
                   </span>
                 </button>
               </div>

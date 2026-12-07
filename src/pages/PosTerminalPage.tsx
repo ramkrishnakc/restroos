@@ -28,6 +28,11 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { IrdBillModal, type IrdOrderData } from '../components/billing/IrdBillModal';
 import { PaymentSettlementModal } from '../components/billing/PaymentSettlementModal';
+import {
+  EMPTY_PURCHASE_COMPANY,
+  PurchaseCompanyFields,
+  type PurchaseCompanyValues,
+} from '../components/billing/PurchaseCompanyFields';
 import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
@@ -178,6 +183,9 @@ export function PosTerminalPage() {
   const [buyerPan, setBuyerPan] = useState('');
   const [buyerAddress, setBuyerAddress] = useState('');
   const [invoiceType, setInvoiceType] = useState<'TAX INVOICE' | 'ABBREVIATED TAX INVOICE'>('TAX INVOICE');
+  const [companyDetails, setCompanyDetails] = useState<PurchaseCompanyValues>({
+    ...EMPTY_PURCHASE_COMPANY,
+  });
   const [submitting, setSubmitting] = useState(false);
 
   const [billModalOpen, setBillModalOpen] = useState(false);
@@ -468,6 +476,18 @@ export function PosTerminalPage() {
         }
       : undefined;
 
+    const resolvedBuyerPan = buyerPan.trim() || companyDetails.companyPanVat.trim() || undefined;
+    const resolvedBuyerAddress = buyerAddress.trim() || companyDetails.companyAddress.trim() || undefined;
+    const companyPayload = {
+      companyName: companyDetails.companyName.trim() || undefined,
+      companyNumber: companyDetails.companyNumber.trim() || undefined,
+      companyAddress: companyDetails.companyAddress.trim() || undefined,
+      companyDetailAddress: companyDetails.companyDetailAddress.trim() || undefined,
+      companyPanVat: companyDetails.companyPanVat.trim() || undefined,
+      companyContactPerson: companyDetails.companyContactPerson.trim() || undefined,
+      companyContactPhone: companyDetails.companyContactPhone.trim() || undefined,
+    };
+
     const orderPayload = {
       branchId: effectiveBranchId,
       channel: 'POS',
@@ -476,8 +496,9 @@ export function PosTerminalPage() {
       joinedTableNumbers: pos.serviceType === 'Dine-In' ? effectiveTableList : [],
       customerName: pos.customerName || 'Walk-In Guest',
       deliveryAddress,
-      buyerPan: buyerPan.trim() || undefined,
-      buyerAddress: buyerAddress.trim() || undefined,
+      buyerPan: resolvedBuyerPan,
+      buyerAddress: resolvedBuyerAddress,
+      ...companyPayload,
       invoiceType,
       promoCode: promoCode.trim() || undefined,
       vatRate,
@@ -511,8 +532,9 @@ export function PosTerminalPage() {
         tableNumber: effectiveTableList.join(' + ') || pos.tableNumber,
         joinedTableNumbers: effectiveTableList,
         customerName: pos.customerName,
-        buyerPan,
-        buyerAddress,
+        buyerPan: resolvedBuyerPan,
+        buyerAddress: resolvedBuyerAddress,
+        ...companyPayload,
         paymentMethod,
         items: cartItems,
         subtotal,
@@ -529,6 +551,7 @@ export function PosTerminalPage() {
       setActiveBillOrderId(null);
       setBillModalOpen(true);
       dispatch(posClearCartAction());
+      setCompanyDetails({ ...EMPTY_PURCHASE_COMPANY });
       setSubmitting(false);
       return;
     }
@@ -576,6 +599,7 @@ export function PosTerminalPage() {
       setPromoCode('');
       setBuyerPan('');
       setBuyerAddress('');
+      setCompanyDetails({ ...EMPTY_PURCHASE_COMPANY });
       setCashTendered('');
       setPaymentReference('');
       setJoinedTableNumbers([]);
@@ -590,6 +614,45 @@ export function PosTerminalPage() {
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const openEstimatedBillPreview = () => {
+    if (cartItems.length === 0) return;
+    setOfflineReceipt({
+      orderNumber: `EST-${Date.now().toString().slice(-5)}`,
+      fiscalYear: tenant?.fiscalYear || '2083/84',
+      invoiceType,
+      createdAt: new Date().toISOString(),
+      channel: 'POS',
+      serviceType: pos.serviceType,
+      tableNumber: effectiveTableList.join(' + ') || pos.tableNumber,
+      joinedTableNumbers: effectiveTableList,
+      customerName: pos.customerName || 'Walk-In Guest',
+      buyerPan: buyerPan.trim() || companyDetails.companyPanVat.trim() || undefined,
+      buyerAddress: buyerAddress.trim() || companyDetails.companyAddress.trim() || undefined,
+      companyName: companyDetails.companyName.trim() || undefined,
+      companyNumber: companyDetails.companyNumber.trim() || undefined,
+      companyAddress: companyDetails.companyAddress.trim() || undefined,
+      companyDetailAddress: companyDetails.companyDetailAddress.trim() || undefined,
+      companyPanVat: companyDetails.companyPanVat.trim() || undefined,
+      companyContactPerson: companyDetails.companyContactPerson.trim() || undefined,
+      companyContactPhone: companyDetails.companyContactPhone.trim() || undefined,
+      paymentMethod,
+      paymentStatus: 'Pending',
+      items: cartItems,
+      subtotal,
+      discountAmount: 0,
+      serviceChargeAmount,
+      taxableAmount,
+      nonTaxableAmount,
+      vatRate,
+      taxAmount,
+      tipAmount,
+      totalAmount: estimatedTotal,
+      isEstimatePreview: true,
+    });
+    setActiveBillOrderId(null);
+    setBillModalOpen(true);
   };
 
   const openRecentBills = async () => {
@@ -1198,6 +1261,16 @@ export function PosTerminalPage() {
                       <option value="ABBREVIATED TAX INVOICE">Abbreviated</option>
                     </select>
                   </div>
+                  <div className="col-span-2">
+                    <label className="block text-[10px] font-medium text-slate-500 mb-0.5">Buyer Address</label>
+                    <input
+                      type="text"
+                      value={buyerAddress}
+                      onChange={(e) => setBuyerAddress(e.target.value)}
+                      placeholder="Optional billing address"
+                      className="w-full px-2 py-1 text-xs bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded"
+                    />
+                  </div>
                 </div>
 
                 {pos.serviceType === 'Dine-In' && (
@@ -1300,6 +1373,12 @@ export function PosTerminalPage() {
               </div>
             )}
 
+            <PurchaseCompanyFields
+              value={companyDetails}
+              onChange={setCompanyDetails}
+              compact
+            />
+
             <div className="space-y-1 text-xs pt-2 border-t border-slate-100 dark:border-slate-800">
               <div className="flex justify-between text-slate-500">
                 <span>Subtotal</span>
@@ -1341,22 +1420,33 @@ export function PosTerminalPage() {
               <div className="text-xs text-red-600 dark:text-red-400">{feedback}</div>
             )}
 
-            <button
-              type="button"
-              disabled={cartItems.length === 0 || submitting}
-              onClick={handleCheckout}
-              className="w-full btn-accent py-2.5 px-4 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
-            >
-              {submitting
-                ? 'Processing...'
-                : !isOnline
-                  ? `Queue Offline Order · ${formatMoney(estimatedTotal)}`
-                  : !splitEnabled && paymentMethod === 'Pay Later'
-                    ? `Send to Kitchen (Pay Later) · ${formatMoney(estimatedTotal)}`
-                    : !splitEnabled && paymentMethod === 'QR Payment'
-                      ? `Place Order & Open QR · ${formatMoney(estimatedTotal)}`
-                      : `Pay & Print Bill · ${formatMoney(estimatedTotal)}`}
-            </button>
+            <div className="space-y-2">
+              <button
+                type="button"
+                disabled={cartItems.length === 0 || submitting}
+                onClick={openEstimatedBillPreview}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2 px-4 text-xs font-medium border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/70 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors disabled:opacity-50"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Print Estimated Bill (58mm / 80mm / A4)</span>
+              </button>
+              <button
+                type="button"
+                disabled={cartItems.length === 0 || submitting}
+                onClick={handleCheckout}
+                className="w-full btn-accent py-2.5 px-4 text-sm font-medium rounded-lg transition-colors disabled:opacity-50"
+              >
+                {submitting
+                  ? 'Processing...'
+                  : !isOnline
+                    ? `Queue Offline Order · ${formatMoney(estimatedTotal)}`
+                    : !splitEnabled && paymentMethod === 'Pay Later'
+                      ? `Send to Kitchen (Pay Later) · ${formatMoney(estimatedTotal)}`
+                      : !splitEnabled && paymentMethod === 'QR Payment'
+                        ? `Place Order & Open QR · ${formatMoney(estimatedTotal)}`
+                        : `Pay & Print Bill · ${formatMoney(estimatedTotal)}`}
+              </button>
+            </div>
           </div>
         </div>
       </div>
