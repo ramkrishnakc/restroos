@@ -10,7 +10,7 @@ services:
     environment:
       - NODE_ENV=production
       - PORT=3000
-      - MONGODB_URI=mongodb://mongo:27017/restroos
+      - MONGODB_URI=mongodb://mongo:27017/restroos?replicaSet=rs0
       - REDIS_URL=redis://redis:6379
       - ADMIN_PASSCODE=admin123
       - SESSION_SECRET=super-secret-restroos-key
@@ -19,20 +19,39 @@ services:
       - ./uploads:/app/uploads
       # Keeps the container's Linux node_modules isolated from your host OS
       - /app/node_modules
+    develop:
+      watch:
+        # Copies code changes to /app and restarts the container
+        - action: sync+restart
+          path: .
+          target: /app
+          ignore:
+            - node_modules/
+            - uploads/
+            - .git/
+        # Rebuilds the Docker image if you install or remove npm packages
+        - action: rebuild
+          path: package.json
     depends_on:
       - mongo
       - redis
     networks:
       - restroos-net
-
   mongo:
     image: mongo:7.0
     container_name: restroos_mongo
     restart: always
+    command: ['--replSet', 'rs0', '--bind_ip_all']
     ports:
-      - '27017:27017'
+      - '27018:27017'
     volumes:
       - mongo_data:/data/db
+    healthcheck:
+      test: echo "try { rs.status() } catch (err) { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}) }" | mongosh --port 27017 --quiet
+      interval: 3600s
+      timeout: 30s
+      start_period: 5s
+      retries: 5
     networks:
       - restroos-net
 
