@@ -76,7 +76,7 @@ export function LoginPage() {
   const [initialized, setInitialized] = useState(true);
   const [workspaceName, setWorkspaceName] = useState('RestroOS Platform');
   const [name, setName] = useState('Platform Super Admin');
-  const [email, setEmail] = useState('superadmin@restroos.com');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [errorTone, setErrorTone] = useState<'error' | 'warn'>('error');
@@ -97,7 +97,6 @@ export function LoginPage() {
       .get('/auth/status')
       .then(res => {
         setInitialized(Boolean(res.data.initialized));
-        if (res.data.defaultEmail) setEmail(res.data.defaultEmail);
         if (res.data.workspaceName) setWorkspaceName(res.data.workspaceName);
       })
       .catch(() => {
@@ -304,7 +303,7 @@ export function LoginPage() {
               </button>
             </form>
           ) : !checking ? (
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} autoComplete="off" className="space-y-4">
               {!initialized && (
                 <>
                   <div>
@@ -353,9 +352,10 @@ export function LoginPage() {
                   id="workEmail"
                   type="email"
                   required
+                  autoComplete="off"
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                placeholder="superadmin@restroos.com"
+                  placeholder="name@restaurant.com"
                   className="w-full px-3.5 py-2.5 text-sm bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-600/30"
                 />
               </div>
@@ -386,6 +386,7 @@ export function LoginPage() {
                   type="password"
                   required
                   minLength={6}
+                  autoComplete="new-password"
                   value={password}
                   onChange={e => setPassword(e.target.value)}
                   placeholder="Enter password"
