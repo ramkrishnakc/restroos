@@ -1,7 +1,8 @@
 import { ShieldAlert } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
+import { isFeatureHidden } from './config/hiddenFeatures';
 import { AccountingHubPage } from './pages/accounting/AccountingHubPage';
 import { AccountingLedgersPage } from './pages/accounting/AccountingLedgersPage';
 import { ChartOfAccountsPage } from './pages/accounting/ChartOfAccountsPage';
@@ -66,6 +67,7 @@ function ProtectedShell({
   featureKey?: string;
   allowInPlatformMode?: boolean;
 }) {
+  const location = useLocation();
   const isAuthenticated = useAppSelector(selectIsAuthenticated);
   const user = useAppSelector(selectAuthUser);
   const isSuperAdmin = useAppSelector(selectIsSuperAdmin);
@@ -74,6 +76,10 @@ function ProtectedShell({
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
+  }
+
+  if (isFeatureHidden(location.pathname)) {
+    return <Navigate to="/" replace />;
   }
 
   const perms = user?.permissions ?? [];

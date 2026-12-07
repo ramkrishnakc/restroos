@@ -38,6 +38,7 @@ import { Link } from 'react-router-dom';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
+import { isFeatureHidden } from '../config/hiddenFeatures';
 import { apiClient } from '../services/api';
 import { useAppDispatch, useAppSelector } from '../store';
 import {
@@ -591,7 +592,7 @@ export function DashboardPage() {
           subtitle: 'Inspect cross-platform events',
           show: true,
         },
-      ];
+      ].filter((a) => !isFeatureHidden(a.to));
     }
 
     const list: Array<{ to: string; icon: ReactNode; title: string; subtitle: string; show: boolean }> = [
@@ -711,7 +712,7 @@ export function DashboardPage() {
             userPerms.has('theme:manage')),
       },
     ];
-    return list.filter((a) => a.show).slice(0, 6);
+    return list.filter((a) => a.show && !isFeatureHidden(a.to)).slice(0, 6);
   }, [isPlatformMode, activePerspective, isSuperAdmin, userPerms, featureMatrix, s, data?.platform, format]);
 
   const customMetricCatalog = useMemo(() => {
@@ -989,11 +990,13 @@ export function DashboardPage() {
                 <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-6 space-y-5">
                   <div className="flex items-center justify-between">
                     <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                      Help Desk &amp; Broadcasts
+                      {isFeatureHidden('/support') ? 'Broadcasts' : 'Help Desk & Broadcasts'}
                     </h2>
-                    <Link to="/support" className="text-xs font-medium text-accent hover:underline">
-                      Open Help Desk
-                    </Link>
+                    {!isFeatureHidden('/support') && (
+                      <Link to="/support" className="text-xs font-medium text-accent hover:underline">
+                        Open Help Desk
+                      </Link>
+                    )}
                   </div>
 
                   <div className="space-y-2.5">
@@ -1126,11 +1129,13 @@ export function DashboardPage() {
                               ? '/kitchen'
                               : activePerspective === RoleKey.HR_PAYROLL
                                 ? '/payroll'
-                                : activePerspective === RoleKey.DELIVERY_LEAD
+                                : activePerspective === RoleKey.DELIVERY_LEAD && !isFeatureHidden('/delivery')
                                   ? '/delivery'
-                                  : activePerspective === RoleKey.CASHIER_POS
-                                    ? '/pos'
-                                    : '/reports'
+                                  : activePerspective === RoleKey.DELIVERY_LEAD
+                                    ? '/orders'
+                                    : activePerspective === RoleKey.CASHIER_POS
+                                      ? '/pos'
+                                      : '/reports'
                           }
                           className="inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
                         >
@@ -1170,50 +1175,52 @@ export function DashboardPage() {
                             )}
                           </div>
 
-                          <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
-                            <div className="flex items-center justify-between">
-                              <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                                Active Production &amp; Bakery Batches
-                              </h3>
-                              <Link to="/production" className="text-xs text-accent hover:underline">
-                                View Production
-                              </Link>
-                            </div>
-                            {data.activeBatches.length === 0 ? (
-                              <p className="text-xs text-slate-500">No batches scheduled for this branch.</p>
-                            ) : (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                {data.activeBatches.map((batch) => {
-                                  const pct = batch.plannedQty
-                                    ? Math.min(100, Math.round((batch.producedQty / batch.plannedQty) * 100))
-                                    : 0;
-                                  return (
-                                    <div
-                                      key={batch._id}
-                                      className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1.5"
-                                    >
-                                      <div className="flex items-center justify-between gap-2">
-                                        <span className="font-mono font-semibold">{batch.batchCode}</span>
-                                        <span className="text-[11px] text-slate-500">{batch.status}</span>
-                                      </div>
-                                      <div className="font-medium text-slate-900 dark:text-slate-100">
-                                        {batch.productName}
-                                      </div>
-                                      <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                                        <div
-                                          className="h-full bg-orange-500 rounded-full"
-                                          style={{ width: `${pct}%` }}
-                                        />
-                                      </div>
-                                      <div className="text-[11px] text-slate-500 tabular-nums">
-                                        {batch.producedQty} / {batch.plannedQty} {batch.unit}
-                                      </div>
-                                    </div>
-                                  );
-                                })}
+                          {!isFeatureHidden('/production') && (
+                            <div className="pt-4 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                              <div className="flex items-center justify-between">
+                                <h3 className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                                  Active Production &amp; Bakery Batches
+                                </h3>
+                                <Link to="/production" className="text-xs text-accent hover:underline">
+                                  View Production
+                                </Link>
                               </div>
-                            )}
-                          </div>
+                              {data.activeBatches.length === 0 ? (
+                                <p className="text-xs text-slate-500">No batches scheduled for this branch.</p>
+                              ) : (
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  {data.activeBatches.map((batch) => {
+                                    const pct = batch.plannedQty
+                                      ? Math.min(100, Math.round((batch.producedQty / batch.plannedQty) * 100))
+                                      : 0;
+                                    return (
+                                      <div
+                                        key={batch._id}
+                                        className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs space-y-1.5"
+                                      >
+                                        <div className="flex items-center justify-between gap-2">
+                                          <span className="font-mono font-semibold">{batch.batchCode}</span>
+                                          <span className="text-[11px] text-slate-500">{batch.status}</span>
+                                        </div>
+                                        <div className="font-medium text-slate-900 dark:text-slate-100">
+                                          {batch.productName}
+                                        </div>
+                                        <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                                          <div
+                                            className="h-full bg-orange-500 rounded-full"
+                                            style={{ width: `${pct}%` }}
+                                          />
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 tabular-nums">
+                                          {batch.producedQty} / {batch.plannedQty} {batch.unit}
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
                       ) : activePerspective === RoleKey.HR_PAYROLL ? (
                         <div className="space-y-6">
@@ -1231,12 +1238,18 @@ export function DashboardPage() {
                                       {leave.leaveType} · Starting {leave.startDate} ({leave.daysCount} days)
                                     </div>
                                   </div>
-                                  <Link
-                                    to="/leave"
-                                    className="px-2.5 py-1 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 rounded"
-                                  >
-                                    Review ({leave.status})
-                                  </Link>
+                                  {isFeatureHidden('/leave') ? (
+                                    <span className="px-2.5 py-1 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 rounded">
+                                      {leave.status}
+                                    </span>
+                                  ) : (
+                                    <Link
+                                      to="/leave"
+                                      className="px-2.5 py-1 text-xs font-medium bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300 rounded"
+                                    >
+                                      Review ({leave.status})
+                                    </Link>
+                                  )}
                                 </div>
                               ))
                             )}

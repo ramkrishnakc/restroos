@@ -46,6 +46,7 @@ import {
 } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { NavLink, useLocation, useNavigate } from 'react-router-dom';
+import { isFeatureHidden } from '../../config/hiddenFeatures';
 import { apiClient } from '../../services/api';
 import { useAppDispatch, useAppSelector } from '../../store';
 import {
@@ -494,8 +495,8 @@ function getRoleIdentity(
         badgeLabel: 'Delivery Lead · Fleet & Online',
         badgeClass: 'bg-cyan-100 text-cyan-800 dark:bg-cyan-950/70 dark:text-cyan-200 border-cyan-200 dark:border-cyan-800',
         sidebarAccent: 'border-l-4 border-l-cyan-600',
-        ctaLabel: 'Dispatch Board',
-        ctaPath: '/delivery',
+        ctaLabel: isFeatureHidden('/delivery') ? 'Orders' : 'Dispatch Board',
+        ctaPath: isFeatureHidden('/delivery') ? '/orders' : '/delivery',
       };
     default:
       return {
@@ -549,7 +550,10 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const visibleSections = useMemo(() => {
     if (isSuperAdmin && isPlatformMode) {
-      return PLATFORM_MODE_SECTIONS;
+      return PLATFORM_MODE_SECTIONS.map((section) => ({
+        ...section,
+        items: section.items.filter((item) => !isFeatureHidden(item.to)),
+      })).filter((section) => section.items.length > 0);
     }
 
     const perms = new Set(user?.permissions ?? []);
@@ -558,6 +562,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     return NAV_SECTIONS.map((section) => ({
       ...section,
       items: section.items.filter((item) => {
+        if (isFeatureHidden(item.to)) {
+          return false;
+        }
         if (!hasPlatform && item.featureKey && featureMatrix[item.featureKey] === false) {
           return false;
         }
@@ -764,7 +771,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-3 shrink-0">
-            {!isPlatformMode && canAccessOfflineSync && (
+            {!isFeatureHidden('/offline-sync') && !isPlatformMode && canAccessOfflineSync && (
               <button
                 type="button"
                 onClick={() => navigate('/offline-sync')}
@@ -787,7 +794,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </button>
             )}
 
-            {canAccessNotifications && (
+            {!isFeatureHidden('/notifications') && canAccessNotifications && (
               <button
                 type="button"
                 onClick={() => navigate('/notifications')}

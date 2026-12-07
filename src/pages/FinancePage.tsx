@@ -9,6 +9,7 @@ import { ServiceFlowBar } from '../components/operations/ServiceFlowBar';
 import { DataTable } from '../components/ui/DataTable';
 import { Modal } from '../components/ui/Modal';
 import { PageHeader } from '../components/ui/PageHeader';
+import { isFeatureHidden } from '../config/hiddenFeatures';
 import { apiClient } from '../services/api';
 import { useAppSelector } from '../store';
 import {
@@ -239,7 +240,7 @@ export function FinancePage() {
               <Receipt className="w-3.5 h-3.5" />
               <span>Bills &amp; Receipts</span>
             </Link>
-            {canViewAccounting && (
+            {canViewAccounting && !isFeatureHidden('/accounting') && (
               <Link
                 to="/accounting"
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 rounded-lg whitespace-nowrap"
